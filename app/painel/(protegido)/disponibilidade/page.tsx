@@ -3,6 +3,8 @@
 import { useState, FormEvent } from 'react';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
+import { useSessao } from '@/components/painel/SessaoProvider';
+import { formatarDataHoraBRT, paraInputDatetimeLocalBRT } from '@/lib/formatacao';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -29,12 +31,6 @@ type Configuracoes = {
   antecedenciaMinimaHoras: number;
 };
 
-type EuMesmo = {
-  id: number;
-  email: string;
-  role: 'gerente' | 'funcionario';
-};
-
 type Profissional = {
   id: number;
   nome: string;
@@ -52,27 +48,8 @@ const NOMES_DIAS = [
 
 const INTERVALO_POLLING_MS = 60000;
 
-function formatarDataHora(iso: string): string {
-  return new Date(iso).toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-function paraInputDatetimeLocal(data: Date): string {
-  const partes = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'America/Sao_Paulo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(data);
-  return partes.replace(' ', 'T');
-}
+const formatarDataHora = formatarDataHoraBRT;
+const paraInputDatetimeLocal = paraInputDatetimeLocalBRT;
 
 function LinhaDia({
   diaSemana,
@@ -209,16 +186,10 @@ function LinhaDia({
   );
 }
 
-function SecaoAntecedenciaMinima({
-  profissionalId,
-  refreshKey,
-}: {
-  profissionalId: number | null;
-  refreshKey: number;
-}) {
-  const query = profissionalId ? `&profissionalId=${profissionalId}` : '';
+function SecaoAntecedenciaMinima({ profissionalId }: { profissionalId: number | null }) {
+  const query = profissionalId ? `?profissionalId=${profissionalId}` : '';
   const configEstado = useApiPolling<Configuracoes>(
-    `/api/disponibilidade/configuracoes?_r=${refreshKey}${query}`,
+    `/api/disponibilidade/configuracoes${query}`,
     INTERVALO_POLLING_MS,
   );
   const [horas, setHoras] = useState<number | null>(null);
@@ -313,20 +284,19 @@ function SecaoAntecedenciaMinima({
 }
 
 export default function DisponibilidadePage() {
-  const [refreshKey, setRefreshKey] = useState(0);
   const [erroBloqueio, setErroBloqueio] = useState<string | null>(null);
   const [salvandoBloqueio, setSalvandoBloqueio] = useState(false);
 
   const [profissionalSelecionadoId, setProfissionalSelecionadoId] = useState<number | null>(null);
 
-  const agora = new Date();
-  const daquiUmaHora = new Date(agora.getTime() + 60 * 60 * 1000);
-  const [inicioBloqueio, setInicioBloqueio] = useState(paraInputDatetimeLocal(agora));
-  const [fimBloqueio, setFimBloqueio] = useState(paraInputDatetimeLocal(daquiUmaHora));
+  const [inicioBloqueio, setInicioBloqueio] = useState(() => paraInputDatetimeLocal(new Date()));
+  const [fimBloqueio, setFimBloqueio] = useState(() =>
+    paraInputDatetimeLocal(new Date(Date.now() + 60 * 60 * 1000)),
+  );
   const [motivoBloqueio, setMotivoBloqueio] = useState('');
 
-  const euEstado = useApiPolling<EuMesmo>('/api/auth/me', 60000);
-  const souGerente = euEstado.status === 'sucesso' && euEstado.dados.role === 'gerente';
+  const { role } = useSessao();
+  const souGerente = role === 'gerente';
 
   const profissionaisEstado = useApiPolling<Profissional[]>(
     souGerente ? '/api/profissionais' : null,
@@ -338,22 +308,21 @@ export default function DisponibilidadePage() {
       ? Math.min(...profissionaisEstado.dados.map((p) => p.id))
       : null;
 
-  const query = profissionalSelecionadoId ? `&profissionalId=${profissionalSelecionadoId}` : '';
   const queryIsolada = profissionalSelecionadoId
     ? `?profissionalId=${profissionalSelecionadoId}`
     : '';
 
   const regrasEstado = useApiPolling<Regra[]>(
-    `/api/disponibilidade/regras?_r=${refreshKey}${query}`,
+    `/api/disponibilidade/regras${queryIsolada}`,
     INTERVALO_POLLING_MS,
   );
   const bloqueiosEstado = useApiPolling<Bloqueio[]>(
-    `/api/disponibilidade/bloqueios?_r=${refreshKey}${query}`,
+    `/api/disponibilidade/bloqueios${queryIsolada}`,
     INTERVALO_POLLING_MS,
   );
 
   function forcarAtualizacao() {
-    setRefreshKey((k) => k + 1);
+    // apiFetch já invalida e revalida as chaves de /api/disponibilidade automaticamente
   }
 
   async function salvarRegra(dados: {
@@ -501,7 +470,6 @@ export default function DisponibilidadePage() {
         <SecaoAntecedenciaMinima
           key={profissionalSelecionadoId ?? 'padrao'}
           profissionalId={profissionalSelecionadoId}
-          refreshKey={refreshKey}
         />
       </Card>
 

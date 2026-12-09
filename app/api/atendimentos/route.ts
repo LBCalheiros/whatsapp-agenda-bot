@@ -1,26 +1,25 @@
 import { NextResponse } from 'next/server';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { z } from 'zod';
+import { exigirSessao, MAX_INT4, tratarErroApi } from '@/infra/http';
+import { validar } from '@/infra/validacao';
 import { listarAtendimentos } from '@/models/atendimento';
-import { AppError } from '@/infra/errors';
-import { logger } from '@/infra/logger';
+
+const schemaListarAtendimentos = z.object({
+  status: z.enum(['bot_ativo', 'aguardando_humano', 'humano_ativo', 'encerrado']).optional(),
+  limite: z.coerce.number().int().positive().max(200).optional(),
+  offset: z.coerce.number().int().min(0).max(MAX_INT4).optional(),
+});
 
 export async function GET(request: Request) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
-  }
-
-  const { searchParams } = new URL(request.url);
-  const status = searchParams.get('status') ?? undefined;
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
 
   try {
-    const atendimentos = await listarAtendimentos({ status });
+    const { searchParams } = new URL(request.url);
+    const dados = validar(schemaListarAtendimentos, Object.fromEntries(searchParams.entries()));
+    const atendimentos = await listarAtendimentos(dados);
     return NextResponse.json(atendimentos);
   } catch (error) {
-    if (error instanceof AppError) {
-      return NextResponse.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return NextResponse.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }

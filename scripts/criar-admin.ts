@@ -12,9 +12,12 @@ async function main() {
     process.exit(1);
   }
 
-  const usuario = await criarUsuarioAdmin(email, senha, telefone ?? null);
-  console.log('Usuário admin criado:', usuario);
-  await pool.end();
+  try {
+    const usuario = await criarUsuarioAdmin(email, senha, telefone ?? null);
+    console.log('Usuário admin criado:', usuario);
+  } finally {
+    await pool.end();
+  }
 }
 
 main().catch((error) => {

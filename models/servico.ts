@@ -1,4 +1,4 @@
-import { pool } from '@/infra/database';
+import { pool, withTransaction } from '@/infra/database';
 import { AppError } from '@/infra/errors';
 
 export type Servico = {
@@ -67,32 +67,49 @@ export async function criarServico(input: {
 // servicos só na hora de calcular NOVOS horários livres, não retroativo).
 export async function atualizarServico(
   id: number,
-  dados: { nome?: string; duracaoMinutos?: number; preco?: number | null },
+  dados: { nome?: string; duracaoMinutos?: number; preco?: number | null; ativo?: boolean },
 ) {
-  const atual = await buscarServicoPorId(id);
-  const nome = dados.nome ?? atual.nome;
-  const duracaoMinutos = dados.duracaoMinutos ?? atual.duracao_minutos;
-  validarServico(nome, duracaoMinutos);
+  return withTransaction(async (client) => {
+    const { rows: atuais } = await client.query(
+      `SELECT id, nome, duracao_minutos, preco, ativo
+       FROM servicos
+       WHERE id = $1
+       FOR UPDATE`,
+      [id],
+    );
+    if (atuais.length === 0) {
+      throw new AppError('Serviço não encontrado', 404);
+    }
 
-  const campos: string[] = [];
-  const valores: unknown[] = [];
+    const atual = atuais[0] as Servico;
+    const nome = (dados.nome ?? atual.nome).trim();
+    const duracaoMinutos = dados.duracaoMinutos ?? atual.duracao_minutos;
+    validarServico(nome, duracaoMinutos);
 
-  valores.push(nome);
-  campos.push(`nome = $${valores.length}`);
-  valores.push(duracaoMinutos);
-  campos.push(`duracao_minutos = $${valores.length}`);
-  if (dados.preco !== undefined) {
-    valores.push(dados.preco);
-    campos.push(`preco = $${valores.length}`);
-  }
+    const campos: string[] = [];
+    const valores: unknown[] = [];
 
-  valores.push(id);
-  const { rows } = await pool.query(
-    `UPDATE servicos SET ${campos.join(', ')} WHERE id = $${valores.length}
-     RETURNING id, nome, duracao_minutos, preco, ativo`,
-    valores,
-  );
-  return rows[0] as Servico;
+    valores.push(nome);
+    campos.push(`nome = $${valores.length}`);
+    valores.push(duracaoMinutos);
+    campos.push(`duracao_minutos = $${valores.length}`);
+    if (dados.preco !== undefined) {
+      valores.push(dados.preco);
+      campos.push(`preco = $${valores.length}`);
+    }
+    if (dados.ativo !== undefined) {
+      valores.push(dados.ativo);
+      campos.push(`ativo = $${valores.length}`);
+    }
+
+    valores.push(id);
+    const { rows } = await client.query(
+      `UPDATE servicos SET ${campos.join(', ')} WHERE id = $${valores.length}
+       RETURNING id, nome, duracao_minutos, preco, ativo`,
+      valores,
+    );
+    return rows[0] as Servico;
+  });
 }
 
 export async function definirAtivoServico(id: number, ativo: boolean) {

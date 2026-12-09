@@ -409,13 +409,40 @@ export async function obterProfissionalDisponivel(
   dataHora: Date,
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
+  profissionalPreferencialId?: number,
 ): Promise<number> {
-  const { rows: profissionais } = await pool.query(
-    `SELECT p.id FROM profissionais p
+  const dataLocal = paraHorarioLocal(dataHora);
+  const inicioDiaLocal = new Date(dataLocal);
+  inicioDiaLocal.setUTCHours(0, 0, 0, 0);
+  const fimDiaLocal = new Date(dataLocal);
+  fimDiaLocal.setUTCHours(23, 59, 59, 999);
+  const inicioDia = paraInstanteReal(inicioDiaLocal);
+  const fimDia = paraInstanteReal(fimDiaLocal);
+
+  // Prioriza o profissional preferencial (ex.: na remarcação) e distribui os demais
+  // pela menor carga de agendamentos ativos no dia, evitando lotar sempre o menor id.
+  const { rows: profissionais } = await pool.query<{ id: number }>(
+    `SELECT p.id
+     FROM profissionais p
      JOIN profissional_servicos ps ON ps.profissional_id = p.id
+     LEFT JOIN agendamentos a
+       ON a.profissional_id = p.id
+      AND a.status IN ('agendado', 'confirmado')
+      AND a.data_hora BETWEEN $2 AND $3
+      AND ($4::integer IS NULL OR a.id <> $4)
      WHERE ps.servico_id = $1 AND p.ativo = true
-     ORDER BY p.id`,
-    [servicoId],
+     GROUP BY p.id
+     ORDER BY
+       CASE WHEN $5::integer IS NOT NULL AND p.id = $5 THEN 0 ELSE 1 END ASC,
+       COUNT(a.id) ASC,
+       p.id ASC`,
+    [
+      servicoId,
+      inicioDia,
+      fimDia,
+      agendamentoIdIgnorado ?? null,
+      profissionalPreferencialId ?? null,
+    ],
   );
 
   for (const { id: profissionalId } of profissionais) {

@@ -347,7 +347,12 @@ export default function AtendimentosPage() {
               {mensagensEstado.status === 'erro' && (
                 <ErrorState mensagem={mensagensEstado.mensagem} />
               )}
-              {mensagensEstado.status === 'sucesso' && (
+              {mensagensEstado.status === 'sucesso' && mensagensEstado.dados.length === 0 && (
+                <p className="py-8 text-center text-sm text-tinta-suave">
+                  Nenhuma mensagem registrada ainda neste atendimento.
+                </p>
+              )}
+              {mensagensEstado.status === 'sucesso' && mensagensEstado.dados.length > 0 && (
                 <ul className="flex flex-col gap-2.5">
                   {mensagensEstado.dados.map((mensagem) => {
                     const ehFuncionario = mensagem.remetente === 'funcionario';

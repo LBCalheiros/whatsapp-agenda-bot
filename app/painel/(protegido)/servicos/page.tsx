@@ -3,6 +3,7 @@
 import { useState, FormEvent } from 'react';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
+import { useSessao } from '@/components/painel/SessaoProvider';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -15,12 +16,6 @@ type Servico = {
   duracao_minutos: number;
   preco: string | null;
   ativo: boolean;
-};
-
-type EuMesmo = {
-  id: number;
-  email: string;
-  role: 'gerente' | 'funcionario';
 };
 
 function formatarPreco(preco: string | null): string {
@@ -284,27 +279,15 @@ function FormularioNovoServico({ onCriado }: { onCriado: () => void }) {
 export default function ServicosPage() {
   const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
   const [mostrarFormNovo, setMostrarFormNovo] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
 
-  const euEstado = useApiPolling<EuMesmo>('/api/auth/me', 60000);
-  const listaEstado = useApiPolling<Servico[]>(
-    `/api/servicos?incluirInativos=true&_r=${refreshKey}`,
-    30000,
-  );
+  const { role } = useSessao();
+  const listaEstado = useApiPolling<Servico[]>('/api/servicos?incluirInativos=true', 30000);
 
   function forcarAtualizacao() {
-    setRefreshKey((k) => k + 1);
     setMostrarFormNovo(false);
   }
 
-  if (euEstado.status === 'carregando') {
-    return <LoadingState texto="Carregando serviços…" />;
-  }
-  if (euEstado.status === 'erro') {
-    return <ErrorState mensagem={euEstado.mensagem} />;
-  }
-
-  const souGerente = euEstado.dados.role === 'gerente';
+  const souGerente = role === 'gerente';
   const lista = listaEstado.status === 'sucesso' ? listaEstado.dados : [];
   const selecionado = lista.find((s) => s.id === selecionadoId) ?? null;
 

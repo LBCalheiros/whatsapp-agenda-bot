@@ -3,6 +3,7 @@
 import { useState, FormEvent } from 'react';
 import { useApi } from '@/hooks/useApi';
 import { apiFetch, ApiError } from '@/lib/apiClient';
+import { useSessao } from '@/components/painel/SessaoProvider';
 import { ENCERRAMENTO_PADRAO, SAUDACAO_PADRAO } from '@/lib/mensagensPadrao';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -19,12 +20,6 @@ type Configuracao = {
   mensagem_inicial: string | null;
   mensagem_confirmacao: string | null;
   mensagem_encerramento: string | null;
-};
-
-type EuMesmo = {
-  id: number;
-  email: string;
-  role: 'gerente' | 'funcionario';
 };
 
 const BOTOES_MENU_SIMULADOS = ['Agendar horário', 'Ver agendamentos', 'Falar com atendente'];
@@ -325,9 +320,9 @@ function FormularioConfiguracoes({
 
 export default function ConfiguracoesPage() {
   const configuracaoEstado = useApi<Configuracao>('/api/configuracoes');
-  const euEstado = useApi<EuMesmo>('/api/auth/me');
+  const { role } = useSessao();
 
-  const somenteLeitura = euEstado.status === 'sucesso' && euEstado.dados.role !== 'gerente';
+  const somenteLeitura = role !== 'gerente';
 
   return (
     <div className="flex max-w-5xl flex-col gap-6">
@@ -343,15 +338,12 @@ export default function ConfiguracoesPage() {
         {somenteLeitura && <Badge tom="neutro">Somente leitura</Badge>}
       </div>
 
-      {(configuracaoEstado.status === 'carregando' || euEstado.status === 'carregando') && (
-        <ConfiguracoesSkeleton />
-      )}
+      {configuracaoEstado.status === 'carregando' && <ConfiguracoesSkeleton />}
       {configuracaoEstado.status === 'erro' && (
         <ErrorState mensagem={configuracaoEstado.mensagem} />
       )}
-      {euEstado.status === 'erro' && <ErrorState mensagem={euEstado.mensagem} />}
 
-      {configuracaoEstado.status === 'sucesso' && euEstado.status === 'sucesso' && (
+      {configuracaoEstado.status === 'sucesso' && (
         <FormularioConfiguracoes
           inicial={configuracaoEstado.dados}
           somenteLeitura={somenteLeitura}
