@@ -441,7 +441,7 @@ export default function FuncionariosPage() {
 
   if (!souGerente) {
     return (
-      <div className="animate-entrar flex max-w-xl flex-col gap-5">
+      <div className="flex max-w-xl flex-col gap-5">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">Meu perfil</h1>
           <p className="mt-1 text-sm text-tinta-suave">
@@ -457,7 +457,7 @@ export default function FuncionariosPage() {
   const selecionado = lista.find((f) => f.id === selecionadoId) ?? null;
 
   return (
-    <div className="animate-entrar flex max-w-5xl flex-col gap-6">
+    <div className="flex max-w-5xl flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">Funcionários</h1>

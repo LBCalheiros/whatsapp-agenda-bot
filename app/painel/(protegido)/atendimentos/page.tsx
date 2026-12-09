@@ -147,7 +147,7 @@ export default function AtendimentosPage() {
   }
 
   return (
-    <div className="animate-entrar flex flex-col gap-5 lg:h-[calc(100vh-3.5rem)] lg:flex-row">
+    <div className="flex flex-col gap-5 lg:h-[calc(100vh-3.5rem)] lg:flex-row">
       <section
         aria-label="Lista de atendimentos"
         className={`w-full shrink-0 flex-col overflow-y-auto lg:flex lg:w-80 ${
