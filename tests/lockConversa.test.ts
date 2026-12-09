@@ -38,16 +38,27 @@ describe('infra/lockConversa', () => {
   });
 
   it('não bloqueia telefones diferentes entre si', async () => {
-    const inicio = Date.now();
+    let sinalizarEntradaB!: () => void;
+    const bEntrou = new Promise<void>((resolve) => {
+      sinalizarEntradaB = resolve;
+    });
+    const eventos: string[] = [];
 
+    // se telefones diferentes se bloqueassem, tarefa A nunca receberia o sinal de B (deadlock/timeout)
     await Promise.all([
-      comLockDeConversa('5511900000011', () => esperar(50)),
-      comLockDeConversa('5511900000012', () => esperar(50)),
+      comLockDeConversa('5511900000011', async () => {
+        eventos.push('A:inicio');
+        await bEntrou;
+        eventos.push('A:fim');
+      }),
+      comLockDeConversa('5511900000012', async () => {
+        eventos.push('B:inicio');
+        sinalizarEntradaB();
+        eventos.push('B:fim');
+      }),
     ]);
 
-    const duracaoTotal = Date.now() - inicio;
-    // se estivesse serializando por engano, levaria ~100ms; em paralelo, ~50ms
-    expect(duracaoTotal).toBeLessThan(90);
+    expect(eventos.indexOf('B:inicio')).toBeLessThan(eventos.indexOf('A:fim'));
   });
 
   it('libera o lock mesmo quando a função lançada dentro dele falha', async () => {

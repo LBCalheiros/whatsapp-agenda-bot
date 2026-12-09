@@ -1,0 +1,365 @@
+import { pool } from '@/infra/database';
+import {
+  criarDataBRT,
+  formatarDataYYYYMMDD,
+  paraHorarioLocal,
+  paraInstanteReal,
+} from '@/infra/data';
+import {
+  consultarHorariosDisponiveis,
+  consultarHorariosDisponiveisParaServico,
+  criarBloqueio,
+  criarRegraDisponibilidade,
+  listarBloqueios,
+  listarRegras,
+  obterProfissionalDisponivel,
+  removerBloqueio,
+  removerRegraDisponibilidade,
+  upsertRegraDisponibilidade,
+  validarHorarioDisponivel,
+} from '@/models/disponibilidade';
+
+function horarioBRT(diaBase: Date, hora: number, minuto: number): Date {
+  const local = paraHorarioLocal(diaBase);
+  local.setUTCHours(hora, minuto, 0, 0);
+  return paraInstanteReal(local);
+}
+
+describe('models/disponibilidade (integração)', () => {
+  let prof1Id: number;
+  let prof2Id: number;
+  let profInativoId: number;
+  let servicoId: number;
+  let clienteId: number;
+
+  // 10 dias no futuro em BRT: longe da antecedência mínima padrão
+  const diaFuturoStr = formatarDataYYYYMMDD(new Date(Date.now() + 10 * 24 * 60 * 60 * 1000));
+  const diaFuturo = criarDataBRT(diaFuturoStr);
+  const diaSemanaFuturo = paraHorarioLocal(diaFuturo).getUTCDay();
+
+  beforeAll(async () => {
+    prof1Id = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo, antecedencia_minima_horas)
+         VALUES ('Disp Prof 1 Jest', true, 2) RETURNING id`,
+      )
+    ).rows[0].id;
+
+    prof2Id = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo, antecedencia_minima_horas)
+         VALUES ('Disp Prof 2 Jest', true, 2) RETURNING id`,
+      )
+    ).rows[0].id;
+
+    profInativoId = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo, antecedencia_minima_horas)
+         VALUES ('Disp Prof Inativo Jest', false, 2) RETURNING id`,
+      )
+    ).rows[0].id;
+
+    servicoId = (
+      await pool.query(
+        `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+         VALUES ('Serviço Disp Jest', 30, 50, true) RETURNING id`,
+      )
+    ).rows[0].id;
+
+    for (const pid of [prof1Id, prof2Id, profInativoId]) {
+      await pool.query(
+        `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+        [pid, servicoId],
+      );
+    }
+
+    clienteId = (
+      await pool.query(
+        `INSERT INTO clientes (telefone, nome)
+         VALUES ('5511900000101', 'Cliente Disp Jest') RETURNING id`,
+      )
+    ).rows[0].id;
+  });
+
+  afterEach(async () => {
+    const ids = [prof1Id, prof2Id, profInativoId];
+    await pool.query(`DELETE FROM agendamentos WHERE profissional_id = ANY($1::int[])`, [ids]);
+    await pool.query(`DELETE FROM indisponibilidades WHERE profissional_id = ANY($1::int[])`, [
+      ids,
+    ]);
+    await pool.query(`DELETE FROM regras_disponibilidade WHERE profissional_id = ANY($1::int[])`, [
+      ids,
+    ]);
+    await pool.query(
+      `UPDATE profissionais SET antecedencia_minima_horas = 2 WHERE id = ANY($1::int[])`,
+      [ids],
+    );
+  });
+
+  afterAll(async () => {
+    const ids = [prof1Id, prof2Id, profInativoId];
+    await pool.query(`DELETE FROM agendamentos WHERE profissional_id = ANY($1::int[])`, [ids]);
+    await pool.query(`DELETE FROM indisponibilidades WHERE profissional_id = ANY($1::int[])`, [
+      ids,
+    ]);
+    await pool.query(`DELETE FROM regras_disponibilidade WHERE profissional_id = ANY($1::int[])`, [
+      ids,
+    ]);
+    await pool.query(`DELETE FROM profissional_servicos WHERE profissional_id = ANY($1::int[])`, [
+      ids,
+    ]);
+    await pool.query(`DELETE FROM clientes WHERE id = $1`, [clienteId]);
+    await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoId]);
+    await pool.query(`DELETE FROM profissionais WHERE id = ANY($1::int[])`, [ids]);
+    await pool.end();
+  });
+
+  it('valida regras de disponibilidade e faz upsert/remoção por dia da semana', async () => {
+    await expect(
+      criarRegraDisponibilidade({
+        profissionalId: prof1Id,
+        diaSemana: 7,
+        horarioInicio: '09:00',
+        horarioFim: '12:00',
+        intervaloMinutos: 30,
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('Dia da semana inválido') });
+
+    await expect(
+      upsertRegraDisponibilidade({
+        profissionalId: prof1Id,
+        diaSemana: 1,
+        horarioInicio: '12:00',
+        horarioFim: '09:00',
+        intervaloMinutos: 30,
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('antes do horário final') });
+
+    await expect(
+      upsertRegraDisponibilidade({
+        profissionalId: prof1Id,
+        diaSemana: 1,
+        horarioInicio: '09:00',
+        horarioFim: '12:00',
+        intervaloMinutos: 0,
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('maior que zero') });
+
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana: 1,
+      horarioInicio: '09:00',
+      horarioFim: '12:00',
+      intervaloMinutos: 30,
+    });
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana: 1,
+      horarioInicio: '10:00',
+      horarioFim: '14:00',
+      intervaloMinutos: 60,
+    });
+
+    const regras = await listarRegras(prof1Id);
+    expect(regras).toHaveLength(1);
+    expect(regras[0].horario_inicio).toContain('10:00');
+    expect(regras[0].horario_fim).toContain('14:00');
+    expect(regras[0].intervalo_minutos).toBe(60);
+
+    await removerRegraDisponibilidade(prof1Id, 1);
+    expect(await listarRegras(prof1Id)).toHaveLength(0);
+  });
+
+  it('cria, lista apenas futuros e isola remoção de bloqueios por profissional', async () => {
+    const agora = Date.now();
+    await expect(
+      criarBloqueio({
+        profissionalId: prof1Id,
+        inicio: new Date(agora + 60_000),
+        fim: new Date(agora + 60_000),
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('antes do fim') });
+
+    await criarBloqueio({
+      profissionalId: prof1Id,
+      inicio: new Date(agora - 120 * 60_000),
+      fim: new Date(agora - 60 * 60_000),
+      motivo: 'Bloqueio passado',
+    });
+
+    const futuro = await criarBloqueio({
+      profissionalId: prof1Id,
+      inicio: horarioBRT(diaFuturo, 10, 0),
+      fim: horarioBRT(diaFuturo, 11, 0),
+      motivo: 'Consulta médica',
+    });
+
+    const listados = await listarBloqueios(prof1Id);
+    expect(listados).toHaveLength(1);
+    expect(listados[0].id).toBe(futuro.id);
+
+    // prof2 não pode remover bloqueio do prof1
+    await expect(removerBloqueio(futuro.id, prof2Id)).rejects.toMatchObject({
+      statusCode: 404,
+      message: expect.stringContaining('não encontrado'),
+    });
+
+    await removerBloqueio(futuro.id, prof1Id);
+    expect(await listarBloqueios(prof1Id)).toHaveLength(0);
+  });
+
+  it('gera slots respeitando expediente, duração do serviço e ausência de regra', async () => {
+    expect(await consultarHorariosDisponiveis(prof1Id, diaFuturo, 30)).toEqual([]);
+
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana: diaSemanaFuturo,
+      horarioInicio: '09:00',
+      horarioFim: '11:00',
+      intervaloMinutos: 30,
+    });
+
+    // serviço de 60 min em 09:00–11:00 com passo de 30 min -> 09:00, 09:30, 10:00 (10:30 estouraria 11:00)
+    const horarios = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 60);
+    expect(horarios).toEqual([
+      horarioBRT(diaFuturo, 9, 0),
+      horarioBRT(diaFuturo, 9, 30),
+      horarioBRT(diaFuturo, 10, 0),
+    ]);
+  });
+
+  it('filtra agendamentos ativos e bloqueios, libera cancelados/concluídos e suporta agendamentoIdIgnorado', async () => {
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana: diaSemanaFuturo,
+      horarioInicio: '09:00',
+      horarioFim: '12:00',
+      intervaloMinutos: 30,
+    });
+
+    // agendamento ativo de 60 min às 09:30 -> bloqueia 09:30 e 10:00 (para serviço de 30 min)
+    const {
+      rows: [ativo],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'confirmado', 60, 50) RETURNING id`,
+      [clienteId, prof1Id, servicoId, horarioBRT(diaFuturo, 9, 30)],
+    );
+
+    // agendamento cancelado às 10:30 -> NÃO deve bloquear
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'cancelado', 30, 50)`,
+      [clienteId, prof1Id, servicoId, horarioBRT(diaFuturo, 10, 30)],
+    );
+
+    // bloqueio parcial 11:15–11:45 -> bloqueia 11:00 (termina 11:30) e 11:30 (começa 11:30)
+    await criarBloqueio({
+      profissionalId: prof1Id,
+      inicio: horarioBRT(diaFuturo, 11, 15),
+      fim: horarioBRT(diaFuturo, 11, 45),
+    });
+
+    const disponiveis = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 30);
+    expect(disponiveis).toEqual([horarioBRT(diaFuturo, 9, 0), horarioBRT(diaFuturo, 10, 30)]);
+
+    // ignorando o agendamento ativo (caso de reagendamento), 09:30 e 10:00 voltam a ficar livres
+    const comIgnorado = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 30, ativo.id);
+    expect(comIgnorado).toEqual([
+      horarioBRT(diaFuturo, 9, 0),
+      horarioBRT(diaFuturo, 9, 30),
+      horarioBRT(diaFuturo, 10, 0),
+      horarioBRT(diaFuturo, 10, 30),
+    ]);
+
+    await expect(
+      validarHorarioDisponivel(prof1Id, horarioBRT(diaFuturo, 9, 30), 30),
+    ).rejects.toMatchObject({ message: expect.stringContaining('indisponível') });
+    await expect(
+      validarHorarioDisponivel(prof1Id, horarioBRT(diaFuturo, 9, 30), 30, ativo.id),
+    ).resolves.toBeUndefined();
+  });
+
+  it('respeita antecedência mínima do profissional na geração de slots', async () => {
+    const hojeLocal = paraHorarioLocal(new Date());
+    const diaHoje = hojeLocal.getUTCDay();
+
+    await pool.query(`UPDATE profissionais SET antecedencia_minima_horas = 24 WHERE id = $1`, [
+      prof1Id,
+    ]);
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana: diaHoje,
+      horarioInicio: '00:00',
+      horarioFim: '23:59',
+      intervaloMinutos: 60,
+    });
+
+    // qualquer horário de hoje tem menos de 24h de antecedência
+    const slotsHoje = await consultarHorariosDisponiveis(prof1Id, new Date(), 30);
+    expect(slotsHoje).toEqual([]);
+  });
+
+  it('agrega e deduplica horários entre profissionais ativos, ignorando inativos, e escolhe quem está livre', async () => {
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana: diaSemanaFuturo,
+      horarioInicio: '09:00',
+      horarioFim: '10:00',
+      intervaloMinutos: 30,
+    });
+    await upsertRegraDisponibilidade({
+      profissionalId: prof2Id,
+      diaSemana: diaSemanaFuturo,
+      horarioInicio: '09:30',
+      horarioFim: '10:30',
+      intervaloMinutos: 30,
+    });
+    await upsertRegraDisponibilidade({
+      profissionalId: profInativoId,
+      diaSemana: diaSemanaFuturo,
+      horarioInicio: '14:00',
+      horarioFim: '15:00',
+      intervaloMinutos: 30,
+    });
+
+    const combinados = await consultarHorariosDisponiveisParaServico(servicoId, diaFuturo, 30);
+    expect(combinados).toEqual([
+      horarioBRT(diaFuturo, 9, 0),
+      horarioBRT(diaFuturo, 9, 30),
+      horarioBRT(diaFuturo, 10, 0),
+    ]);
+
+    // ocupa prof1 às 09:30 -> obterProfissionalDisponivel deve retornar prof2
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+      [clienteId, prof1Id, servicoId, horarioBRT(diaFuturo, 9, 30)],
+    );
+
+    const escolhido = await obterProfissionalDisponivel(
+      servicoId,
+      horarioBRT(diaFuturo, 9, 30),
+      30,
+    );
+    expect(escolhido).toBe(prof2Id);
+
+    // ocupa prof2 também -> erro de horário ocupado
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+      [clienteId, prof2Id, servicoId, horarioBRT(diaFuturo, 9, 30)],
+    );
+
+    await expect(
+      obterProfissionalDisponivel(servicoId, horarioBRT(diaFuturo, 9, 30), 30),
+    ).rejects.toMatchObject({
+      name: 'AppError',
+      message: expect.stringContaining('acabou de ser ocupado'),
+    });
+  });
+});

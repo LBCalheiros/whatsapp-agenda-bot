@@ -2,6 +2,7 @@ import { pool } from '@/infra/database';
 import {
   atualizarConfiguracaoEmpresa,
   obterConfiguracaoEmpresa,
+  obterConfiguracaoEmpresaSegura,
 } from '@/models/configuracaoEmpresa';
 
 describe('models/configuracaoEmpresa (integração)', () => {
@@ -69,5 +70,26 @@ describe('models/configuracaoEmpresa (integração)', () => {
     const depois = await atualizarConfiguracaoEmpresa({});
 
     expect(depois).toEqual(antes);
+  });
+
+  it('obterConfiguracaoEmpresaSegura retorna configuração vazia sem lançar quando o banco falha', async () => {
+    jest
+      .spyOn(pool, 'query')
+      .mockImplementationOnce((() =>
+        Promise.reject(new Error('banco indisponível'))) as typeof pool.query);
+
+    const resultado = await obterConfiguracaoEmpresaSegura();
+
+    expect(resultado).toEqual({
+      nome: null,
+      telefone: null,
+      endereco: null,
+      mensagem_inicial: null,
+      mensagem_confirmacao: null,
+      mensagem_encerramento: null,
+      atualizado_em: null,
+    });
+
+    jest.restoreAllMocks();
   });
 });

@@ -11,10 +11,13 @@ import {
   marcarComoConfirmado,
   marcarComoNaoCompareceu,
   alterarServicoDoAgendamento,
+  atualizarObservacoes,
   listarAgendamentos,
+  calcularReceita,
   contarAgendamentosAntigos,
+  limparAgendamentosAntigos,
 } from '@/models/agendamento';
-import { paraHorarioLocal } from '@/infra/data';
+import { criarDataBRT, paraHorarioLocal } from '@/infra/data';
 import { atualizarServico } from '@/models/servico';
 
 describe('models/agendamento (integração)', () => {
@@ -23,66 +26,28 @@ describe('models/agendamento (integração)', () => {
   let clienteId: number;
   let servicoConflitoId: number;
   let servicoSnapshotId: number;
-
-  it('mantém duração e preço do agendamento mesmo após alteração do serviço', async () => {
-    const dataHora = dataFutura(240);
-
-    const agendamento = await criarAgendamento({
-      clienteId,
-      profissionalId,
-      servicoId: servicoSnapshotId,
-      dataHora,
-    });
-
-    expect(agendamento.duracao_minutos).toBe(30);
-    expect(Number(agendamento.preco)).toBe(50);
-
-    await atualizarServico(servicoSnapshotId, {
-      duracaoMinutos: 60,
-      preco: 80,
-    });
-
-    const { rows } = await pool.query(
-      `SELECT duracao_minutos, preco
-     FROM agendamentos
-     WHERE id = $1`,
-      [agendamento.id],
-    );
-
-    expect(rows[0].duracao_minutos).toBe(30);
-    expect(Number(rows[0].preco)).toBe(50);
-
-    const { rows: servicos } = await pool.query(
-      `SELECT duracao_minutos, preco
-     FROM servicos
-     WHERE id = $1`,
-      [servicoSnapshotId],
-    );
-
-    expect(servicos[0].duracao_minutos).toBe(60);
-    expect(Number(servicos[0].preco)).toBe(80);
-  });
+  const servicosExtrasIds: number[] = [];
 
   beforeAll(async () => {
     const profissional = await pool.query(
       `INSERT INTO profissionais (nome, telefone_contato, ativo)
-     VALUES ('Teste Jest', '5511900000000', true)
-     RETURNING id`,
+       VALUES ('Teste Jest', '5511900000000', true)
+       RETURNING id`,
     );
 
     profissionalId = profissional.rows[0].id;
 
     const servicoSnapshot = await pool.query(
       `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
-     VALUES ('Serviço Snapshot Jest', 30, 50, true)
-     RETURNING id`,
+       VALUES ('Serviço Snapshot Jest', 30, 50, true)
+       RETURNING id`,
     );
 
     servicoSnapshotId = servicoSnapshot.rows[0].id;
 
     await pool.query(
       `INSERT INTO profissional_servicos (profissional_id, servico_id)
-   VALUES ($1, $2)`,
+       VALUES ($1, $2)`,
       [profissionalId, servicoSnapshotId],
     );
 
@@ -133,15 +98,27 @@ describe('models/agendamento (integração)', () => {
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
+
+    await pool.query(`UPDATE profissionais SET antecedencia_minima_horas = $2 WHERE id = $1`, [
+      profissionalId,
+      ANTECEDENCIA_MINIMA_HORAS,
+    ]);
+
     await pool.query(
       `DELETE FROM historico_agendamentos
-     WHERE agendamento_id IN (
-       SELECT id FROM agendamentos WHERE profissional_id = $1
-     )`,
+       WHERE agendamento_id IN (
+         SELECT id FROM agendamentos WHERE profissional_id = $1
+       )`,
       [profissionalId],
     );
 
     await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profissionalId]);
+
+    if (servicosExtrasIds.length > 0) {
+      await pool.query(`DELETE FROM servicos WHERE id = ANY($1::int[])`, [servicosExtrasIds]);
+      servicosExtrasIds.length = 0;
+    }
   });
 
   afterAll(async () => {
@@ -163,13 +140,103 @@ describe('models/agendamento (integração)', () => {
       profissionalId,
     ]);
 
+    if (servicosExtrasIds.length > 0) {
+      await pool.query(`DELETE FROM servicos WHERE id = ANY($1::int[])`, [servicosExtrasIds]);
+    }
+
     await pool.query(`DELETE FROM clientes WHERE id = $1`, [clienteId]);
-    await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoId]);
-    await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoConflitoId]);
-    await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoSnapshotId]);
+    await pool.query(`DELETE FROM servicos WHERE id = ANY($1::int[])`, [
+      [servicoId, servicoConflitoId, servicoSnapshotId],
+    ]);
     await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profissionalId]);
 
     await pool.end();
+  });
+
+  async function inserirAgendamentoPassado(minutosAtras: number): Promise<number> {
+    return inserirAgendamentoEm(-minutosAtras);
+  }
+
+  async function inserirAgendamentoEm(minutosAPartirDeAgora: number): Promise<number> {
+    const inicio = new Date(Date.now() + minutosAPartirDeAgora * 60 * 1000);
+    const { rows } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id`,
+      [clienteId, profissionalId, servicoId, inicio, 30, 50],
+    );
+    return rows[0].id;
+  }
+
+  async function criarServicoExtra(opcoes: {
+    duracaoMinutos: number;
+    preco: number | null;
+    ativo?: boolean;
+    vincular?: boolean;
+  }): Promise<number> {
+    const { rows } = await pool.query(
+      `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id`,
+      [
+        `Serviço extra Jest ${Date.now()}-${Math.random()}`,
+        opcoes.duracaoMinutos,
+        opcoes.preco,
+        opcoes.ativo ?? true,
+      ],
+    );
+
+    const id = rows[0].id as number;
+    servicosExtrasIds.push(id);
+
+    if (opcoes.vincular ?? true) {
+      await pool.query(
+        `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+        [profissionalId, id],
+      );
+    }
+
+    return id;
+  }
+
+  it('mantém duração e preço do agendamento mesmo após alteração do serviço', async () => {
+    const dataHora = dataFutura(240);
+
+    const agendamento = await criarAgendamento({
+      clienteId,
+      profissionalId,
+      servicoId: servicoSnapshotId,
+      dataHora,
+    });
+
+    expect(agendamento.duracao_minutos).toBe(30);
+    expect(Number(agendamento.preco)).toBe(50);
+
+    await atualizarServico(servicoSnapshotId, {
+      duracaoMinutos: 60,
+      preco: 80,
+    });
+
+    const { rows } = await pool.query(
+      `SELECT duracao_minutos, preco
+       FROM agendamentos
+       WHERE id = $1`,
+      [agendamento.id],
+    );
+
+    expect(rows[0].duracao_minutos).toBe(30);
+    expect(Number(rows[0].preco)).toBe(50);
+
+    const { rows: servicos } = await pool.query(
+      `SELECT duracao_minutos, preco
+       FROM servicos
+       WHERE id = $1`,
+      [servicoSnapshotId],
+    );
+
+    expect(servicos[0].duracao_minutos).toBe(60);
+    expect(Number(servicos[0].preco)).toBe(80);
   });
 
   it('cria um agendamento válido', async () => {
@@ -196,7 +263,66 @@ describe('models/agendamento (integração)', () => {
         servicoId,
         dataHora,
       }),
-    ).rejects.toThrow(AppError);
+    ).rejects.toMatchObject({
+      name: 'AppError',
+      message: expect.stringContaining(`${ANTECEDENCIA_MINIMA_HORAS}h de antecedência`),
+    });
+  });
+
+  it('respeita antecedência mínima personalizada do profissional', async () => {
+    await pool.query(`UPDATE profissionais SET antecedencia_minima_horas = 6 WHERE id = $1`, [
+      profissionalId,
+    ]);
+
+    await expect(
+      criarAgendamento({
+        clienteId,
+        profissionalId,
+        servicoId,
+        dataHora: dataFutura(4),
+      }),
+    ).rejects.toMatchObject({
+      name: 'AppError',
+      message: expect.stringContaining('6h de antecedência'),
+    });
+  });
+
+  it('rejeita agendamento para serviço não atendido pelo profissional ou serviço inativo', async () => {
+    const naoVinculadoId = await criarServicoExtra({
+      duracaoMinutos: 30,
+      preco: 40,
+      vincular: false,
+    });
+    const inativoId = await criarServicoExtra({
+      duracaoMinutos: 30,
+      preco: 40,
+      ativo: false,
+      vincular: true,
+    });
+
+    await expect(
+      criarAgendamento({
+        clienteId,
+        profissionalId,
+        servicoId: naoVinculadoId,
+        dataHora: dataFutura(48),
+      }),
+    ).rejects.toMatchObject({
+      name: 'AppError',
+      message: expect.stringContaining('não atende'),
+    });
+
+    await expect(
+      criarAgendamento({
+        clienteId,
+        profissionalId,
+        servicoId: inativoId,
+        dataHora: dataFutura(48),
+      }),
+    ).rejects.toMatchObject({
+      name: 'AppError',
+      message: expect.stringContaining('não encontrado ou inativo'),
+    });
   });
 
   it('rejeita dois agendamentos no mesmo horário pro mesmo profissional (conflito)', async () => {
@@ -216,7 +342,10 @@ describe('models/agendamento (integração)', () => {
         servicoId,
         dataHora,
       }),
-    ).rejects.toThrow(AppError);
+    ).rejects.toMatchObject({
+      name: 'AppError',
+      message: expect.stringContaining('indisponível'),
+    });
   });
 
   it('não permite dois agendamentos concorrentes que se sobrepõem', async () => {
@@ -275,7 +404,10 @@ describe('models/agendamento (integração)', () => {
       dataHora,
     });
 
-    await expect(cancelarComoCliente(agendamento.id)).rejects.toThrow(AppError);
+    await expect(cancelarComoCliente(agendamento.id)).rejects.toMatchObject({
+      name: 'AppError',
+      message: expect.stringContaining('24h'),
+    });
   });
 
   it('reagenda pra um novo horário válido', async () => {
@@ -299,7 +431,7 @@ describe('models/agendamento (integração)', () => {
     expect(new Date(rows[0].data_hora).getTime()).toBe(novaDataHora.getTime());
   });
 
-  it('rejeita reagendamento pra menos da antecedência mínima', async () => {
+  it('rejeita reagendamento pra menos da antecedência mínima com mensagem específica', async () => {
     const dataHora = dataFutura(168);
 
     const agendamento = await criarAgendamento({
@@ -311,39 +443,45 @@ describe('models/agendamento (integração)', () => {
 
     await expect(
       reagendarAgendamento(agendamento.id, dataFutura(ANTECEDENCIA_MINIMA_HORAS - 1)),
-    ).rejects.toThrow(AppError);
+    ).rejects.toMatchObject({
+      name: 'AppError',
+      message: expect.stringContaining(`${ANTECEDENCIA_MINIMA_HORAS}h de antecedência`),
+    });
   });
 
-  it('registra histórico ao cancelar e ao reagendar', async () => {
-    const dataHora = dataFutura(200);
-
+  it('registra histórico detalhado ao reagendar e ao cancelar', async () => {
+    const dataOriginal = dataFutura(200);
     const agendamento = await criarAgendamento({
       clienteId,
       profissionalId,
       servicoId,
-      dataHora,
+      dataHora: dataOriginal,
     });
 
-    await reagendarAgendamento(agendamento.id, dataFutura(210));
+    const dataRemarcada = dataFutura(210);
+    await reagendarAgendamento(agendamento.id, dataRemarcada);
+    await cancelarAgendamento(agendamento.id);
 
     const { rows } = await pool.query(
-      `SELECT * FROM historico_agendamentos WHERE agendamento_id = $1`,
+      `SELECT status_anterior, status_novo, data_hora_anterior
+       FROM historico_agendamentos
+       WHERE agendamento_id = $1
+       ORDER BY id`,
       [agendamento.id],
     );
 
-    expect(rows.length).toBeGreaterThan(0);
-  });
-
-  it('não permite cancelar um agendamento já concluído', async () => {
-    const id = await inserirAgendamentoPassado(10);
-
-    await marcarComoCompleto(id);
-
-    await expect(cancelarAgendamento(id)).rejects.toMatchObject({
-      message: expect.stringContaining('completo'),
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      status_anterior: 'agendado',
+      status_novo: 'agendado',
     });
+    expect(new Date(rows[0].data_hora_anterior).getTime()).toBe(dataOriginal.getTime());
 
-    await limparAgendamento(id);
+    expect(rows[1]).toEqual({
+      status_anterior: 'agendado',
+      status_novo: 'cancelado',
+      data_hora_anterior: null,
+    });
   });
 
   it('não permite concluir antes do horário do agendamento', async () => {
@@ -374,7 +512,7 @@ describe('models/agendamento (integração)', () => {
     });
   });
 
-  it('não permite concluir novamente um agendamento já concluído', async () => {
+  it('é idempotente ao concluir novamente um agendamento já concluído', async () => {
     const id = await inserirAgendamentoPassado(10);
 
     await marcarComoCompleto(id);
@@ -397,8 +535,6 @@ describe('models/agendamento (integração)', () => {
     );
 
     expect(historicoDepois.rows[0].total).toBe(historicoAntes.rows[0].total);
-
-    await limparAgendamento(id);
   });
 
   it('permite reagendamento administrativo sem antecedência mínima', async () => {
@@ -453,8 +589,6 @@ describe('models/agendamento (integração)', () => {
     await expect(reagendarComoAdmin(id, dataFutura(180))).rejects.toMatchObject({
       message: expect.stringContaining('agendamentos ativos'),
     });
-
-    await limparAgendamento(id);
   });
 
   it('rejeita remarcação pelo cliente a menos de 24h do horário atual', async () => {
@@ -463,30 +597,7 @@ describe('models/agendamento (integração)', () => {
     await expect(reagendarAgendamento(id, dataFutura(100))).rejects.toMatchObject({
       message: expect.stringContaining('24h'),
     });
-
-    await limparAgendamento(id);
   });
-
-  async function inserirAgendamentoPassado(minutosAtras: number): Promise<number> {
-    return inserirAgendamentoEm(-minutosAtras);
-  }
-
-  async function inserirAgendamentoEm(minutosAPartirDeAgora: number): Promise<number> {
-    const inicio = new Date(Date.now() + minutosAPartirDeAgora * 60 * 1000);
-    const { rows } = await pool.query(
-      `INSERT INTO agendamentos
-       (cliente_id, profissional_id, servico_id, data_hora, duracao_minutos, preco)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id`,
-      [clienteId, profissionalId, servicoId, inicio, 30, 50],
-    );
-    return rows[0].id;
-  }
-
-  async function limparAgendamento(id: number) {
-    await pool.query(`DELETE FROM historico_agendamentos WHERE agendamento_id = $1`, [id]);
-    await pool.query(`DELETE FROM agendamentos WHERE id = $1`, [id]);
-  }
 
   it('marca como não compareceu depois do horário e registra histórico', async () => {
     const id = await inserirAgendamentoPassado(10);
@@ -502,8 +613,6 @@ describe('models/agendamento (integração)', () => {
     expect(historico.rows).toEqual([
       { status_anterior: 'agendado', status_novo: 'nao_compareceu' },
     ]);
-
-    await limparAgendamento(id);
   });
 
   it('não permite marcar não compareceu antes do horário', async () => {
@@ -530,8 +639,6 @@ describe('models/agendamento (integração)', () => {
       [id],
     );
     expect(historico.rows[0].total).toBe(1);
-
-    await limparAgendamento(id);
   });
 
   it('não permite marcar não compareceu em agendamento cancelado', async () => {
@@ -541,8 +648,6 @@ describe('models/agendamento (integração)', () => {
     await expect(marcarComoNaoCompareceu(cancelado)).rejects.toMatchObject({
       message: expect.stringContaining('cancelado'),
     });
-
-    await limparAgendamento(cancelado);
   });
 
   it('permite corrigir entre concluído e não compareceu nos dois sentidos', async () => {
@@ -567,8 +672,6 @@ describe('models/agendamento (integração)', () => {
       { status_anterior: 'completo', status_novo: 'nao_compareceu' },
       { status_anterior: 'nao_compareceu', status_novo: 'completo' },
     ]);
-
-    await limparAgendamento(id);
   });
 
   it('não permite cancelar agendamento já concluído ou não compareceu', async () => {
@@ -583,9 +686,6 @@ describe('models/agendamento (integração)', () => {
     await expect(cancelarAgendamento(faltou)).rejects.toMatchObject({
       message: expect.stringContaining('nao_compareceu'),
     });
-
-    await limparAgendamento(concluido);
-    await limparAgendamento(faltou);
   });
 
   it('conta como antigos só os finalizados fora da janela do histórico', async () => {
@@ -611,57 +711,94 @@ describe('models/agendamento (integração)', () => {
       return id;
     }
 
-    const ids = [
-      await inserirComStatus(40, 10, 'completo'), // antigo: conta
-      await inserirComStatus(40, 70, 'nao_compareceu'), // antigo: conta
-      await inserirComStatus(40, 130, 'cancelado', 40), // cancelado há 40 dias: conta
-      await inserirComStatus(10, 10, 'completo'), // dentro da janela: não conta
-      await inserirComStatus(40, 190, 'agendado'), // ativo antigo: nunca conta
-      await inserirComStatus(40, 250, 'cancelado', 2), // cancelado há 2 dias: não conta
-    ];
+    await inserirComStatus(40, 10, 'completo'); // antigo: conta
+    await inserirComStatus(40, 70, 'nao_compareceu'); // antigo: conta
+    await inserirComStatus(40, 130, 'cancelado', 40); // cancelado há 40 dias: conta
+    await inserirComStatus(10, 10, 'completo'); // dentro da janela: não conta
+    await inserirComStatus(40, 190, 'agendado'); // ativo antigo: nunca conta
+    await inserirComStatus(40, 250, 'cancelado', 2); // cancelado há 2 dias: não conta
 
     const depois = await contarAgendamentosAntigos();
     expect(depois.total - antes.total).toBe(3);
+  });
 
-    for (const id of ids) {
-      await limparAgendamento(id);
+  it('limpa apenas agendamentos finalizados antigos, preservando ativos e janela recente', async () => {
+    const minutosPorDia = 24 * 60;
+    const client = await pool.connect();
+
+    try {
+      await client.query('BEGIN');
+      jest
+        .spyOn(pool, 'query')
+        .mockImplementation(((...args: unknown[]) =>
+          (client.query as (...a: unknown[]) => unknown)(...args)) as typeof pool.query);
+
+      async function inserirNoTx(
+        diasAtras: number,
+        deslocamentoMinutos: number,
+        status: string,
+        cancelamentoDiasAtras?: number,
+      ): Promise<number> {
+        const inicio = new Date(
+          Date.now() - (diasAtras * minutosPorDia + deslocamentoMinutos) * 60_000,
+        );
+        const { rows } = await client.query(
+          `INSERT INTO agendamentos
+           (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+           VALUES ($1, $2, $3, $4, $5, 30, 50)
+           RETURNING id`,
+          [clienteId, profissionalId, servicoId, inicio, status],
+        );
+        const id = rows[0].id as number;
+        if (cancelamentoDiasAtras !== undefined) {
+          await client.query(
+            `INSERT INTO historico_agendamentos
+             (agendamento_id, status_anterior, status_novo, alterado_em)
+             VALUES ($1, 'agendado', 'cancelado', now() - make_interval(days => $2))`,
+            [id, cancelamentoDiasAtras],
+          );
+        }
+        return id;
+      }
+
+      const antes = await contarAgendamentosAntigos();
+
+      const completoAntigo = await inserirNoTx(45, 10, 'completo');
+      const faltaAntiga = await inserirNoTx(45, 70, 'nao_compareceu');
+      const canceladoAntigo = await inserirNoTx(45, 130, 'cancelado', 45);
+      const completoRecente = await inserirNoTx(5, 10, 'completo');
+      const ativoAntigo = await inserirNoTx(45, 190, 'agendado');
+      const canceladoRecente = await inserirNoTx(45, 250, 'cancelado', 3);
+
+      const { removidos } = await limparAgendamentosAntigos();
+      expect(removidos).toBe(antes.total + 3);
+
+      const { rows: restantes } = await client.query(
+        `SELECT id FROM agendamentos WHERE id = ANY($1::int[]) ORDER BY id`,
+        [
+          [
+            completoAntigo,
+            faltaAntiga,
+            canceladoAntigo,
+            completoRecente,
+            ativoAntigo,
+            canceladoRecente,
+          ],
+        ],
+      );
+
+      expect(restantes.map((r) => r.id)).toEqual(
+        [completoRecente, ativoAntigo, canceladoRecente].sort((a, b) => a - b),
+      );
+    } finally {
+      jest.restoreAllMocks();
+      await client.query('ROLLBACK');
+      client.release();
     }
   });
 
-  async function criarServicoParaTroca(opcoes: {
-    duracaoMinutos: number;
-    preco: number;
-    ativo?: boolean;
-    vincular?: boolean;
-  }): Promise<number> {
-    const { rows } = await pool.query(
-      `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id`,
-      [
-        `Serviço troca Jest ${Date.now()}-${Math.random()}`,
-        opcoes.duracaoMinutos,
-        opcoes.preco,
-        opcoes.ativo ?? true,
-      ],
-    );
-
-    if (opcoes.vincular ?? true) {
-      await pool.query(
-        `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
-        [profissionalId, rows[0].id],
-      );
-    }
-
-    return rows[0].id;
-  }
-
-  async function removerServicoDeTroca(id: number) {
-    await pool.query(`DELETE FROM servicos WHERE id = $1`, [id]);
-  }
-
   it('troca o serviço antes da confirmação e passa a usar duração e preço do novo serviço', async () => {
-    const novoServicoId = await criarServicoParaTroca({ duracaoMinutos: 45, preco: 80 });
+    const novoServicoId = await criarServicoExtra({ duracaoMinutos: 45, preco: 80 });
     const id = await inserirAgendamentoEm(60 * 24 * 7);
 
     const resultado = await alterarServicoDoAgendamento(id, novoServicoId);
@@ -670,13 +807,10 @@ describe('models/agendamento (integração)', () => {
     expect(resultado.duracao_minutos).toBe(45);
     expect(Number(resultado.preco)).toBe(80);
     expect(resultado.status).toBe('agendado');
-
-    await limparAgendamento(id);
-    await removerServicoDeTroca(novoServicoId);
   });
 
   it('não permite trocar o serviço depois da confirmação', async () => {
-    const novoServicoId = await criarServicoParaTroca({ duracaoMinutos: 30, preco: 60 });
+    const novoServicoId = await criarServicoExtra({ duracaoMinutos: 30, preco: 60 });
     const id = await inserirAgendamentoEm(60 * 24 * 7);
 
     await marcarComoConfirmado(id);
@@ -684,9 +818,6 @@ describe('models/agendamento (integração)', () => {
     await expect(alterarServicoDoAgendamento(id, novoServicoId)).rejects.toMatchObject({
       message: expect.stringContaining('antes da confirmação'),
     });
-
-    await limparAgendamento(id);
-    await removerServicoDeTroca(novoServicoId);
   });
 
   it('confirma o agendamento uma única vez e registra no histórico', async () => {
@@ -703,8 +834,6 @@ describe('models/agendamento (integração)', () => {
       [id],
     );
     expect(historico.rows).toEqual([{ status_anterior: 'agendado', status_novo: 'confirmado' }]);
-
-    await limparAgendamento(id);
   });
 
   it('não permite confirmar um agendamento cancelado', async () => {
@@ -714,17 +843,15 @@ describe('models/agendamento (integração)', () => {
     await expect(marcarComoConfirmado(id)).rejects.toMatchObject({
       message: expect.stringContaining('cancelado'),
     });
-
-    await limparAgendamento(id);
   });
 
   it('recusa trocar para serviço que o profissional não atende ou que está desativado', async () => {
-    const naoAtendido = await criarServicoParaTroca({
+    const naoAtendido = await criarServicoExtra({
       duracaoMinutos: 30,
       preco: 50,
       vincular: false,
     });
-    const desativado = await criarServicoParaTroca({ duracaoMinutos: 30, preco: 50, ativo: false });
+    const desativado = await criarServicoExtra({ duracaoMinutos: 30, preco: 50, ativo: false });
     const id = await inserirAgendamentoEm(60 * 24 * 7);
 
     await expect(alterarServicoDoAgendamento(id, naoAtendido)).rejects.toMatchObject({
@@ -733,17 +860,13 @@ describe('models/agendamento (integração)', () => {
     await expect(alterarServicoDoAgendamento(id, desativado)).rejects.toMatchObject({
       message: expect.stringContaining('desativado'),
     });
-
-    await limparAgendamento(id);
-    await removerServicoDeTroca(naoAtendido);
-    await removerServicoDeTroca(desativado);
   });
 
   it('recusa trocar para um serviço mais longo que invade o próximo agendamento', async () => {
-    const longo = await criarServicoParaTroca({ duracaoMinutos: 60, preco: 90 });
+    const longo = await criarServicoExtra({ duracaoMinutos: 60, preco: 90 });
     const base = 60 * 24 * 8;
     const primeiro = await inserirAgendamentoEm(base);
-    const segundo = await inserirAgendamentoEm(base + 30);
+    await inserirAgendamentoEm(base + 30);
 
     await expect(alterarServicoDoAgendamento(primeiro, longo)).rejects.toMatchObject({
       message: expect.stringContaining('mais longo'),
@@ -753,10 +876,21 @@ describe('models/agendamento (integração)', () => {
       primeiro,
     ]);
     expect(rows[0].servico_id).toBe(servicoId);
+  });
 
-    await limparAgendamento(primeiro);
-    await limparAgendamento(segundo);
-    await removerServicoDeTroca(longo);
+  it('atualiza observações e retorna 404 para agendamento inexistente', async () => {
+    const id = await inserirAgendamentoEm(60 * 24 * 7);
+
+    const atualizado = await atualizarObservacoes(id, 'Cliente prefere manhã');
+    expect(atualizado.observacoes).toBe('Cliente prefere manhã');
+
+    const limpo = await atualizarObservacoes(id, null);
+    expect(limpo.observacoes).toBeNull();
+
+    await expect(atualizarObservacoes(999999999, 'teste')).rejects.toMatchObject({
+      name: 'AppError',
+      statusCode: 404,
+    });
   });
 
   it('lista agendamento ativo já passado só com incluirAtivosPassados', async () => {
@@ -771,8 +905,105 @@ describe('models/agendamento (integração)', () => {
     await marcarComoNaoCompareceu(id);
     const depois = await listarAgendamentos({ apenasFuturos: true, incluirAtivosPassados: true });
     expect(depois.some((a) => a.id === id)).toBe(false);
+  });
 
-    await limparAgendamento(id);
+  it('filtra histórico, buscaCliente e intervalo BRT em listarAgendamentos', async () => {
+    const concluidoRecente = await inserirAgendamentoPassado(120);
+    await marcarComoCompleto(concluidoRecente);
+
+    const canceladoRecente = await inserirAgendamentoEm(60 * 48);
+    await cancelarAgendamento(canceladoRecente);
+
+    const futuroAtivo = await inserirAgendamentoEm(60 * 72);
+
+    const historico = await listarAgendamentos({
+      profissionalId,
+      historico: true,
+      buscaCliente: 'Cliente Jest',
+    });
+    const idsHistorico = historico.map((a) => a.id);
+
+    expect(idsHistorico).toContain(concluidoRecente);
+    expect(idsHistorico).toContain(canceladoRecente);
+    expect(idsHistorico).not.toContain(futuroAtivo);
+
+    // filtro por data em BRT: 00:30Z de 2020-02-11 ainda é 2020-02-10 em Brasília
+    const {
+      rows: [borda],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, '2020-02-11T00:30:00.000Z', 'completo', 30, 50)
+       RETURNING id`,
+      [clienteId, profissionalId, servicoId],
+    );
+
+    const dia10 = await listarAgendamentos({
+      profissionalId,
+      dataInicio: criarDataBRT('2020-02-10'),
+      dataFim: criarDataBRT('2020-02-10'),
+    });
+    const dia11 = await listarAgendamentos({
+      profissionalId,
+      dataInicio: criarDataBRT('2020-02-11'),
+      dataFim: criarDataBRT('2020-02-11'),
+    });
+
+    expect(dia10.some((a) => a.id === borda.id)).toBe(true);
+    expect(dia11.some((a) => a.id === borda.id)).toBe(false);
+  });
+
+  it('calcula receita apenas de agendamentos concluídos no período BRT, contando sem preço', async () => {
+    const servicoCaroId = await criarServicoExtra({ duracaoMinutos: 30, preco: 120 });
+
+    const registros = [
+      // dentro de 2020-01-15 BRT (00:00 BRT) — completo com preço
+      { servico: servicoId, data: '2020-01-15T03:00:00.000Z', status: 'completo', preco: 50 },
+      // dentro de 2020-01-15 BRT (23:30 BRT = 02:30Z do dia 16) — completo sem preço
+      { servico: servicoId, data: '2020-01-16T02:30:00.000Z', status: 'completo', preco: null },
+      // dentro de 2020-01-15 BRT — outro serviço completo
+      { servico: servicoCaroId, data: '2020-01-15T15:00:00.000Z', status: 'completo', preco: 120 },
+      // fora do dia BRT (23:59 de 14/01 BRT = 02:59Z de 15/01) — não deve contar
+      { servico: servicoCaroId, data: '2020-01-15T02:59:00.000Z', status: 'completo', preco: 999 },
+      // status não concluídos no mesmo dia — não devem contar
+      { servico: servicoId, data: '2020-01-15T16:00:00.000Z', status: 'agendado', preco: 200 },
+      { servico: servicoId, data: '2020-01-15T17:00:00.000Z', status: 'cancelado', preco: 200 },
+      {
+        servico: servicoId,
+        data: '2020-01-15T18:00:00.000Z',
+        status: 'nao_compareceu',
+        preco: 200,
+      },
+    ];
+
+    for (const r of registros) {
+      await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, $5, 30, $6)`,
+        [clienteId, profissionalId, r.servico, r.data, r.status, r.preco],
+      );
+    }
+
+    const dia = criarDataBRT('2020-01-15');
+    const receita = await calcularReceita({ dataInicio: dia, dataFim: dia });
+
+    expect(receita.totalGeral).toBe(170);
+    expect(receita.quantidadeSemPreco).toBe(1);
+    expect(receita.porServico).toEqual([
+      expect.objectContaining({
+        servicoId: servicoCaroId,
+        quantidade: 1,
+        total: 120,
+        quantidadeSemPreco: 0,
+      }),
+      expect.objectContaining({
+        servicoId,
+        quantidade: 2,
+        total: 50,
+        quantidadeSemPreco: 1,
+      }),
+    ]);
   });
 });
 
@@ -783,8 +1014,9 @@ function dataFutura(horasNoFuturo: number): Date {
 
   const local = paraHorarioLocal(data);
 
-  if (local.getUTCHours() === 23 && local.getUTCMinutes() === 30) {
-    data.setTime(data.getTime() - 30 * 60_000);
+  // garante folga de 2h antes da meia-noite BRT para serviços de 60 min + offset de 30 min
+  if (local.getUTCHours() >= 22) {
+    data.setTime(data.getTime() - 2 * 60 * 60_000);
   }
 
   return data;
