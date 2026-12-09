@@ -1,6 +1,22 @@
 import { pool } from '@/infra/database';
 import { gerarHashSenha, verificarSenha } from '@/infra/senha';
 import { AppError } from '@/infra/errors';
+import { normalizarTelefone } from '@/infra/telefone';
+
+function normalizarTelefoneNotificacaoOpcional(telefone: string | null): string | null {
+  if (telefone === null) return null;
+  const limpo = telefone.trim();
+  if (!limpo) return null;
+
+  const normalizado = normalizarTelefone(limpo);
+  if (!normalizado) {
+    throw new AppError(
+      'Telefone de notificação inválido. Informe com DDD (ex.: 11999999999 ou 5511999999999)',
+      400,
+    );
+  }
+  return normalizado;
+}
 
 export type UsuarioAdmin = {
   id: number;
@@ -29,6 +45,7 @@ export async function criarUsuarioAdmin(
   profissionalId: number | null = null,
 ) {
   const senhaHash = gerarHashSenha(senhaPlana);
+  const telefoneNormalizado = normalizarTelefoneNotificacaoOpcional(telefoneNotificacao);
 
   function ehViolacaoDeConstraintUnica(error: unknown): error is { code: string } {
     return typeof error === 'object' && error !== null && 'code' in error;
@@ -39,7 +56,7 @@ export async function criarUsuarioAdmin(
       `INSERT INTO usuarios_admin (email, senha_hash, role, telefone_notificacao, profissional_id)
        VALUES ($1, $2, $3, $4, $5)
        RETURNING ${COLUNAS_SEGURAS}`,
-      [email, senhaHash, role, telefoneNotificacao, profissionalId],
+      [email, senhaHash, role, telefoneNormalizado, profissionalId],
     );
     return rows[0];
   } catch (error) {
@@ -137,7 +154,7 @@ export async function atualizarPerfilProprio(
     campos.push(`email = $${valores.length}`);
   }
   if (dados.telefoneNotificacao !== undefined) {
-    valores.push(dados.telefoneNotificacao);
+    valores.push(normalizarTelefoneNotificacaoOpcional(dados.telefoneNotificacao));
     campos.push(`telefone_notificacao = $${valores.length}`);
   }
   if (dados.novaSenha !== undefined) {
@@ -201,7 +218,7 @@ export async function atualizarFuncionarioComoGerente(
     campos.push(`email = $${valores.length}`);
   }
   if (dados.telefoneNotificacao !== undefined) {
-    valores.push(dados.telefoneNotificacao);
+    valores.push(normalizarTelefoneNotificacaoOpcional(dados.telefoneNotificacao));
     campos.push(`telefone_notificacao = $${valores.length}`);
   }
 
@@ -297,12 +314,13 @@ export async function atualizarTelefoneNotificacao(
   email: string,
   telefoneNotificacao: string | null,
 ): Promise<UsuarioAdmin> {
+  const telefoneNormalizado = normalizarTelefoneNotificacaoOpcional(telefoneNotificacao);
   const { rows } = await pool.query(
     `UPDATE usuarios_admin
      SET telefone_notificacao = $1
      WHERE email = $2
      RETURNING id, email, role, telefone_notificacao, criado_em`,
-    [telefoneNotificacao, email],
+    [telefoneNormalizado, email],
   );
 
   if (rows.length === 0) {

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, FormEvent } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { limparCacheApi } from '@/lib/cacheApi';
@@ -124,6 +125,13 @@ export function LoginForm() {
               <Button type="submit" disabled={enviando} className="mt-2 w-full">
                 {enviando ? 'Entrando…' : 'Entrar'}
               </Button>
+
+              <Link
+                href="/painel/esqueci-senha"
+                className="text-center text-sm font-medium text-tinta-suave transition-colors hover:text-tinta"
+              >
+                Esqueci minha senha
+              </Link>
             </div>
           </div>
         </form>

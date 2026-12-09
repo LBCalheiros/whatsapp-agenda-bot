@@ -164,6 +164,39 @@ export async function enviarMensagemTemplateComBotoes(input: {
   return processarResposta(response);
 }
 
+export async function enviarMensagemTemplateAutenticacao(input: {
+  telefone: string;
+  nomeTemplate: string;
+  idiomaCodigo: string;
+  codigo: string;
+}) {
+  const { telefone, nomeTemplate, idiomaCodigo, codigo } = input;
+
+  const response = await chamarApiComRetry({
+    messaging_product: 'whatsapp',
+    to: telefone,
+    type: 'template',
+    template: {
+      name: nomeTemplate,
+      language: { code: idiomaCodigo },
+      components: [
+        {
+          type: 'body',
+          parameters: [{ type: 'text', text: codigo }],
+        },
+        {
+          type: 'button',
+          sub_type: 'url',
+          index: 0,
+          parameters: [{ type: 'text', text: codigo }],
+        },
+      ],
+    },
+  });
+
+  return processarResposta(response);
+}
+
 export async function enviarMensagemBotoes(input: {
   telefone: string;
   corpo: string;
