@@ -47,6 +47,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
 
   let profissionalId: number;
   let servicoId: number;
+  let servicoSecundarioId: number;
   let clienteAtendId: number;
   let clienteCronId: number;
 
@@ -87,9 +88,19 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
       )
     ).rows[0].id;
 
+    // Segundo serviço ativo garante que menu_agendar sempre abra a escolha de serviço,
+    // mesmo em um banco limpo (CI) sem outros serviços pré-cadastrados.
+    servicoSecundarioId = (
+      await pool.query(
+        `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+         VALUES ('Servico Resiliencia Jest 2', 30, 80, true) RETURNING id`,
+      )
+    ).rows[0].id;
+
     await pool.query(
-      `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
-      [profissionalId, servicoId],
+      `INSERT INTO profissional_servicos (profissional_id, servico_id)
+       VALUES ($1, $2), ($1, $3)`,
+      [profissionalId, servicoId, servicoSecundarioId],
     );
 
     // Regras de disponibilidade todos os dias 00:00-23:59
@@ -167,7 +178,9 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     await pool.query(`DELETE FROM clientes WHERE telefone = ANY($1::text[])`, [
       [TELEFONE_BOT, TELEFONE_ATEND, TELEFONE_CRON],
     ]);
-    await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoId]);
+    await pool.query(`DELETE FROM servicos WHERE id = ANY($1::int[])`, [
+      [servicoId, servicoSecundarioId],
+    ]);
     await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profissionalId]);
     await pool.query(
       `DELETE FROM mensagens_whatsapp_processadas WHERE id LIKE 'wamid.resiliencia-%'`,
