@@ -147,4 +147,81 @@ describe('models/atendimento (integração)', () => {
     expect(sucessos).toHaveLength(1);
     expect(falhas).toHaveLength(1);
   });
+
+  it('não notifica funcionário desativado (ativo = false) ao iniciar atendimento', async () => {
+    const telInativo = '5511900000699';
+    const funcInativo = await criarUsuarioAdmin(
+      `jest-atend-inativo-${Date.now()}@teste.local`,
+      'senhaSegura123',
+      telInativo,
+      'funcionario',
+    );
+
+    try {
+      await pool.query(`UPDATE usuarios_admin SET ativo = false WHERE id = $1`, [funcInativo.id]);
+      await iniciarAtendimento(clienteId);
+
+      const telefonesNotificados = mockEnviarTexto.mock.calls.map((c) => c[0]);
+      expect(telefonesNotificados).toContain(TELEFONE_NOTIF);
+      expect(telefonesNotificados).not.toContain(telInativo);
+    } finally {
+      await pool.query(`DELETE FROM usuarios_admin WHERE id = $1`, [funcInativo.id]);
+    }
+  });
+
+  it('impede outro funcionário de assumir atendimento já humano_ativo (409) e permite idempotência para o mesmo', async () => {
+    const outroFunc = await criarUsuarioAdmin(
+      `jest-atend-outro-${Date.now()}@teste.local`,
+      'senhaSegura123',
+      null,
+      'funcionario',
+    );
+
+    try {
+      const atendimento = await iniciarAtendimento(clienteId);
+      const assumido = await assumirAtendimento(atendimento.id, funcionarioId);
+      expect(assumido.funcionario_id).toBe(funcionarioId);
+
+      // Mesmo funcionário reassumir é idempotente
+      const reassumido = await assumirAtendimento(atendimento.id, funcionarioId);
+      expect(reassumido.funcionario_id).toBe(funcionarioId);
+
+      // Outro funcionário recebe 409 com mensagem clara
+      await expect(assumirAtendimento(atendimento.id, outroFunc.id)).rejects.toMatchObject({
+        name: 'AppError',
+        statusCode: 409,
+        message: expect.stringMatching(/outro funcionário/i),
+      });
+    } finally {
+      await pool.query(`DELETE FROM usuarios_admin WHERE id = $1`, [outroFunc.id]);
+    }
+  });
+
+  it('encontra atendimento aberto usando variante de telefone sem o 9º dígito e pagina listagem', async () => {
+    const telComNove = '5511990000601';
+    const telSemNove = '551190000601';
+    const { rows } = await pool.query(
+      `INSERT INTO clientes (telefone, nome) VALUES ($1, 'Cliente 9o Digito Jest') RETURNING id`,
+      [telComNove],
+    );
+    const clienteCelularId = rows[0].id as number;
+
+    try {
+      const atendimento = await iniciarAtendimento(clienteCelularId);
+      const encontrado = await buscarAtendimentoAbertoPorTelefone(telSemNove);
+      expect(encontrado?.id).toBe(atendimento.id);
+
+      const pagina1 = await listarAtendimentos({
+        status: 'aguardando_humano',
+        limite: 1,
+        offset: 0,
+      });
+      expect(pagina1.length).toBeLessThanOrEqual(1);
+    } finally {
+      await pool.query(`DELETE FROM conversas_atendimento WHERE cliente_id = $1`, [
+        clienteCelularId,
+      ]);
+      await pool.query(`DELETE FROM clientes WHERE id = $1`, [clienteCelularId]);
+    }
+  });
 });
