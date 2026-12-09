@@ -6,7 +6,7 @@ import { formatarDataHora, paraHorarioLocal } from '@/infra/data';
 import { variantesDoTelefone } from '@/infra/telefone';
 import { buscarOuCriarClientePorTelefone } from '@/models/cliente';
 import {
-  consultarHorariosDisponiveisParaServico,
+  consultarProximosHorariosParaServico,
   obterProfissionalDisponivel,
 } from '@/models/disponibilidade';
 import {
@@ -337,25 +337,13 @@ async function buscarProximosHorarios(
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
 ): Promise<Date[]> {
-  const agora = Date.now();
-  const encontrados: Date[] = [];
-
-  for (let i = 0; i < DIAS_BUSCA_HORARIOS && encontrados.length < MAX_HORARIOS_EXIBIDOS; i++) {
-    const dia = new Date(agora + i * 24 * 60 * 60 * 1000);
-    const horarios = await consultarHorariosDisponiveisParaServico(
-      servicoId,
-      dia,
-      duracaoMinutos,
-      agendamentoIdIgnorado,
-    );
-
-    for (const horario of horarios) {
-      if (encontrados.length >= MAX_HORARIOS_EXIBIDOS) break;
-      encontrados.push(horario);
-    }
-  }
-
-  return encontrados;
+  return consultarProximosHorariosParaServico(
+    servicoId,
+    duracaoMinutos,
+    DIAS_BUSCA_HORARIOS,
+    MAX_HORARIOS_EXIBIDOS,
+    agendamentoIdIgnorado,
+  );
 }
 
 async function iniciarFluxoAgendamento(telefone: string) {

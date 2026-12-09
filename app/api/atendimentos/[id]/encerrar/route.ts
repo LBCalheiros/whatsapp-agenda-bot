@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { pool } from '@/infra/database';
 import { enviarMensagemTexto } from '@/infra/whatsapp';
 import { comLockDeConversa } from '@/infra/lockConversa';
-import { encerrarAtendimento } from '@/models/atendimento';
+import {
+  buscarTelefoneClientePorId,
+  encerrarAtendimento,
+  resetarEstadoConversaParaMenu,
+} from '@/models/atendimento';
 import { obterConfiguracaoEmpresaSegura } from '@/models/configuracaoEmpresa';
 import { ENCERRAMENTO_PADRAO } from '@/lib/mensagensPadrao';
 import { AppError } from '@/infra/errors';
@@ -19,25 +22,18 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   try {
     const { id } = await params;
     const atendimento = await encerrarAtendimento(validarIdInteiro(id));
-
-    const { rows } = await pool.query(`SELECT telefone FROM clientes WHERE id = $1`, [
-      atendimento.cliente_id,
-    ]);
-    const telefone = rows[0]?.telefone;
+    const telefone = await buscarTelefoneClientePorId(atendimento.cliente_id);
 
     if (telefone) {
       await comLockDeConversa(telefone, async () => {
-        await pool.query(
-          `UPDATE conversas SET estado = 'menu', contexto = NULL, atualizado_em = now() WHERE telefone = $1`,
-          [telefone],
-        );
+        await resetarEstadoConversaParaMenu(telefone);
       });
       const { mensagem_encerramento } = await obterConfiguracaoEmpresaSegura();
       try {
         await enviarMensagemTexto(telefone, mensagem_encerramento ?? ENCERRAMENTO_PADRAO);
       } catch (error) {
         logger.error(
-          { error, atendimentoId: atendimento.id, telefone },
+          { error, atendimentoId: atendimento.id },
           'Falha ao enviar mensagem de encerramento ao cliente',
         );
       }

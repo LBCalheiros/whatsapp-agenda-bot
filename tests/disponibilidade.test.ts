@@ -8,6 +8,7 @@ import {
 import {
   consultarHorariosDisponiveis,
   consultarHorariosDisponiveisParaServico,
+  consultarProximosHorariosParaServico,
   criarBloqueio,
   criarRegraDisponibilidade,
   listarBloqueios,
@@ -373,6 +374,36 @@ describe('models/disponibilidade (integração)', () => {
     } finally {
       await pool.query(`DELETE FROM agendamentos WHERE cliente_id = $1`, [outroClienteId]);
       await pool.query(`DELETE FROM clientes WHERE id = $1`, [outroClienteId]);
+    }
+  });
+
+  it('consultarProximosHorariosParaServico busca em lote (<= 4 queries para 7 dias e múltiplos profissionais)', async () => {
+    for (let dia = 0; dia <= 6; dia++) {
+      await upsertRegraDisponibilidade({
+        profissionalId: prof1Id,
+        diaSemana: dia,
+        horarioInicio: '09:00',
+        horarioFim: '12:00',
+        intervaloMinutos: 30,
+      });
+      await upsertRegraDisponibilidade({
+        profissionalId: prof2Id,
+        diaSemana: dia,
+        horarioInicio: '09:00',
+        horarioFim: '12:00',
+        intervaloMinutos: 30,
+      });
+    }
+
+    const spy = jest.spyOn(pool, 'query');
+    try {
+      const horarios = await consultarProximosHorariosParaServico(servicoId, 30, 7, 3);
+      expect(horarios).toHaveLength(3);
+      expect(horarios[0].getTime()).toBeLessThan(horarios[1].getTime());
+      expect(horarios[1].getTime()).toBeLessThan(horarios[2].getTime());
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(4);
+    } finally {
+      spy.mockRestore();
     }
   });
 });

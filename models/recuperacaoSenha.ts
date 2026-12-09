@@ -68,11 +68,6 @@ export async function solicitarRecuperacaoSenha(
 
   const tokenId = await withTransaction(async (client) => {
     await client.query(
-      `DELETE FROM tokens_recuperacao_senha
-       WHERE expira_em < now() - interval '24 hours'`,
-    );
-
-    await client.query(
       `UPDATE tokens_recuperacao_senha
        SET usado_em = now()
        WHERE usuario_id = $1 AND usado_em IS NULL`,
@@ -123,6 +118,14 @@ export async function solicitarRecuperacaoSenha(
     }
     logger.error({ error, usuarioId: usuario.id, canal }, 'Falha ao enviar código de recuperação');
   }
+}
+
+export async function limparTokensRecuperacaoExpirados(): Promise<number> {
+  const { rowCount } = await pool.query(
+    `DELETE FROM tokens_recuperacao_senha
+     WHERE expira_em < now() - interval '24 hours'`,
+  );
+  return rowCount ?? 0;
 }
 
 export async function solicitarRecuperacaoPorWhatsapp(email: string): Promise<void> {

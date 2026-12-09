@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSessao } from '@/components/painel/SessaoProvider';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { apiFetch, precarregarApi } from '@/lib/apiClient';
@@ -86,17 +87,19 @@ const ABAS_INFERIORES_HREF = [
 const PREFETCH_POR_ROTA: Record<string, string[]> = {
   '/painel': ['/api/dashboard'],
   '/painel/atendimentos': ['/api/atendimentos'],
-  '/painel/agenda': ['/api/agendamentos?escopo=proximos', '/api/servicos', '/api/auth/me'],
+  '/painel/agenda': [
+    '/api/agendamentos?apenasFuturos=true&incluirAtivosPassados=true',
+    '/api/servicos',
+  ],
   '/painel/disponibilidade': [
     '/api/disponibilidade/regras?_r=0',
     '/api/disponibilidade/bloqueios?_r=0',
     '/api/disponibilidade/configuracoes?_r=0',
-    '/api/auth/me',
   ],
-  '/painel/servicos': ['/api/servicos', '/api/auth/me'],
-  '/painel/profissionais': ['/api/profissionais', '/api/servicos', '/api/auth/me'],
-  '/painel/funcionarios': ['/api/funcionarios', '/api/profissionais', '/api/auth/me'],
-  '/painel/configuracoes': ['/api/configuracoes', '/api/auth/me'],
+  '/painel/servicos': ['/api/servicos?incluirInativos=true&_r=0'],
+  '/painel/profissionais': ['/api/profissionais?incluirInativos=true&_r=0', '/api/servicos'],
+  '/painel/funcionarios': ['/api/funcionarios?_r=0'],
+  '/painel/configuracoes': ['/api/configuracoes'],
 };
 
 function IconeNav({ nome, tamanho = 'md' }: { nome: string; tamanho?: 'md' | 'lg' }) {
@@ -306,9 +309,13 @@ function IconeNav({ nome, tamanho = 'md' }: { nome: string; tamanho?: 'md' | 'lg
 export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { role } = useSessao();
   const [sheetAberta, setSheetAberta] = useState(false);
+  const aqueceuRotasRef = useRef(false);
 
-  definirEscopoCacheSessao(escopoSessao);
+  useEffect(() => {
+    definirEscopoCacheSessao(escopoSessao);
+  }, [escopoSessao]);
 
   const itemAtual = ITENS_NAV.find((item) => item.href === pathname);
   const itensOperacao = ITENS_NAV.filter((item) => item.grupo === 'operacao');
@@ -320,17 +327,19 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
   const precarregarRota = useCallback(
     (href: string) => {
       router.prefetch(href);
+      if (href === '/painel/funcionarios' && role !== 'gerente') return;
       const endpoints = PREFETCH_POR_ROTA[href];
       if (endpoints) {
         precarregarApi(endpoints);
       }
     },
-    [router],
+    [router, role],
   );
 
-  // Aquece suavemente em segundo plano (após o carregamento inicial) as abas principais
-  // para que a primeira troca de aba também responda de forma instantânea.
+  // Aquece suavemente em segundo plano apenas uma vez após montar o layout.
   useEffect(() => {
+    if (aqueceuRotasRef.current) return;
+    aqueceuRotasRef.current = true;
     const timer = window.setTimeout(() => {
       const rotasPrioritarias = ['/painel', '/painel/atendimentos', '/painel/agenda'];
       for (const rota of rotasPrioritarias) {
