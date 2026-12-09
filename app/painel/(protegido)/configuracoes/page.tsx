@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/Card';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { CampoMensagemWhatsApp } from './CampoMensagemWhatsApp';
+import { PreviaLembrete24h } from './PreviaLembrete24h';
 
 type Configuracao = {
   nome: string | null;
@@ -250,7 +251,7 @@ function FormularioConfiguracoes({
             desabilitado={somenteLeitura}
           />
 
-          <div className="pt-6">
+          <div className="flex flex-col gap-6 pt-6">
             <CampoMensagemWhatsApp
               id="mensagem_confirmacao"
               name="mensagem_confirmacao"
@@ -267,6 +268,8 @@ function FormularioConfiguracoes({
               rotuloPersonalizado="Com recado extra"
               desabilitado={somenteLeitura}
             />
+
+            <PreviaLembrete24h nomeRemetente={nome} />
           </div>
 
           <div className="pt-6">
