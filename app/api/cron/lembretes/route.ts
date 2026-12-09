@@ -1,5 +1,4 @@
 import { logger } from '@/infra/logger';
-import { pool } from '@/infra/database';
 import { enviarMensagemTemplate, enviarMensagemTemplateComBotoes } from '@/infra/whatsapp';
 import {
   formatarDataDDMMYYYY,
@@ -14,6 +13,16 @@ import { compararSegredoSeguro } from '@/infra/seguranca';
 import { limparMensagensAntigas } from '@/infra/idempotenciaWebhook';
 import { limparTentativasLoginExpiradas } from '@/infra/rateLimitLogin';
 import { limparTokensRecuperacaoExpirados } from '@/models/recuperacaoSenha';
+import {
+  AgendamentoElegivelLembrete,
+  buscarAgendamentoParaLembrete,
+  buscarResumoAtualFuncionario,
+  FuncionarioElegivelResumo,
+  listarAgendamentosElegiveisLembrete,
+  listarFuncionariosElegiveisResumoDiario,
+  marcarLembreteEnviado,
+  registrarResumoDiarioEnviado,
+} from '@/models/lembrete';
 
 export const maxDuration = 60;
 const CONCORRENCIA_CRON = process.env.NODE_ENV === 'test' ? 1 : 5;
@@ -48,25 +57,9 @@ export async function GET(request: Request) {
   const inicioDia = inicioDoDiaBRT(amanha);
   const fimDia = fimDoDiaBRT(amanha);
 
-  let agendamentos: Array<{
-    id: number;
-    data_hora: string;
-    telefone: string;
-    servico_nome: string;
-  }>;
+  let agendamentos: AgendamentoElegivelLembrete[];
   try {
-    const resultado = await pool.query(
-      `SELECT a.id, a.data_hora, c.telefone, s.nome AS servico_nome
-       FROM agendamentos a
-       JOIN clientes c ON c.id = a.cliente_id
-       JOIN servicos s ON s.id = a.servico_id
-       WHERE a.status IN ('agendado', 'confirmado')
-         AND a.lembrete_enviado = false
-         AND a.data_hora BETWEEN $1 AND $2
-       ORDER BY a.data_hora ASC, a.id ASC`,
-      [inicioDia, fimDia],
-    );
-    agendamentos = resultado.rows;
+    agendamentos = await listarAgendamentosElegiveisLembrete(inicioDia, fimDia);
   } catch (error) {
     logger.error({ error }, 'Falha ao consultar agendamentos elegíveis no cron de lembretes');
     return Response.json({ ok: false, error: 'Erro interno' }, { status: 500 });
@@ -78,22 +71,7 @@ export async function GET(request: Request) {
   await processarEmLotes(agendamentos, CONCORRENCIA_CRON, async (agendamento) => {
     try {
       await comLockDeAgendamento(agendamento.id, async () => {
-        const { rows } = await pool.query(
-          `SELECT
-           a.id,
-           a.data_hora,
-           a.status,
-           a.lembrete_enviado,
-           c.telefone,
-           s.nome AS servico_nome
-         FROM agendamentos a
-         JOIN clientes c ON c.id = a.cliente_id
-         JOIN servicos s ON s.id = a.servico_id
-         WHERE a.id = $1`,
-          [agendamento.id],
-        );
-
-        const atual = rows[0];
+        const atual = await buscarAgendamentoParaLembrete(agendamento.id);
         const dataHoraAtual = atual ? new Date(atual.data_hora) : null;
         const elegivel =
           atual &&
@@ -118,13 +96,7 @@ export async function GET(request: Request) {
         const wamid = respostaMeta?.messages?.[0]?.id;
 
         try {
-          await pool.query(
-            `UPDATE agendamentos
-           SET lembrete_enviado = true
-           WHERE id = $1
-             AND lembrete_enviado = false`,
-            [atual.id],
-          );
+          await marcarLembreteEnviado(atual.id);
         } catch (erroUpdate) {
           logger.error(
             { agendamentoId: atual.id, wamid, error: erroUpdate },
@@ -138,7 +110,6 @@ export async function GET(request: Request) {
       });
     } catch (error) {
       logger.error({ agendamentoId: agendamento.id, error }, 'Falha ao enviar lembrete de 24h');
-
       falhas++;
     }
   });
@@ -196,36 +167,14 @@ async function enviarResumosDiariosFuncionarios(): Promise<{
   const dataReferenciaHoje = formatarDataYYYYMMDD(hoje);
   const dataFormatadaHoje = formatarDataDDMMYYYY(hoje);
 
-  let funcionarios: Array<{
-    usuario_admin_id: number;
-    profissional_id: number;
-  }>;
+  let funcionarios: FuncionarioElegivelResumo[];
 
   try {
-    const resultado = await pool.query(
-      `SELECT
-         u.id AS usuario_admin_id,
-         u.profissional_id
-       FROM usuarios_admin u
-       JOIN profissionais p ON p.id = u.profissional_id
-       JOIN agendamentos a
-         ON a.profissional_id = u.profissional_id
-        AND a.status IN ('agendado', 'confirmado')
-        AND a.data_hora BETWEEN $1 AND $2
-       LEFT JOIN resumos_diarios_funcionarios r
-         ON r.usuario_admin_id = u.id
-        AND r.data_referencia = $3
-       WHERE u.ativo = true
-         AND p.ativo = true
-         AND u.profissional_id IS NOT NULL
-         AND u.telefone_notificacao IS NOT NULL
-         AND r.id IS NULL
-       GROUP BY u.id, u.profissional_id
-       HAVING COUNT(a.id) > 0
-       ORDER BY u.id ASC`,
-      [inicioHoje, fimHoje, dataReferenciaHoje],
+    funcionarios = await listarFuncionariosElegiveisResumoDiario(
+      inicioHoje,
+      fimHoje,
+      dataReferenciaHoje,
     );
-    funcionarios = resultado.rows;
   } catch (error) {
     logger.error({ error }, 'Falha ao consultar funcionários elegíveis para o resumo diário');
     return { total: 0, enviados: 0, falhas: 0 };
@@ -237,33 +186,13 @@ async function enviarResumosDiariosFuncionarios(): Promise<{
   for (const funcionario of funcionarios) {
     try {
       await comLockDeProfissional(funcionario.profissional_id, async () => {
-        const { rows } = await pool.query(
-          `SELECT
-             u.id AS usuario_admin_id,
-             u.profissional_id,
-             u.telefone_notificacao,
-             p.nome AS profissional_nome,
-             COUNT(a.id)::int AS total_agendamentos
-           FROM usuarios_admin u
-           JOIN profissionais p ON p.id = u.profissional_id
-           LEFT JOIN agendamentos a
-             ON a.profissional_id = u.profissional_id
-            AND a.status IN ('agendado', 'confirmado')
-            AND a.data_hora BETWEEN $1 AND $2
-           LEFT JOIN resumos_diarios_funcionarios r
-             ON r.usuario_admin_id = u.id
-            AND r.data_referencia = $3
-           WHERE u.id = $4
-             AND u.ativo = true
-             AND p.ativo = true
-             AND u.profissional_id IS NOT NULL
-             AND u.telefone_notificacao IS NOT NULL
-             AND r.id IS NULL
-           GROUP BY u.id, u.profissional_id, u.telefone_notificacao, p.nome`,
-          [inicioHoje, fimHoje, dataReferenciaHoje, funcionario.usuario_admin_id],
+        const atual = await buscarResumoAtualFuncionario(
+          funcionario.usuario_admin_id,
+          inicioHoje,
+          fimHoje,
+          dataReferenciaHoje,
         );
 
-        const atual = rows[0];
         if (!atual || atual.total_agendamentos <= 0) {
           return;
         }
@@ -282,18 +211,12 @@ async function enviarResumosDiariosFuncionarios(): Promise<{
         const wamid = respostaMeta?.messages?.[0]?.id;
 
         try {
-          await pool.query(
-            `INSERT INTO resumos_diarios_funcionarios
-               (usuario_admin_id, profissional_id, data_referencia, total_agendamentos)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (usuario_admin_id, data_referencia) DO NOTHING`,
-            [
-              atual.usuario_admin_id,
-              atual.profissional_id,
-              dataReferenciaHoje,
-              atual.total_agendamentos,
-            ],
-          );
+          await registrarResumoDiarioEnviado({
+            usuarioAdminId: atual.usuario_admin_id,
+            profissionalId: atual.profissional_id,
+            dataReferencia: dataReferenciaHoje,
+            totalAgendamentos: atual.total_agendamentos,
+          });
         } catch (erroInsert) {
           logger.error(
             {

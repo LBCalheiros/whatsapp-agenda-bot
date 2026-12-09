@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState, FormEvent } from 'react';
+import { Suspense, useEffect, useMemo, useState, FormEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError, precarregarApi } from '@/lib/apiClient';
 import { useSessao } from '@/components/painel/SessaoProvider';
+import { formatarDataHoraBRT, paraInputDatetimeLocalBRT } from '@/lib/formatacao';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge, TomBadge } from '@/components/ui/Badge';
@@ -71,30 +72,14 @@ const TONS_STATUS: Record<StatusAgendamento, TomBadge> = {
 
 const INTERVALO_LISTA_MS = 15000;
 
-function formatarDataHora(iso: string): string {
-  return new Date(iso).toLocaleString('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
+const formatarDataHora = formatarDataHoraBRT;
 
 function formatarMoeda(valor: number): string {
   return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
 function paraInputDatetimeLocal(iso: string): string {
-  const partes = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'America/Sao_Paulo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(iso));
-  return partes.replace(' ', 'T');
+  return paraInputDatetimeLocalBRT(new Date(iso));
 }
 
 function linkWhatsapp(telefone: string): string {
@@ -296,7 +281,7 @@ function SecaoReceita() {
   );
 }
 
-export default function AgendaPage() {
+function AgendaConteudo() {
   const searchParams = useSearchParams();
 
   const [abaEscolhida, setAba] = useState<Aba>('proximos');
@@ -998,5 +983,13 @@ export default function AgendaPage() {
         )}
       </section>
     </div>
+  );
+}
+
+export default function AgendaPage() {
+  return (
+    <Suspense fallback={<LoadingState texto="Carregando agenda…" />}>
+      <AgendaConteudo />
+    </Suspense>
   );
 }

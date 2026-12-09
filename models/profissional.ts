@@ -162,10 +162,21 @@ export async function criarProfissional(input: {
 
 export async function atualizarProfissional(
   id: number,
-  dados: { nome?: string; telefoneContato?: string | null; servicoIds?: number[] },
+  dados: {
+    nome?: string;
+    telefoneContato?: string | null;
+    servicoIds?: number[];
+    ativo?: boolean;
+  },
 ) {
   return comLockDeProfissional(id, async () => {
     return withTransaction(async (client) => {
+      if (dados.ativo === false) {
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+          'profissionais:invariantes',
+        ]);
+      }
+
       const { rows: atuais } = await client.query(
         `SELECT id, nome, telefone_contato, ativo, antecedencia_minima_horas
          FROM profissionais
@@ -179,17 +190,26 @@ export async function atualizarProfissional(
       }
 
       const atual = atuais[0] as Profissional;
+
+      if (dados.ativo === false && atual.ativo) {
+        const restantes = await contarProfissionaisAtivos(client, id);
+        if (restantes === 0) {
+          throw new AppError('Precisa existir pelo menos um profissional ativo');
+        }
+      }
+
       const nome = dados.nome ?? atual.nome;
       validarNome(nome);
 
       const { rows } = await client.query(
         `UPDATE profissionais
-         SET nome = $1, telefone_contato = $2
-         WHERE id = $3
+         SET nome = $1, telefone_contato = $2, ativo = $3
+         WHERE id = $4
          RETURNING id, nome, telefone_contato, ativo, antecedencia_minima_horas`,
         [
           nome.trim(),
           dados.telefoneContato !== undefined ? dados.telefoneContato : atual.telefone_contato,
+          dados.ativo !== undefined ? dados.ativo : atual.ativo,
           id,
         ],
       );

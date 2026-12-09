@@ -3,6 +3,7 @@
 import { useState, FormEvent } from 'react';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
+import { useSessao } from '@/components/painel/SessaoProvider';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -19,12 +20,6 @@ type Funcionario = {
   profissional_id: number | null;
   ativo: boolean;
   criado_em: string;
-};
-
-type EuMesmo = {
-  id: number;
-  email: string;
-  role: Papel;
 };
 
 type Profissional = {
@@ -415,26 +410,18 @@ function FormularioNovoFuncionario({
 export default function FuncionariosPage() {
   const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
   const [mostrarFormNovo, setMostrarFormNovo] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
 
-  const euEstado = useApiPolling<EuMesmo>('/api/auth/me', 60000);
-  const profissionaisEstado = useApiPolling<Profissional[]>('/api/profissionais', 60000);
+  const { usuarioId, role } = useSessao();
+  const souGerente = role === 'gerente';
 
-  const souGerente = euEstado.status === 'sucesso' && euEstado.dados.role === 'gerente';
-
-  const caminhoLista = souGerente ? `/api/funcionarios?_r=${refreshKey}` : null;
-  const listaEstado = useApiPolling<Funcionario[]>(caminhoLista, 10000);
+  const profissionaisEstado = useApiPolling<Profissional[]>(
+    souGerente ? '/api/profissionais' : null,
+    60000,
+  );
+  const listaEstado = useApiPolling<Funcionario[]>(souGerente ? '/api/funcionarios' : null, 15000);
 
   function forcarAtualizacao() {
-    setRefreshKey((k) => k + 1);
     setMostrarFormNovo(false);
-  }
-
-  if (euEstado.status === 'carregando') {
-    return <LoadingState texto="Carregando perfil…" />;
-  }
-  if (euEstado.status === 'erro') {
-    return <ErrorState mensagem={euEstado.mensagem} />;
   }
 
   const profissionais = profissionaisEstado.status === 'sucesso' ? profissionaisEstado.dados : [];
@@ -448,7 +435,7 @@ export default function FuncionariosPage() {
             Atualize seu e-mail, telefone de notificação ou senha.
           </p>
         </div>
-        <PerfilProprioFuncionario euId={euEstado.dados.id} />
+        <PerfilProprioFuncionario euId={usuarioId} />
       </div>
     );
   }
@@ -525,7 +512,7 @@ export default function FuncionariosPage() {
                 key={selecionado.id}
                 funcionario={selecionado}
                 souGerente
-                ehVoceMesmo={selecionado.id === euEstado.dados.id}
+                ehVoceMesmo={selecionado.id === usuarioId}
                 profissionais={profissionais}
                 onSalvo={forcarAtualizacao}
                 onVoltar={() => setSelecionadoId(null)}
@@ -539,11 +526,7 @@ export default function FuncionariosPage() {
 }
 
 function PerfilProprioFuncionario({ euId }: { euId: number }) {
-  const [refreshKey, setRefreshKey] = useState(0);
-  const funcionarioEstado = useApiPolling<Funcionario>(
-    `/api/funcionarios/${euId}?_r=${refreshKey}`,
-    30000,
-  );
+  const funcionarioEstado = useApiPolling<Funcionario>(`/api/funcionarios/${euId}`, 30000);
 
   if (funcionarioEstado.status === 'carregando') {
     return <LoadingState texto="Carregando seus dados…" />;
@@ -558,7 +541,7 @@ function PerfilProprioFuncionario({ euId }: { euId: number }) {
       souGerente={false}
       ehVoceMesmo
       profissionais={[]}
-      onSalvo={() => setRefreshKey((k) => k + 1)}
+      onSalvo={() => {}}
     />
   );
 }

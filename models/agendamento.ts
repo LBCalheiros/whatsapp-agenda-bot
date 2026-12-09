@@ -208,6 +208,7 @@ export async function listarAgendamentos(filtros: {
   incluirAtivosPassados?: boolean;
   historico?: boolean;
   limite?: number;
+  offset?: number;
 }) {
   const condicoes: string[] = [];
   const valores: unknown[] = [];
@@ -286,10 +287,14 @@ export async function listarAgendamentos(filtros: {
   const where = condicoes.length > 0 ? `WHERE ${condicoes.join(' AND ')}` : '';
 
   const ordem = filtros.historico ? 'a.data_hora DESC' : 'a.data_hora ASC';
-  let clausulaLimite = '';
+  let clausulaPaginacao = '';
   if (filtros.limite && Number.isInteger(filtros.limite) && filtros.limite > 0) {
     valores.push(filtros.limite);
-    clausulaLimite = `LIMIT $${valores.length}`;
+    clausulaPaginacao += ` LIMIT $${valores.length}`;
+  }
+  if (filtros.offset !== undefined && Number.isInteger(filtros.offset) && filtros.offset > 0) {
+    valores.push(filtros.offset);
+    clausulaPaginacao += ` OFFSET $${valores.length}`;
   }
 
   const { rows } = await pool.query(
@@ -305,7 +310,7 @@ export async function listarAgendamentos(filtros: {
      JOIN servicos s ON s.id = a.servico_id
      ${where}
      ORDER BY ${ordem}
-     ${clausulaLimite}`,
+     ${clausulaPaginacao}`,
     valores,
   );
 
@@ -667,6 +672,7 @@ export async function reagendarAgendamento(agendamentoId: number, novaDataHora: 
       novaDataHora,
       duracaoMinutos,
       agendamentoId,
+      agendamento.profissional_id,
     );
 
     return comLockDeProfissional(profissionalId, async () => {

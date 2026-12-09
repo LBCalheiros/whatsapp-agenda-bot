@@ -1,27 +1,19 @@
 import { NextResponse } from 'next/server';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { pool } from '@/infra/database';
-import { logger } from '@/infra/logger';
+import { exigirSessao, tratarErroApi } from '@/infra/http';
+import { buscarResumoSessaoPorId } from '@/models/usuarioAdmin';
 
 export async function GET() {
   try {
-    const sessao = await obterSessaoAtual();
-    if (!sessao) {
+    const auth = await exigirSessao();
+    if ('resposta' in auth) return auth.resposta;
+
+    const resumo = await buscarResumoSessaoPorId(auth.sessao.usuarioId);
+    if (!resumo) {
       return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
     }
 
-    const { rows } = await pool.query(
-      `SELECT id, email, role FROM usuarios_admin WHERE id = $1 AND ativo = true`,
-      [sessao.usuarioId],
-    );
-
-    if (rows.length === 0) {
-      return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
-    }
-
-    return NextResponse.json({ id: rows[0].id, email: rows[0].email, role: rows[0].role });
+    return NextResponse.json(resumo);
   } catch (error) {
-    logger.error({ error }, 'Erro inesperado ao consultar sessão atual');
-    return NextResponse.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error, 'Erro inesperado ao consultar sessão atual');
   }
 }

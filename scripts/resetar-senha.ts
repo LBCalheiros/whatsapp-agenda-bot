@@ -12,9 +12,12 @@ async function main() {
     process.exit(1);
   }
 
-  const usuario = await redefinirSenha(email, novaSenha);
-  console.log('Senha redefinida. Sessões antigas desse usuário foram invalidadas:', usuario);
-  await pool.end();
+  try {
+    const usuario = await redefinirSenha(email, novaSenha);
+    console.log('Senha redefinida. Sessões antigas desse usuário foram invalidadas:', usuario);
+  } finally {
+    await pool.end();
+  }
 }
 
 main().catch((error) => {

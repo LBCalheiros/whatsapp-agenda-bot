@@ -10,9 +10,12 @@ async function main() {
     console.error('Uso: npm run admin:excluir -- <email>');
     process.exit(1);
   }
-  await excluirUsuarioAdmin(email);
-  console.log('Usuário excluído:', email);
-  await pool.end();
+  try {
+    await excluirUsuarioAdmin(email);
+    console.log('Usuário excluído:', email);
+  } finally {
+    await pool.end();
+  }
 }
 
 main().catch((error) => {

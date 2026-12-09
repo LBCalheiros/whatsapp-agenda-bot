@@ -406,4 +406,51 @@ describe('models/disponibilidade (integração)', () => {
       spy.mockRestore();
     }
   });
+
+  it('obterProfissionalDisponivel prioriza profissionalPreferencialId e balanceia por menor carga', async () => {
+    const diaFuturo = criarDataBRT(
+      formatarDataYYYYMMDD(new Date(Date.now() + 4 * 24 * 60 * 60 * 1000)),
+    );
+    const diaSemana = paraHorarioLocal(diaFuturo).getUTCDay();
+
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana,
+      horarioInicio: '09:00',
+      horarioFim: '12:00',
+      intervaloMinutos: 30,
+    });
+    await upsertRegraDisponibilidade({
+      profissionalId: prof2Id,
+      diaSemana,
+      horarioInicio: '09:00',
+      horarioFim: '12:00',
+      intervaloMinutos: 30,
+    });
+
+    // prof1 recebe 1 agendamento às 09:00; às 10:00 ambos estão livres -> deve escolher prof2 (menor carga)
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+      [clienteId, prof1Id, servicoId, horarioBRT(diaFuturo, 9, 0)],
+    );
+
+    const balanceado = await obterProfissionalDisponivel(
+      servicoId,
+      horarioBRT(diaFuturo, 10, 0),
+      30,
+    );
+    expect(balanceado).toBe(prof2Id);
+
+    // Mas se prof1 for informado como preferencial (ex.: remarcação), mantém prof1
+    const preferencial = await obterProfissionalDisponivel(
+      servicoId,
+      horarioBRT(diaFuturo, 10, 0),
+      30,
+      undefined,
+      prof1Id,
+    );
+    expect(preferencial).toBe(prof1Id);
+  });
 });

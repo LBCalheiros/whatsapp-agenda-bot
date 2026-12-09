@@ -4,6 +4,7 @@ import { useState, FormEvent } from 'react';
 import Link from 'next/link';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
+import { useSessao } from '@/components/painel/SessaoProvider';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -23,12 +24,6 @@ type ProfissionalComServicos = Profissional & { servicoIds: number[] };
 type Servico = {
   id: number;
   nome: string;
-};
-
-type EuMesmo = {
-  id: number;
-  email: string;
-  role: 'gerente' | 'funcionario';
 };
 
 function ListaServicosCheckbox({
@@ -374,28 +369,19 @@ function FormularioNovoProfissional({
 export default function ProfissionaisPage() {
   const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
   const [mostrarFormNovo, setMostrarFormNovo] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
 
-  const euEstado = useApiPolling<EuMesmo>('/api/auth/me', 60000);
+  const { role } = useSessao();
   const listaEstado = useApiPolling<Profissional[]>(
-    `/api/profissionais?incluirInativos=true&_r=${refreshKey}`,
+    '/api/profissionais?incluirInativos=true',
     30000,
   );
   const servicosEstado = useApiPolling<Servico[]>('/api/servicos', 60000);
 
   function forcarAtualizacao() {
-    setRefreshKey((k) => k + 1);
     setMostrarFormNovo(false);
   }
 
-  if (euEstado.status === 'carregando') {
-    return <LoadingState texto="Carregando profissionais…" />;
-  }
-  if (euEstado.status === 'erro') {
-    return <ErrorState mensagem={euEstado.mensagem} />;
-  }
-
-  const souGerente = euEstado.dados.role === 'gerente';
+  const souGerente = role === 'gerente';
   const lista = listaEstado.status === 'sucesso' ? listaEstado.dados : [];
   const servicos = servicosEstado.status === 'sucesso' ? servicosEstado.dados : [];
 

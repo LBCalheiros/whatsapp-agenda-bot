@@ -95,7 +95,10 @@ export default function PainelDashboardPage() {
             href="/painel/agenda"
             prefetch
             onMouseEnter={() =>
-              precarregarApi(['/api/agendamentos?escopo=proximos', '/api/servicos', '/api/auth/me'])
+              precarregarApi([
+                '/api/agendamentos?apenasFuturos=true&incluirAtivosPassados=true',
+                '/api/servicos',
+              ])
             }
             className="foco-visivel inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-borda bg-elevated px-4 py-2 text-xs font-semibold text-tinta shadow-2xs transition-[background-color,border-color,transform] duration-150 hover:border-borda-forte hover:bg-subtle active:scale-[0.97]"
           >

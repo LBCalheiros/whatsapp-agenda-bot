@@ -92,13 +92,13 @@ const PREFETCH_POR_ROTA: Record<string, string[]> = {
     '/api/servicos',
   ],
   '/painel/disponibilidade': [
-    '/api/disponibilidade/regras?_r=0',
-    '/api/disponibilidade/bloqueios?_r=0',
-    '/api/disponibilidade/configuracoes?_r=0',
+    '/api/disponibilidade/regras',
+    '/api/disponibilidade/bloqueios',
+    '/api/disponibilidade/configuracoes',
   ],
-  '/painel/servicos': ['/api/servicos?incluirInativos=true&_r=0'],
-  '/painel/profissionais': ['/api/profissionais?incluirInativos=true&_r=0', '/api/servicos'],
-  '/painel/funcionarios': ['/api/funcionarios?_r=0'],
+  '/painel/servicos': ['/api/servicos?incluirInativos=true'],
+  '/painel/profissionais': ['/api/profissionais?incluirInativos=true', '/api/servicos'],
+  '/painel/funcionarios': ['/api/funcionarios'],
   '/painel/configuracoes': ['/api/configuracoes'],
 };
 

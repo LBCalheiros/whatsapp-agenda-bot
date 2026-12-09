@@ -1,6 +1,4 @@
-import { AppError } from '@/infra/errors';
-import { logger } from '@/infra/logger';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { exigirSessao, MAX_INT4, tratarErroApi } from '@/infra/http';
 import { ocultarPrecoParaNaoGerente, ocultarPrecosParaNaoGerente } from '@/infra/visibilidade';
 import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import { criarDataBRT } from '@/infra/data';
@@ -37,30 +35,38 @@ function schemaBooleanQuery() {
     .optional();
 }
 
-const schemaListarAgendamentos = z.object({
-  profissionalId: z.coerce.number().int().positive().optional(),
-  servicoId: z.coerce.number().int().positive().optional(),
-  buscaCliente: z.string().min(1).max(100).optional(),
-  dataInicio: schemaData(),
-  dataFim: schemaData(),
-  status: z.enum(STATUS_AGENDAMENTO).optional(),
-  apenasFuturos: schemaBooleanQuery(),
-  incluirAtivosPassados: schemaBooleanQuery(),
-  historico: schemaBooleanQuery(),
-});
+const MAX_LIMITE_LISTAGEM = 200;
+
+const schemaListarAgendamentos = z
+  .object({
+    profissionalId: z.coerce.number().int().positive().max(MAX_INT4).optional(),
+    servicoId: z.coerce.number().int().positive().max(MAX_INT4).optional(),
+    buscaCliente: z.string().min(1).max(100).optional(),
+    dataInicio: schemaData(),
+    dataFim: schemaData(),
+    status: z.enum(STATUS_AGENDAMENTO).optional(),
+    apenasFuturos: schemaBooleanQuery(),
+    incluirAtivosPassados: schemaBooleanQuery(),
+    historico: schemaBooleanQuery(),
+    limite: z.coerce.number().int().positive().max(MAX_LIMITE_LISTAGEM).optional(),
+    offset: z.coerce.number().int().min(0).max(MAX_INT4).optional(),
+  })
+  .refine(
+    (dados) =>
+      !dados.dataInicio || !dados.dataFim || dados.dataInicio.getTime() <= dados.dataFim.getTime(),
+    { message: 'dataInicio deve ser anterior ou igual a dataFim' },
+  );
 
 const schemaCriarAgendamento = z.object({
-  clienteId: z.number().int().positive(),
-  profissionalId: z.number().int().positive(),
-  servicoId: z.number().int().positive(),
+  clienteId: z.number().int().positive().max(MAX_INT4),
+  profissionalId: z.number().int().positive().max(MAX_INT4),
+  servicoId: z.number().int().positive().max(MAX_INT4),
   dataHora: z.coerce.date(),
 });
 
 export async function GET(request: Request) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -76,23 +82,19 @@ export async function GET(request: Request) {
       apenasFuturos: dados.apenasFuturos,
       incluirAtivosPassados: dados.incluirAtivosPassados,
       historico: dados.historico,
+      limite: dados.limite,
+      offset: dados.offset,
     });
 
-    return Response.json(ocultarPrecosParaNaoGerente(agendamentos, sessao.role === 'gerente'));
+    return Response.json(ocultarPrecosParaNaoGerente(agendamentos, auth.sessao.role === 'gerente'));
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }
 
 export async function POST(request: Request) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const body = await lerJsonRequisicao(request);
@@ -105,14 +107,10 @@ export async function POST(request: Request) {
       dataHora: dados.dataHora,
     });
 
-    return Response.json(ocultarPrecoParaNaoGerente(agendamento, sessao.role === 'gerente'), {
+    return Response.json(ocultarPrecoParaNaoGerente(agendamento, auth.sessao.role === 'gerente'), {
       status: 201,
     });
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }

@@ -89,7 +89,9 @@ export async function buscarAtendimentoAbertoPorTelefone(telefone: string) {
   return rows[0] ?? null;
 }
 
-export async function listarAtendimentos(filtros: { status?: string } = {}) {
+export async function listarAtendimentos(
+  filtros: { status?: string; limite?: number; offset?: number } = {},
+) {
   const condicoes: string[] = [];
   const valores: unknown[] = [];
 
@@ -102,6 +104,15 @@ export async function listarAtendimentos(filtros: { status?: string } = {}) {
   }
 
   const where = condicoes.length ? `WHERE ${condicoes.join(' AND ')}` : '';
+  let clausulaPaginacao = '';
+  if (filtros.limite && Number.isInteger(filtros.limite) && filtros.limite > 0) {
+    valores.push(filtros.limite);
+    clausulaPaginacao += ` LIMIT $${valores.length}`;
+  }
+  if (filtros.offset !== undefined && Number.isInteger(filtros.offset) && filtros.offset > 0) {
+    valores.push(filtros.offset);
+    clausulaPaginacao += ` OFFSET $${valores.length}`;
+  }
 
   const { rows } = await pool.query(
     `SELECT ca.*, c.nome AS cliente_nome, c.telefone AS cliente_telefone,
@@ -113,7 +124,8 @@ export async function listarAtendimentos(filtros: { status?: string } = {}) {
      LEFT JOIN agendamentos a ON a.id = ca.agendamento_id
      LEFT JOIN servicos s ON s.id = a.servico_id
      ${where}
-     ORDER BY ca.criado_em DESC`,
+     ORDER BY ca.criado_em DESC
+     ${clausulaPaginacao}`,
     valores,
   );
   return rows;

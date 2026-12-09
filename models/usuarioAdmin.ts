@@ -162,6 +162,16 @@ export async function listarFuncionarios() {
   return rows;
 }
 
+export async function buscarResumoSessaoPorId(
+  id: number,
+): Promise<{ id: number; email: string; role: 'gerente' | 'funcionario' } | null> {
+  const { rows } = await pool.query<{ id: number; email: string; role: 'gerente' | 'funcionario' }>(
+    `SELECT id, email, role FROM usuarios_admin WHERE id = $1 AND ativo = true`,
+    [id],
+  );
+  return rows[0] ?? null;
+}
+
 export async function buscarFuncionarioPorId(id: number) {
   const { rows } = await pool.query(`SELECT ${COLUNAS_SEGURAS} FROM usuarios_admin WHERE id = $1`, [
     id,
