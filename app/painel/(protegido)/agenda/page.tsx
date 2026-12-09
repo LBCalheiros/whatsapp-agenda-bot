@@ -4,11 +4,12 @@ import { useMemo, useState, FormEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useApiPolling } from '@/hooks/useApiPolling';
-import { apiFetch, ApiError } from '@/lib/apiClient';
+import { apiFetch, ApiError, precarregarApi } from '@/lib/apiClient';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge, TomBadge } from '@/components/ui/Badge';
 import { LoadingState } from '@/components/ui/LoadingState';
+import { SkeletonLinhas } from '@/components/ui/Skeleton';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { formatarDataYYYYMMDD } from '@/infra/data';
 import { AgendamentoCriado, FormNovoAgendamento } from './FormNovoAgendamento';
@@ -577,8 +578,39 @@ export default function AgendaPage() {
     }
   }
 
+  const abasVisiveis: { id: Aba; label: string }[] = souGerente
+    ? [
+        { id: 'proximos', label: 'Próximos' },
+        { id: 'historico', label: 'Histórico' },
+        { id: 'receita', label: 'Receita' },
+      ]
+    : [
+        { id: 'proximos', label: 'Próximos' },
+        { id: 'historico', label: 'Histórico' },
+      ];
+  const indiceAbaAtiva = Math.max(
+    0,
+    abasVisiveis.findIndex((item) => item.id === aba),
+  );
+
+  function precarregarAba(alvo: Aba) {
+    if (alvo === 'proximos') {
+      precarregarApi(['/api/agendamentos?escopo=proximos']);
+    } else if (alvo === 'historico') {
+      precarregarApi(['/api/agendamentos?escopo=historico']);
+    } else if (alvo === 'receita') {
+      const agora = new Date();
+      const inicioMes = new Date(agora.getFullYear(), agora.getMonth(), 1);
+      const params = new URLSearchParams({
+        dataInicio: formatarDataYYYYMMDD(inicioMes),
+        dataFim: formatarDataYYYYMMDD(agora),
+      });
+      precarregarApi([`/api/agendamentos/receita?${params.toString()}`]);
+    }
+  }
+
   return (
-    <div className="animate-entrar flex flex-col gap-5 lg:h-[calc(100vh-3.5rem)] lg:flex-row">
+    <div className="flex flex-col gap-5 lg:h-[calc(100vh-3.5rem)] lg:flex-row">
       <section
         aria-label="Lista e filtros da agenda"
         className={`w-full shrink-0 flex-col overflow-y-auto lg:flex lg:w-84 ${
@@ -595,49 +627,37 @@ export default function AgendaPage() {
         <div
           role="tablist"
           aria-label="Visualização da agenda"
-          className="mb-4 flex gap-1 rounded-xl border border-borda bg-subtle p-1"
+          className={`relative mb-4 grid rounded-2xl border border-borda bg-subtle p-1 ${
+            abasVisiveis.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+          }`}
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={aba === 'proximos'}
-            onClick={() => trocarAba('proximos')}
-            className={`foco-visivel flex-1 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-[background-color,color,box-shadow] duration-150 ${
-              aba === 'proximos'
-                ? 'bg-elevated text-tinta shadow-2xs'
-                : 'text-tinta-suave hover:text-tinta'
-            }`}
-          >
-            Próximos
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={aba === 'historico'}
-            onClick={() => trocarAba('historico')}
-            className={`foco-visivel flex-1 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-[background-color,color,box-shadow] duration-150 ${
-              aba === 'historico'
-                ? 'bg-elevated text-tinta shadow-2xs'
-                : 'text-tinta-suave hover:text-tinta'
-            }`}
-          >
-            Histórico
-          </button>
-          {souGerente && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={aba === 'receita'}
-              onClick={() => trocarAba('receita')}
-              className={`foco-visivel flex-1 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-[background-color,color,box-shadow] duration-150 ${
-                aba === 'receita'
-                  ? 'bg-elevated text-tinta shadow-2xs'
-                  : 'text-tinta-suave hover:text-tinta'
-              }`}
-            >
-              Receita
-            </button>
-          )}
+          <span
+            aria-hidden="true"
+            style={{
+              width: `calc((100% - 0.5rem) / ${abasVisiveis.length})`,
+              transform: `translateX(${indiceAbaAtiva * 100}%)`,
+            }}
+            className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-elevated shadow-xs transition-transform duration-250 ease-[cubic-bezier(0.32,0.72,0,1)]"
+          />
+          {abasVisiveis.map((item) => {
+            const selecionada = aba === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={selecionada}
+                onMouseEnter={() => precarregarAba(item.id)}
+                onFocus={() => precarregarAba(item.id)}
+                onClick={() => trocarAba(item.id)}
+                className={`foco-visivel relative z-10 cursor-pointer rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors duration-150 ${
+                  selecionada ? 'text-tinta' : 'text-tinta-suave hover:text-tinta'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </div>
 
         {aba !== 'receita' && (
@@ -695,7 +715,7 @@ export default function AgendaPage() {
         )}
 
         {aba !== 'receita' && listaEstado.status === 'carregando' && (
-          <LoadingState texto="Carregando agenda…" />
+          <SkeletonLinhas linhas={4} alturaLinha="h-[68px]" rotulo="Carregando agenda…" />
         )}
         {aba !== 'receita' && listaEstado.status === 'erro' && (
           <ErrorState mensagem={listaEstado.mensagem} />

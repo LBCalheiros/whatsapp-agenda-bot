@@ -2,33 +2,52 @@
 
 import { useEffect, useState } from 'react';
 import { apiFetch, ApiError } from '@/lib/apiClient';
+import { estaFresco, executarGetDeduplicado, inscreverNoCache, obterDoCache } from '@/lib/cacheApi';
 
 type Estado<T> =
   { status: 'carregando' } | { status: 'erro'; mensagem: string } | { status: 'sucesso'; dados: T };
 
+function estadoInicial<T>(caminho: string | null): Estado<T> {
+  if (!caminho) return { status: 'carregando' };
+  const emCache = obterDoCache<T>(caminho);
+  if (emCache) {
+    return { status: 'sucesso', dados: emCache.dados };
+  }
+  return { status: 'carregando' };
+}
+
 export function useApiPolling<T>(caminho: string | null, intervaloMs: number): Estado<T> {
-  const [estado, setEstado] = useState<Estado<T>>({
-    status: 'carregando',
-  });
+  const [estado, setEstado] = useState<Estado<T>>(() => estadoInicial<T>(caminho));
 
   useEffect(() => {
     if (!caminho) return;
 
     const caminhoSeguro = caminho;
     let ativo = true;
-    let controller: AbortController | null = null;
 
-    async function buscar(primeiraVez: boolean) {
-      if (primeiraVez) {
+    const emCache = obterDoCache<T>(caminhoSeguro);
+    if (emCache) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- exibe imediatamente o dado em cache de memória ao trocar de aba/filtro
+      setEstado({ status: 'sucesso', dados: emCache.dados });
+    } else {
+      setEstado({ status: 'carregando' });
+    }
+
+    async function buscar(opcoes: { silencioso: boolean; forcar: boolean }) {
+      if (!opcoes.silencioso && !obterDoCache<T>(caminhoSeguro)) {
         setEstado({ status: 'carregando' });
       }
 
-      controller = new AbortController();
+      if (!opcoes.forcar && estaFresco(caminhoSeguro)) {
+        return;
+      }
 
       try {
-        const dados = await apiFetch<T>(caminhoSeguro, {
-          signal: controller.signal,
-        });
+        const dados = await executarGetDeduplicado<T>(
+          caminhoSeguro,
+          () => apiFetch<T>(caminhoSeguro),
+          { forcar: opcoes.forcar },
+        );
 
         if (ativo) {
           setEstado({ status: 'sucesso', dados });
@@ -36,26 +55,44 @@ export function useApiPolling<T>(caminho: string | null, intervaloMs: number): E
       } catch (error) {
         if (!ativo) return;
 
-        if (error instanceof DOMException && error.name === 'AbortError') {
+        if (opcoes.silencioso && obterDoCache<T>(caminhoSeguro)) {
           return;
         }
 
         const mensagem = error instanceof ApiError ? error.message : 'Erro inesperado';
-
         setEstado({ status: 'erro', mensagem });
       }
     }
 
-    buscar(true);
+    void buscar({ silencioso: Boolean(emCache), forcar: false });
 
     const intervalId = setInterval(() => {
-      buscar(false);
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void buscar({ silencioso: true, forcar: true });
     }, intervaloMs);
+
+    function aoMudarVisibilidade() {
+      if (!document.hidden && ativo) {
+        void buscar({ silencioso: true, forcar: true });
+      }
+    }
+
+    document.addEventListener('visibilitychange', aoMudarVisibilidade);
+
+    const cancelarInscricao = inscreverNoCache(caminhoSeguro, (evento) => {
+      if (!ativo) return;
+      if (evento.tipo === 'atualizado') {
+        setEstado({ status: 'sucesso', dados: evento.dados as T });
+      } else {
+        void buscar({ silencioso: true, forcar: true });
+      }
+    });
 
     return () => {
       ativo = false;
-      controller?.abort();
       clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', aoMudarVisibilidade);
+      cancelarInscricao();
     };
   }, [caminho, intervaloMs]);
 

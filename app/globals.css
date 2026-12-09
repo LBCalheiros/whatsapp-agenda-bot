@@ -5,7 +5,7 @@
 /* ==========================================================================
    Tema Claro: Monokai Light
    Papel quente, tinta carvão #272822 e acentos vibrantes do Monokai com
-   contraste acessível (WCAG AA) em superfícies claras.
+   contraste acessível (WCAG AA >= 4.5:1 em todas as superfícies).
    ========================================================================== */
 :root {
   color-scheme: light;
@@ -14,13 +14,14 @@
   --surface-elevated: #ffffff;
   --surface-subtle: #edeae0;
   --surface-hover: #e5e1d4;
+  --surface-glass: rgba(255, 255, 255, 0.84);
 
   --border-default: #dcd8c8;
   --border-strong: #c4bfa9;
 
   --ink-primary: #272822;
-  --ink-secondary: #575548;
-  --ink-muted: #726f60;
+  --ink-secondary: #4e4c40;
+  --ink-muted: #625f52;
 
   --accent-primary: #d61f69;
   --accent-primary-hover: #b61657;
@@ -45,10 +46,13 @@
   --status-danger-border: #f3b5c2;
   --status-danger-ink: #b91c3b;
 
-  --shadow-card: 0 1px 2px rgba(39, 40, 34, 0.05), 0 8px 24px -16px rgba(39, 40, 34, 0.14);
+  --shadow-card: 0 1px 2px rgba(39, 40, 34, 0.04), 0 10px 26px -18px rgba(39, 40, 34, 0.16);
   --shadow-card-hover:
-    0 4px 12px -4px rgba(39, 40, 34, 0.08), 0 14px 28px -18px rgba(214, 31, 105, 0.22);
+    0 6px 16px -6px rgba(39, 40, 34, 0.09), 0 18px 34px -20px rgba(214, 31, 105, 0.24);
+  --shadow-float: 0 4px 16px -4px rgba(39, 40, 34, 0.08), 0 18px 38px -18px rgba(39, 40, 34, 0.18);
   --shadow-drawer: 0 24px 48px -12px rgba(39, 40, 34, 0.28);
+  --skeleton-base: #e9e6db;
+  --skeleton-highlight: rgba(255, 255, 255, 0.65);
 }
 
 /* ==========================================================================
@@ -63,13 +67,14 @@
   --surface-elevated: #1a1729;
   --surface-subtle: #241f38;
   --surface-hover: #2d2746;
+  --surface-glass: rgba(26, 23, 41, 0.84);
 
   --border-default: #322b4d;
   --border-strong: #493f6e;
 
   --ink-primary: #f4f1ff;
-  --ink-secondary: #c5bce3;
-  --ink-muted: #988dbb;
+  --ink-secondary: #cbc3e8;
+  --ink-muted: #a79dc9;
 
   --accent-primary: #a78bfa;
   --accent-primary-hover: #c4b5fd;
@@ -94,10 +99,13 @@
   --status-danger-border: rgba(251, 113, 133, 0.34);
   --status-danger-ink: #fda4af;
 
-  --shadow-card: 0 1px 2px rgba(6, 4, 14, 0.38), 0 12px 30px -18px rgba(6, 4, 14, 0.72);
+  --shadow-card: 0 1px 2px rgba(6, 4, 14, 0.38), 0 14px 32px -18px rgba(6, 4, 14, 0.72);
   --shadow-card-hover:
-    0 6px 18px -6px rgba(6, 4, 14, 0.55), 0 16px 32px -18px rgba(167, 139, 250, 0.24);
+    0 8px 20px -6px rgba(6, 4, 14, 0.58), 0 18px 36px -18px rgba(167, 139, 250, 0.28);
+  --shadow-float: 0 8px 24px -6px rgba(4, 2, 10, 0.58), 0 22px 44px -18px rgba(4, 2, 10, 0.8);
   --shadow-drawer: 0 24px 56px -12px rgba(4, 2, 10, 0.78);
+  --skeleton-base: #26213b;
+  --skeleton-highlight: rgba(167, 139, 250, 0.14);
 }
 
 @theme inline {
@@ -169,25 +177,32 @@
 }
 
 /* ==========================================================================
-   Utilitários de Campo e Superfície
+   Superfícies de Aplicativo e Utilitários de Campo
    ========================================================================== */
+.app-vidro {
+  background-color: var(--surface-glass);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
 .campo-base {
-  border-radius: 0.625rem;
+  border-radius: 0.75rem;
   border: 1px solid var(--border-default);
   background-color: var(--surface-elevated);
-  padding: 0.5625rem 0.75rem;
+  padding: 0.6rem 0.85rem;
   font-size: 0.875rem;
   line-height: 1.35rem;
   color: var(--ink-primary);
   transition:
     border-color 160ms ease,
     box-shadow 160ms ease,
-    background-color 160ms ease;
+    background-color 160ms ease,
+    transform 160ms ease;
 }
 
 .campo-base::placeholder {
   color: var(--ink-muted);
-  opacity: 0.85;
+  opacity: 0.9;
 }
 
 .campo-base:hover:not(:disabled) {
@@ -216,8 +231,41 @@
    ========================================================================== */
 @keyframes entrar-pagina {
   from {
-    opacity: 0;
-    transform: translateY(8px);
+    opacity: 0.01;
+    transform: translateY(7px) scale(0.996);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes entrar-painel {
+  from {
+    opacity: 0.01;
+    transform: translateY(6px) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes entrar-item {
+  from {
+    opacity: 0.01;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes subir-sheet {
+  from {
+    opacity: 0.4;
+    transform: translateY(28px);
   }
   to {
     opacity: 1;
@@ -225,14 +273,15 @@
   }
 }
 
-@keyframes entrar-painel {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.99);
+@keyframes saltar-icone {
+  0% {
+    transform: scale(0.86);
   }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+  55% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
   }
 }
 
@@ -248,16 +297,61 @@
   }
 }
 
+@keyframes shimmer-skeleton {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
 .animate-entrar {
-  animation: entrar-pagina 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: entrar-pagina 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-painel {
-  animation: entrar-painel 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: entrar-painel 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-item {
+  animation: entrar-item 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--ordem, 0) * 32ms);
+}
+
+.animate-sheet {
+  animation: subir-sheet 260ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+.animate-icone-ativo {
+  animation: saltar-icone 280ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
 .animate-ponto-vivo {
   animation: pulsar-suave 2.2s ease-in-out infinite;
+}
+
+.skeleton-bloco {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--skeleton-base);
+}
+
+.skeleton-bloco::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--skeleton-highlight) 50%,
+    transparent 100%
+  );
+  animation: shimmer-skeleton 1.35s ease-in-out infinite;
+}
+
+.barra-inferior-segura {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
 @media (prefers-reduced-motion: reduce) {

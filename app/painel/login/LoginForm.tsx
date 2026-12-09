@@ -3,6 +3,7 @@
 import { useState, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch, ApiError } from '@/lib/apiClient';
+import { limparCacheApi } from '@/lib/cacheApi';
 import { Button } from '@/components/ui/Button';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { ThemeToggle } from '@/components/painel/ThemeToggle';
@@ -20,6 +21,7 @@ export function LoginForm() {
     setEnviando(true);
 
     try {
+      limparCacheApi();
       await apiFetch('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, senha }),
@@ -48,9 +50,9 @@ export function LoginForm() {
         <div className="mb-6 flex items-center justify-center gap-3">
           <span
             aria-hidden="true"
-            className="flex h-11 w-11 items-center justify-center rounded-2xl bg-acento text-acento-tinta shadow-sm"
+            className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-acento to-acento-secundario text-acento-tinta shadow-md"
           >
-            <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5">
+            <svg viewBox="0 0 20 20" fill="none" className="h-5.5 w-5.5">
               <rect
                 x="3"
                 y="4.5"
@@ -71,13 +73,13 @@ export function LoginForm() {
           </span>
           <div>
             <p className="text-base font-bold tracking-tight text-tinta">Agenda Bot</p>
-            <p className="text-xs text-tinta-suave">Painel administrativo</p>
+            <p className="text-xs text-tinta-suave">Atendimento e agenda</p>
           </div>
         </div>
 
         <form
           onSubmit={handleSubmit}
-          className="overflow-hidden rounded-2xl border border-borda bg-elevated shadow-[var(--shadow-card)]"
+          className="overflow-hidden rounded-[26px] border border-borda/90 bg-elevated shadow-[var(--shadow-float)]"
         >
           <div aria-hidden="true" className="h-1 w-full bg-acento" />
 

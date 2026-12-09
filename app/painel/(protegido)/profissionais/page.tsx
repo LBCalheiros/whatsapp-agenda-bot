@@ -400,7 +400,7 @@ export default function ProfissionaisPage() {
   const servicos = servicosEstado.status === 'sucesso' ? servicosEstado.dados : [];
 
   return (
-    <div className="animate-entrar flex max-w-5xl flex-col gap-6">
+    <div className="flex max-w-5xl flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">

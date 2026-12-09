@@ -38,10 +38,17 @@ export function ThemeToggle({ compacto = false }: { compacto?: boolean }) {
         type="button"
         onClick={alternar}
         aria-label={rotuloAcao}
+        aria-pressed={escuro}
         title={rotuloAcao}
-        className="foco-visivel flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-borda bg-subtle text-tinta-secundaria transition-[background-color,color,border-color,transform] duration-150 hover:border-borda-forte hover:text-tinta active:scale-95"
+        className="foco-visivel flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-borda bg-elevated/90 text-tinta-secundaria shadow-2xs transition-[background-color,color,border-color,transform] duration-200 hover:border-borda-forte hover:text-tinta active:scale-90"
       >
-        {escuro ? <IconeSol /> : <IconeLua />}
+        <span
+          className={`inline-flex transition-transform duration-300 ease-out ${
+            escuro ? 'rotate-0' : 'rotate-180'
+          }`}
+        >
+          {escuro ? <IconeSol /> : <IconeLua />}
+        </span>
       </button>
     );
   }
@@ -50,17 +57,27 @@ export function ThemeToggle({ compacto = false }: { compacto?: boolean }) {
     <button
       type="button"
       onClick={alternar}
-      aria-label={rotuloAcao}
-      className="foco-visivel flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-borda bg-subtle/70 px-3 py-2 text-left text-xs font-medium text-tinta-secundaria transition-[background-color,border-color,color,transform] duration-150 hover:border-borda-forte hover:bg-subtle hover:text-tinta active:scale-[0.98]"
+      aria-pressed={escuro}
+      title={rotuloAcao}
+      className="foco-visivel flex w-full cursor-pointer items-center justify-between gap-2 rounded-2xl border border-borda bg-subtle/75 px-3 py-2.5 text-left text-xs font-medium text-tinta-secundaria transition-[background-color,border-color,color,transform] duration-150 hover:border-borda-forte hover:bg-subtle hover:text-tinta active:scale-[0.98]"
     >
       <span className="flex min-w-0 items-center gap-2.5">
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-elevated text-acento shadow-2xs">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-elevated text-acento shadow-2xs transition-transform duration-300">
           {escuro ? <IconeLua /> : <IconeSol />}
         </span>
-        <span className="truncate">{escuro ? 'Lavender escuro' : 'Monokai claro'}</span>
+        <span className="truncate font-semibold text-tinta">
+          {escuro ? 'Lavender escuro' : 'Monokai claro'}
+        </span>
       </span>
-      <span className="shrink-0 rounded-md bg-elevated px-1.5 py-0.5 text-[10px] font-semibold text-tinta-suave">
-        {escuro ? 'Escuro' : 'Claro'}
+      <span
+        aria-hidden="true"
+        className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-borda/80 p-0.5 transition-colors duration-200 dark:bg-acento/35"
+      >
+        <span
+          className={`h-4 w-4 rounded-full bg-elevated shadow-xs transition-transform duration-200 ease-out ${
+            escuro ? 'translate-x-4 bg-acento' : 'translate-x-0'
+          }`}
+        />
       </span>
     </button>
   );

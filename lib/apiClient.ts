@@ -1,3 +1,5 @@
+import { invalidarCachePorMutacao, limparCacheApi, precarregarEndpoints } from '@/lib/cacheApi';
+
 export class ApiError extends Error {
   status: number;
 
@@ -9,6 +11,8 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T> {
+  const metodo = (init?.method ?? 'GET').toUpperCase();
+
   const response = await fetch(input, {
     ...init,
     cache: 'no-store',
@@ -22,9 +26,20 @@ export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T>
   const dados = await response.json().catch(() => null);
 
   if (!response.ok) {
+    if (response.status === 401) {
+      limparCacheApi();
+    }
     const mensagem = dados?.error ?? 'Erro inesperado';
     throw new ApiError(mensagem, response.status);
   }
 
+  if (metodo !== 'GET' && metodo !== 'HEAD') {
+    invalidarCachePorMutacao(input);
+  }
+
   return dados as T;
+}
+
+export function precarregarApi(caminhos: string[]) {
+  precarregarEndpoints(caminhos, (caminho) => apiFetch(caminho));
 }

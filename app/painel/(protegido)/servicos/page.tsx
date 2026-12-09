@@ -309,7 +309,7 @@ export default function ServicosPage() {
   const selecionado = lista.find((s) => s.id === selecionadoId) ?? null;
 
   return (
-    <div className="animate-entrar flex max-w-5xl flex-col gap-6">
+    <div className="flex max-w-5xl flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">Serviços</h1>

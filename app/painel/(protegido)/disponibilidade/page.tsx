@@ -6,7 +6,7 @@ import { apiFetch, ApiError } from '@/lib/apiClient';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
-import { LoadingState } from '@/components/ui/LoadingState';
+import { Skeleton, SkeletonLinhas } from '@/components/ui/Skeleton';
 import { ErrorState } from '@/components/ui/ErrorState';
 
 type Regra = {
@@ -251,14 +251,27 @@ function SecaoAntecedenciaMinima({
   }
 
   if (configEstado.status === 'carregando') {
-    return <LoadingState texto="Carregando…" />;
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label="Carregando antecedência mínima"
+        className="flex min-h-[76px] flex-col justify-center gap-3"
+      >
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Skeleton className="h-9 w-64 max-w-full" />
+          <Skeleton className="h-9 w-20" />
+        </div>
+        <Skeleton className="h-3.5 w-80 max-w-full" />
+      </div>
+    );
   }
   if (configEstado.status === 'erro') {
     return <ErrorState mensagem={configEstado.mensagem} />;
   }
 
   return (
-    <form onSubmit={salvar} className="flex flex-col gap-3">
+    <form onSubmit={salvar} className="flex min-h-[76px] flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2.5">
         <label className="flex flex-wrap items-center gap-2 text-sm text-tinta-secundaria">
           <span>Exigir pelo menos</span>
@@ -391,60 +404,71 @@ export default function DisponibilidadePage() {
   }
 
   return (
-    <div className="animate-entrar flex max-w-4xl flex-col gap-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">
-          Disponibilidade
-        </h1>
-        <p className="mt-1 text-sm text-tinta-suave">
-          Configure expediente semanal, antecedência mínima e bloqueios de agenda.
-        </p>
-      </div>
+    <div className="flex max-w-4xl flex-col gap-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">
+            Disponibilidade
+          </h1>
+          <p className="mt-1 text-sm text-tinta-suave">
+            Configure expediente semanal, antecedência mínima e bloqueios de agenda.
+          </p>
+        </div>
 
-      {souGerente && profissionaisEstado.status === 'sucesso' && (
-        <Card>
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria sm:max-w-sm">
-            Editando disponibilidade de
-            <select
-              name="profissionalId"
-              value={profissionalSelecionadoId ?? idProfissionalPadrao ?? ''}
-              onChange={(e) => {
-                setProfissionalSelecionadoId(e.target.value ? Number(e.target.value) : null);
-                forcarAtualizacao();
-              }}
-              className="campo-base w-full"
-            >
-              {profissionaisEstado.dados.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.nome}
-                </option>
-              ))}
-            </select>
-          </label>
-        </Card>
-      )}
+        <div className="flex min-h-[42px] items-center sm:min-w-[230px] sm:justify-end">
+          {souGerente && profissionaisEstado.status === 'sucesso' && (
+            <label className="animate-painel flex w-full items-center gap-2 sm:w-auto">
+              <span className="sr-only">Editando disponibilidade de</span>
+              <select
+                aria-label="Editando disponibilidade de"
+                name="profissionalId"
+                value={profissionalSelecionadoId ?? idProfissionalPadrao ?? ''}
+                onChange={(e) => {
+                  setProfissionalSelecionadoId(e.target.value ? Number(e.target.value) : null);
+                  forcarAtualizacao();
+                }}
+                className="campo-base w-full sm:w-56"
+              >
+                {profissionaisEstado.dados.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.nome}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      </div>
 
       <Card>
         <h2 className="mb-3 border-b border-borda pb-3 text-base font-semibold text-tinta">
           Dias de atendimento
         </h2>
 
-        {regrasEstado.status === 'carregando' && <LoadingState texto="Carregando expediente…" />}
-        {regrasEstado.status === 'erro' && <ErrorState mensagem={regrasEstado.mensagem} />}
+        <div className="min-h-[346px]">
+          {regrasEstado.status === 'carregando' && (
+            <SkeletonLinhas
+              linhas={7}
+              alturaLinha="h-[41px]"
+              rotulo="Carregando expediente semanal…"
+            />
+          )}
+          {regrasEstado.status === 'erro' && <ErrorState mensagem={regrasEstado.mensagem} />}
 
-        {regrasEstado.status === 'sucesso' && (
-          <div className="flex flex-col">
-            {Array.from({ length: 7 }, (_, diaSemana) => (
-              <LinhaDia
-                key={`${profissionalSelecionadoId ?? 'padrao'}-${diaSemana}`}
-                diaSemana={diaSemana}
-                regra={regrasEstado.dados.find((r) => r.dia_semana === diaSemana)}
-                onSalvar={salvarRegra}
-                onRemover={removerRegra}
-              />
-            ))}
-          </div>
-        )}
+          {regrasEstado.status === 'sucesso' && (
+            <div className="flex flex-col">
+              {Array.from({ length: 7 }, (_, diaSemana) => (
+                <LinhaDia
+                  key={`${profissionalSelecionadoId ?? 'padrao'}-${diaSemana}`}
+                  diaSemana={diaSemana}
+                  regra={regrasEstado.dados.find((r) => r.dia_semana === diaSemana)}
+                  onSalvar={salvarRegra}
+                  onRemover={removerRegra}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </Card>
 
       <Card>
@@ -505,40 +529,46 @@ export default function DisponibilidadePage() {
           </div>
         </form>
 
-        {bloqueiosEstado.status === 'carregando' && <LoadingState texto="Carregando bloqueios…" />}
-        {bloqueiosEstado.status === 'erro' && <ErrorState mensagem={bloqueiosEstado.mensagem} />}
+        <div className="min-h-[56px]">
+          {bloqueiosEstado.status === 'carregando' && (
+            <SkeletonLinhas linhas={1} alturaLinha="h-12" rotulo="Carregando bloqueios…" />
+          )}
+          {bloqueiosEstado.status === 'erro' && <ErrorState mensagem={bloqueiosEstado.mensagem} />}
 
-        {bloqueiosEstado.status === 'sucesso' && (
-          <ul className="flex flex-col divide-y divide-borda">
-            {bloqueiosEstado.dados.length === 0 && (
-              <li className="py-4 text-center text-xs text-tinta-suave">
-                Nenhum bloqueio futuro cadastrado.
-              </li>
-            )}
-            {bloqueiosEstado.dados.map((bloqueio) => (
-              <li
-                key={bloqueio.id}
-                className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm first:pt-1 last:pb-0"
-              >
-                <div className="min-w-0">
-                  <p className="font-mono text-xs text-tinta tabular-nums">
-                    {formatarDataHora(bloqueio.inicio)} até {formatarDataHora(bloqueio.fim)}
-                  </p>
-                  {bloqueio.motivo && (
-                    <p className="mt-0.5 text-xs text-tinta-suave break-words">{bloqueio.motivo}</p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => removerBloqueio(bloqueio.id)}
-                  className="foco-visivel cursor-pointer rounded text-xs font-medium text-[var(--status-danger-ink)] hover:underline"
+          {bloqueiosEstado.status === 'sucesso' && (
+            <ul className="flex flex-col divide-y divide-borda">
+              {bloqueiosEstado.dados.length === 0 && (
+                <li className="py-4 text-center text-xs text-tinta-suave">
+                  Nenhum bloqueio futuro cadastrado.
+                </li>
+              )}
+              {bloqueiosEstado.dados.map((bloqueio) => (
+                <li
+                  key={bloqueio.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm first:pt-1 last:pb-0"
                 >
-                  Remover
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+                  <div className="min-w-0">
+                    <p className="font-mono text-xs text-tinta tabular-nums">
+                      {formatarDataHora(bloqueio.inicio)} até {formatarDataHora(bloqueio.fim)}
+                    </p>
+                    {bloqueio.motivo && (
+                      <p className="mt-0.5 text-xs text-tinta-suave break-words">
+                        {bloqueio.motivo}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removerBloqueio(bloqueio.id)}
+                    className="foco-visivel cursor-pointer rounded text-xs font-medium text-[var(--status-danger-ink)] hover:underline"
+                  >
+                    Remover
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </Card>
     </div>
   );
