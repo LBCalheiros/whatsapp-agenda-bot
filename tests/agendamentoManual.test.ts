@@ -5,10 +5,11 @@ import { buscarOuCriarClientePorTelefone } from '@/models/cliente';
 describe('models/agendamento: criação manual (integração)', () => {
   let profissionalId: number;
   let outroProfissionalId: number;
+  let profissionalInativoId: number;
   let servicoId: number;
   let servicoInativoId: number;
 
-  const TELEFONES = ['5511900000071', '551190000072', '5511900000073'];
+  const TELEFONES = ['5511900000071', '551190000072', '5511990000072', '5511900000073'];
 
   function emHoras(horas: number): Date {
     const data = new Date(Date.now() + horas * 60 * 60 * 1000);
@@ -26,6 +27,12 @@ describe('models/agendamento: criação manual (integração)', () => {
     outroProfissionalId = (
       await pool.query(
         `INSERT INTO profissionais (nome, ativo) VALUES ('Manual Jest sem vínculo', true) RETURNING id`,
+      )
+    ).rows[0].id;
+
+    profissionalInativoId = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo) VALUES ('Manual Jest inativo', false) RETURNING id`,
       )
     ).rows[0].id;
 
@@ -49,6 +56,10 @@ describe('models/agendamento: criação manual (integração)', () => {
         [profissionalId, sid],
       );
     }
+    await pool.query(
+      `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+      [profissionalInativoId, servicoId],
+    );
     // sem regras de disponibilidade de propósito: o manual não depende delas
   });
 
@@ -57,18 +68,20 @@ describe('models/agendamento: criação manual (integração)', () => {
   });
 
   afterAll(async () => {
-    await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profissionalId]);
-    await pool.query(`DELETE FROM clientes WHERE telefone = ANY($1::text[])`, [
-      [...TELEFONES, '5511900000072'],
+    await pool.query(`DELETE FROM agendamentos WHERE profissional_id = ANY($1::int[])`, [
+      [profissionalId, outroProfissionalId, profissionalInativoId],
     ]);
-    await pool.query(`DELETE FROM profissional_servicos WHERE profissional_id = $1`, [
-      profissionalId,
+    await pool.query(`DELETE FROM clientes WHERE telefone = ANY($1::text[])`, [
+      [...TELEFONES, '5511988887777', '551188887777'],
+    ]);
+    await pool.query(`DELETE FROM profissional_servicos WHERE profissional_id = ANY($1::int[])`, [
+      [profissionalId, outroProfissionalId, profissionalInativoId],
     ]);
     await pool.query(`DELETE FROM servicos WHERE id = ANY($1::int[])`, [
       [servicoId, servicoInativoId],
     ]);
     await pool.query(`DELETE FROM profissionais WHERE id = ANY($1::int[])`, [
-      [profissionalId, outroProfissionalId],
+      [profissionalId, outroProfissionalId, profissionalInativoId],
     ]);
     await pool.end();
   });
@@ -128,7 +141,7 @@ describe('models/agendamento: criação manual (integração)', () => {
     expect(agendamento.cliente_id).toBe(doBot.id);
 
     const { rows } = await pool.query(
-      `SELECT count(*)::int AS total FROM clientes WHERE telefone IN ('551190000072', '5511900000072')`,
+      `SELECT count(*)::int AS total FROM clientes WHERE telefone IN ('551190000072', '5511990000072')`,
     );
     expect(rows[0].total).toBe(1);
   });
@@ -142,6 +155,28 @@ describe('models/agendamento: criação manual (integração)', () => {
         dataHora: emHoras(4),
       }),
     ).rejects.toMatchObject({ message: expect.stringContaining('Telefone inválido') });
+
+    const { rows: agendamentos } = await pool.query(
+      `SELECT 1 FROM agendamentos WHERE profissional_id = $1`,
+      [profissionalId],
+    );
+    expect(agendamentos).toHaveLength(0);
+
+    const { rows: clientes } = await pool.query(
+      `SELECT 1 FROM clientes WHERE telefone IN ('123', '55123')`,
+    );
+    expect(clientes).toHaveLength(0);
+  });
+
+  it('recusa data inválida', async () => {
+    await expect(
+      criarAgendamentoManual({
+        telefone: '11900000071',
+        profissionalId,
+        servicoId,
+        dataHora: new Date('data-invalida'),
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('Data e hora inválidas') });
   });
 
   it('recusa horário no passado', async () => {
@@ -186,7 +221,16 @@ describe('models/agendamento: criação manual (integração)', () => {
     ).resolves.toMatchObject({ status: 'agendado' });
   });
 
-  it('recusa profissional que não atende o serviço e serviço desativado', async () => {
+  it('recusa profissional inativo, que não atende o serviço e serviço desativado', async () => {
+    await expect(
+      criarAgendamentoManual({
+        telefone: '11900000071',
+        profissionalId: profissionalInativoId,
+        servicoId,
+        dataHora: emHoras(7),
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('profissional está desativado') });
+
     await expect(
       criarAgendamentoManual({
         telefone: '11900000071',
@@ -206,6 +250,25 @@ describe('models/agendamento: criação manual (integração)', () => {
     ).rejects.toMatchObject({ message: expect.stringContaining('desativado') });
   });
 
+  it('não permite dois agendamentos manuais concorrentes no mesmo horário', async () => {
+    const dataHora = emHoras(9);
+
+    const resultados = await Promise.allSettled([
+      criarAgendamentoManual({ telefone: '11900000071', profissionalId, servicoId, dataHora }),
+      criarAgendamentoManual({ telefone: '11900000073', profissionalId, servicoId, dataHora }),
+    ]);
+
+    const sucessos = resultados.filter((r) => r.status === 'fulfilled');
+    const erros = resultados.filter((r) => r.status === 'rejected');
+
+    expect(sucessos).toHaveLength(1);
+    expect(erros).toHaveLength(1);
+    expect(erros[0].reason).toMatchObject({
+      name: 'AppError',
+      message: expect.stringContaining('conflito'),
+    });
+  });
+
   it('não cria cliente quando a regra falha', async () => {
     await expect(
       criarAgendamentoManual({
@@ -214,7 +277,10 @@ describe('models/agendamento: criação manual (integração)', () => {
         servicoId,
         dataHora: emHoras(8),
       }),
-    ).rejects.toBeDefined();
+    ).rejects.toMatchObject({
+      name: 'AppError',
+      message: expect.stringContaining('não atende'),
+    });
 
     const { rows } = await pool.query(
       `SELECT 1 FROM clientes WHERE telefone IN ('5511988887777', '551188887777')`,

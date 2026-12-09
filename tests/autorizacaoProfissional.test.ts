@@ -54,8 +54,9 @@ describe('resolverProfissionalAutorizado', () => {
     expect(profissionalId).toBe(5);
   });
 
-  it('funcionário não pode acessar outro profissional', () => {
-    expect(() =>
+  it('funcionário não pode acessar outro profissional (status 403)', () => {
+    let erroCapturado: unknown;
+    try {
       resolverProfissionalAutorizado(
         {
           role: 'funcionario',
@@ -63,12 +64,21 @@ describe('resolverProfissionalAutorizado', () => {
         },
         7,
         1,
-      ),
-    ).toThrow(new AppError('Você não tem permissão para acessar esse profissional', 403));
+      );
+    } catch (error) {
+      erroCapturado = error;
+    }
+
+    expect(erroCapturado).toBeInstanceOf(AppError);
+    expect(erroCapturado).toMatchObject({
+      statusCode: 403,
+      message: 'Você não tem permissão para acessar esse profissional',
+    });
   });
 
-  it('funcionário sem vínculo não pode acessar disponibilidade', () => {
-    expect(() =>
+  it('funcionário sem vínculo não pode acessar disponibilidade (status 400)', () => {
+    let erroCapturado: unknown;
+    try {
       resolverProfissionalAutorizado(
         {
           role: 'funcionario',
@@ -76,7 +86,15 @@ describe('resolverProfissionalAutorizado', () => {
         },
         undefined,
         1,
-      ),
-    ).toThrow(new AppError('Funcionário não está vinculado a um profissional'));
+      );
+    } catch (error) {
+      erroCapturado = error;
+    }
+
+    expect(erroCapturado).toBeInstanceOf(AppError);
+    expect(erroCapturado).toMatchObject({
+      statusCode: 400,
+      message: 'Funcionário não está vinculado a um profissional',
+    });
   });
 });

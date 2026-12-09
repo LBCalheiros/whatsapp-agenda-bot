@@ -17,7 +17,10 @@ describe('senha', () => {
     expect(hash1).not.toBe(hash2);
   });
 
-  it('rejeita hash malformado sem quebrar', () => {
+  it('rejeita hash malformado ou com tamanho inválido sem quebrar', () => {
     expect(verificarSenha('qualquer', 'hashsemseparador')).toBe(false);
+    expect(verificarSenha('qualquer', ':abcdef')).toBe(false);
+    expect(verificarSenha('qualquer', 'salt:')).toBe(false);
+    expect(verificarSenha('qualquer', 'saltvalido:deadbeef')).toBe(false);
   });
 });
