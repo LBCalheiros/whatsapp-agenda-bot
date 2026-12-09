@@ -4,10 +4,12 @@ import { useState, FormEvent } from 'react';
 import { useApi } from '@/hooks/useApi';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { ENCERRAMENTO_PADRAO, SAUDACAO_PADRAO } from '@/lib/mensagensPadrao';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import { LoadingState } from '@/components/ui/LoadingState';
 import { ErrorState } from '@/components/ui/ErrorState';
+import { Skeleton } from '@/components/ui/Skeleton';
+import { CampoMensagemWhatsApp } from './CampoMensagemWhatsApp';
 
 type Configuracao = {
   nome: string | null;
@@ -24,59 +26,80 @@ type EuMesmo = {
   role: 'gerente' | 'funcionario';
 };
 
-function Campo({
+const BOTOES_MENU_SIMULADOS = ['Agendar horário', 'Ver agendamentos', 'Falar com atendente'];
+
+const TEXTO_CONFIRMACAO_BOT =
+  'Agendamento confirmado para 15/12 às 14:00. ✅\n\nLembrando: cancelamentos e remarcações só podem ser feitos até 24h antes do horário marcado.';
+
+function ConfiguracoesSkeleton() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label="Carregando configurações…"
+      className="flex flex-col gap-6"
+    >
+      <Card className="flex flex-col gap-4">
+        <Skeleton className="h-5 w-40" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-16 w-full sm:col-span-2" />
+        </div>
+      </Card>
+      <Card className="flex flex-col gap-5">
+        <Skeleton className="h-5 w-48" />
+        <Skeleton className="h-56 w-full rounded-2xl" />
+        <Skeleton className="h-44 w-full rounded-2xl" />
+      </Card>
+    </div>
+  );
+}
+
+function CampoTexto({
   name,
   rotulo,
-  ajuda,
   valor,
   onChange,
   limite,
   placeholder,
-  multilinha = false,
+  tipo = 'text',
+  monoespacado = false,
   desabilitado,
+  className = '',
 }: {
   name: string;
   rotulo: string;
-  ajuda?: string;
   valor: string;
   onChange: (valor: string) => void;
   limite: number;
   placeholder?: string;
-  multilinha?: boolean;
+  tipo?: 'text' | 'tel';
+  monoespacado?: boolean;
   desabilitado: boolean;
+  className?: string;
 }) {
   return (
-    <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
-      {rotulo}
-      {multilinha ? (
-        <textarea
-          name={name}
-          value={valor}
-          onChange={(e) => onChange(e.target.value)}
-          maxLength={limite}
-          rows={3}
-          placeholder={placeholder}
-          disabled={desabilitado}
-          className="campo-base w-full resize-y"
-        />
-      ) : (
-        <input
-          name={name}
-          type="text"
-          value={valor}
-          onChange={(e) => onChange(e.target.value)}
-          maxLength={limite}
-          placeholder={placeholder}
-          disabled={desabilitado}
-          className="campo-base w-full"
-        />
-      )}
-      <span className="flex items-start justify-between gap-3 text-xs font-normal text-tinta-suave">
-        <span className="min-w-0 flex-1">{ajuda}</span>
-        <span className="shrink-0 font-mono tabular-nums">
+    <label
+      className={`flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria ${className}`}
+    >
+      <span className="flex items-center justify-between gap-2">
+        <span>{rotulo}</span>
+        <span className="font-mono text-xs font-normal text-tinta-suave tabular-nums">
           {valor.length}/{limite}
         </span>
       </span>
+      <input
+        name={name}
+        type={tipo}
+        spellCheck={tipo === 'tel' ? false : undefined}
+        value={valor}
+        onChange={(e) => onChange(e.target.value)}
+        maxLength={limite}
+        placeholder={placeholder}
+        disabled={desabilitado}
+        className={`campo-base w-full ${monoespacado ? 'font-mono tabular-nums' : ''}`}
+      />
     </label>
   );
 }
@@ -88,19 +111,40 @@ function FormularioConfiguracoes({
   inicial: Configuracao;
   somenteLeitura: boolean;
 }) {
-  const [nome, setNome] = useState(inicial.nome ?? '');
-  const [telefone, setTelefone] = useState(inicial.telefone ?? '');
-  const [endereco, setEndereco] = useState(inicial.endereco ?? '');
-  const [mensagemInicial, setMensagemInicial] = useState(inicial.mensagem_inicial ?? '');
-  const [mensagemConfirmacao, setMensagemConfirmacao] = useState(
-    inicial.mensagem_confirmacao ?? '',
-  );
-  const [mensagemEncerramento, setMensagemEncerramento] = useState(
-    inicial.mensagem_encerramento ?? '',
-  );
+  const [salvo, setSalvo] = useState({
+    nome: inicial.nome ?? '',
+    telefone: inicial.telefone ?? '',
+    endereco: inicial.endereco ?? '',
+    mensagemInicial: inicial.mensagem_inicial ?? '',
+    mensagemConfirmacao: inicial.mensagem_confirmacao ?? '',
+    mensagemEncerramento: inicial.mensagem_encerramento ?? '',
+  });
+
+  const [nome, setNome] = useState(salvo.nome);
+  const [telefone, setTelefone] = useState(salvo.telefone);
+  const [endereco, setEndereco] = useState(salvo.endereco);
+  const [mensagemInicial, setMensagemInicial] = useState(salvo.mensagemInicial);
+  const [mensagemConfirmacao, setMensagemConfirmacao] = useState(salvo.mensagemConfirmacao);
+  const [mensagemEncerramento, setMensagemEncerramento] = useState(salvo.mensagemEncerramento);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState(false);
+
+  const temAlteracoes =
+    nome !== salvo.nome ||
+    telefone !== salvo.telefone ||
+    endereco !== salvo.endereco ||
+    mensagemInicial !== salvo.mensagemInicial ||
+    mensagemConfirmacao !== salvo.mensagemConfirmacao ||
+    mensagemEncerramento !== salvo.mensagemEncerramento;
+
+  function atualizar(setter: (valor: string) => void) {
+    return (valor: string) => {
+      setter(valor);
+      if (sucesso) setSucesso(false);
+      if (erro) setErro(null);
+    };
+  }
 
   async function salvar(evento: FormEvent) {
     evento.preventDefault();
@@ -119,6 +163,14 @@ function FormularioConfiguracoes({
           mensagem_encerramento: mensagemEncerramento,
         }),
       });
+      setSalvo({
+        nome,
+        telefone,
+        endereco,
+        mensagemInicial,
+        mensagemConfirmacao,
+        mensagemEncerramento,
+      });
       setSucesso(true);
     } catch (error) {
       setErro(error instanceof ApiError ? error.message : 'Erro inesperado');
@@ -128,81 +180,111 @@ function FormularioConfiguracoes({
   }
 
   return (
-    <form onSubmit={salvar} className="flex flex-col gap-5">
-      <Card className="flex flex-col gap-4">
-        <h2 className="border-b border-borda pb-3 text-base font-semibold text-tinta">
-          Dados da empresa
-        </h2>
-        <Campo
-          name="nome"
-          rotulo="Nome"
-          valor={nome}
-          onChange={setNome}
-          limite={100}
-          placeholder="Ex: Studio Ana Souza…"
-          desabilitado={somenteLeitura}
-        />
-        <Campo
-          name="telefone"
-          rotulo="Telefone"
-          valor={telefone}
-          onChange={setTelefone}
-          limite={30}
-          placeholder="Ex: (11) 99999-9999…"
-          desabilitado={somenteLeitura}
-        />
-        <Campo
-          name="endereco"
-          rotulo="Endereço"
-          valor={endereco}
-          onChange={setEndereco}
-          limite={200}
-          placeholder="Ex: Rua Exemplo, 123…"
-          desabilitado={somenteLeitura}
-        />
+    <form onSubmit={salvar} className="flex flex-col gap-6">
+      <Card className="animate-painel flex flex-col gap-4">
+        <div className="border-b border-borda pb-3">
+          <h2 className="text-base font-semibold text-tinta">Dados da empresa</h2>
+          <p className="mt-1 text-xs text-tinta-suave">
+            Identificação usada no painel e na prévia das mensagens abaixo.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <CampoTexto
+            name="nome"
+            rotulo="Nome"
+            valor={nome}
+            onChange={atualizar(setNome)}
+            limite={100}
+            placeholder="Ex: Studio Ana Souza…"
+            desabilitado={somenteLeitura}
+          />
+          <CampoTexto
+            name="telefone"
+            rotulo="Telefone"
+            tipo="tel"
+            monoespacado
+            valor={telefone}
+            onChange={atualizar(setTelefone)}
+            limite={30}
+            placeholder="Ex: (11) 99999-9999…"
+            desabilitado={somenteLeitura}
+          />
+          <CampoTexto
+            name="endereco"
+            rotulo="Endereço"
+            valor={endereco}
+            onChange={atualizar(setEndereco)}
+            limite={200}
+            placeholder="Ex: Rua Exemplo, 123…"
+            desabilitado={somenteLeitura}
+            className="sm:col-span-2"
+          />
+        </div>
       </Card>
 
-      <Card className="flex flex-col gap-4">
+      <Card className="animate-painel flex flex-col gap-6">
         <div className="border-b border-borda pb-3">
           <h2 className="text-base font-semibold text-tinta">Mensagens do WhatsApp</h2>
           <p className="mt-1 text-xs text-tinta-suave">
-            Deixe em branco para usar o texto padrão. O lembrete de 24h usa um template aprovado na
-            Meta e não é editado aqui.
+            Escreva diretamente nos balões abaixo para visualizar como o cliente recebe cada
+            mensagem. Deixe em branco para usar o texto padrão. O lembrete de 24h usa um template
+            aprovado na Meta e não é editado aqui.
           </p>
         </div>
-        <Campo
-          name="mensagem_inicial"
-          rotulo="Mensagem inicial"
-          ajuda="Substitui o cumprimento no primeiro contato do cliente, antes das opções do menu."
-          valor={mensagemInicial}
-          onChange={setMensagemInicial}
-          limite={500}
-          placeholder={SAUDACAO_PADRAO}
-          multilinha
-          desabilitado={somenteLeitura}
-        />
-        <Campo
-          name="mensagem_confirmacao"
-          rotulo="Mensagem de confirmação"
-          ajuda="Enviada junto da confirmação de um novo agendamento, após data, horário e regras de cancelamento."
-          valor={mensagemConfirmacao}
-          onChange={setMensagemConfirmacao}
-          limite={500}
-          placeholder="Ex: Estamos na Rua X, 123. Chegue 5 minutos antes…"
-          multilinha
-          desabilitado={somenteLeitura}
-        />
-        <Campo
-          name="mensagem_encerramento"
-          rotulo="Mensagem de encerramento"
-          ajuda="Enviada ao cliente quando um atendente encerra o atendimento humano."
-          valor={mensagemEncerramento}
-          onChange={setMensagemEncerramento}
-          limite={500}
-          placeholder={ENCERRAMENTO_PADRAO}
-          multilinha
-          desabilitado={somenteLeitura}
-        />
+
+        <div className="flex flex-col gap-7 divide-y divide-borda">
+          <CampoMensagemWhatsApp
+            id="mensagem_inicial"
+            name="mensagem_inicial"
+            titulo="Mensagem inicial"
+            ajuda="Substitui o cumprimento no primeiro contato do cliente, antes da pergunta e dos botões do menu."
+            valor={mensagemInicial}
+            onChange={atualizar(setMensagemInicial)}
+            limite={500}
+            placeholder={SAUDACAO_PADRAO}
+            nomeRemetente={nome}
+            horarioSimulado="09:41"
+            textoFixoDepois="O que você deseja fazer?"
+            botoesInterativos={BOTOES_MENU_SIMULADOS}
+            desabilitado={somenteLeitura}
+          />
+
+          <div className="pt-6">
+            <CampoMensagemWhatsApp
+              id="mensagem_confirmacao"
+              name="mensagem_confirmacao"
+              titulo="Mensagem de confirmação"
+              ajuda="Enviada ao confirmar um novo agendamento, logo abaixo da data, horário e regra de cancelamento."
+              valor={mensagemConfirmacao}
+              onChange={atualizar(setMensagemConfirmacao)}
+              limite={500}
+              placeholder="Opcional: adicione endereço, instruções de chegada ou recados importantes…"
+              nomeRemetente={nome}
+              horarioSimulado="14:02"
+              textoFixoAntes={TEXTO_CONFIRMACAO_BOT}
+              rotuloPadrao="Somente aviso padrão"
+              rotuloPersonalizado="Com recado extra"
+              desabilitado={somenteLeitura}
+            />
+          </div>
+
+          <div className="pt-6">
+            <CampoMensagemWhatsApp
+              id="mensagem_encerramento"
+              name="mensagem_encerramento"
+              titulo="Mensagem de encerramento"
+              ajuda="Enviada ao cliente quando um atendente encerra o atendimento humano."
+              valor={mensagemEncerramento}
+              onChange={atualizar(setMensagemEncerramento)}
+              limite={500}
+              placeholder={ENCERRAMENTO_PADRAO}
+              nomeRemetente={nome}
+              horarioSimulado="15:20"
+              desabilitado={somenteLeitura}
+            />
+          </div>
+        </div>
       </Card>
 
       {erro && <ErrorState mensagem={erro} />}
@@ -217,12 +299,21 @@ function FormularioConfiguracoes({
       )}
 
       {somenteLeitura ? (
-        <p className="text-xs text-tinta-suave">Só gerentes podem alterar as configurações.</p>
+        <p className="rounded-xl border border-borda bg-subtle px-4 py-3 text-xs text-tinta-suave">
+          Somente gerentes podem alterar as configurações da empresa e as mensagens do bot.
+        </p>
       ) : (
-        <div>
-          <Button type="submit" disabled={salvando}>
-            {salvando ? 'Salvando…' : 'Salvar configurações'}
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-borda pt-4">
+          <div className="flex items-center gap-2">
+            <Button type="submit" disabled={salvando}>
+              {salvando ? 'Salvando…' : 'Salvar configurações'}
+            </Button>
+            {temAlteracoes && !salvando && (
+              <span className="text-xs font-medium text-[var(--status-warning-ink)]">
+                Alterações não salvas
+              </span>
+            )}
+          </div>
         </div>
       )}
     </form>
@@ -233,17 +324,24 @@ export default function ConfiguracoesPage() {
   const configuracaoEstado = useApi<Configuracao>('/api/configuracoes');
   const euEstado = useApi<EuMesmo>('/api/auth/me');
 
+  const somenteLeitura = euEstado.status === 'sucesso' && euEstado.dados.role !== 'gerente';
+
   return (
-    <div className="flex max-w-2xl flex-col gap-5">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">Configurações</h1>
-        <p className="mt-1 text-sm text-tinta-suave">
-          Identidade da empresa e textos personalizados do bot.
-        </p>
+    <div className="flex max-w-5xl flex-col gap-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">
+            Configurações
+          </h1>
+          <p className="mt-1 text-sm text-tinta-suave">
+            Identidade da empresa e textos personalizados do bot no WhatsApp.
+          </p>
+        </div>
+        {somenteLeitura && <Badge tom="neutro">Somente leitura</Badge>}
       </div>
 
       {(configuracaoEstado.status === 'carregando' || euEstado.status === 'carregando') && (
-        <LoadingState texto="Carregando configurações…" />
+        <ConfiguracoesSkeleton />
       )}
       {configuracaoEstado.status === 'erro' && (
         <ErrorState mensagem={configuracaoEstado.mensagem} />
@@ -253,7 +351,7 @@ export default function ConfiguracoesPage() {
       {configuracaoEstado.status === 'sucesso' && euEstado.status === 'sucesso' && (
         <FormularioConfiguracoes
           inicial={configuracaoEstado.dados}
-          somenteLeitura={euEstado.dados.role !== 'gerente'}
+          somenteLeitura={somenteLeitura}
         />
       )}
     </div>

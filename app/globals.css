@@ -53,6 +53,23 @@
   --shadow-drawer: 0 24px 48px -12px rgba(39, 40, 34, 0.28);
   --skeleton-base: #e9e6db;
   --skeleton-highlight: rgba(255, 255, 255, 0.65);
+
+  --wa-wallpaper: #efeae2;
+  --wa-wallpaper-pattern: rgba(114, 102, 85, 0.085);
+  --wa-header-bg: #f0f2f5;
+  --wa-header-border: rgba(39, 40, 34, 0.08);
+  --wa-bubble-bg: #ffffff;
+  --wa-bubble-border: rgba(39, 40, 34, 0.08);
+  --wa-bubble-ink: #111b21;
+  --wa-bubble-muted: #54656f;
+  --wa-bubble-meta: #667781;
+  --wa-bubble-shadow: 0 1px 1.5px rgba(11, 20, 26, 0.13);
+  --wa-editable-bg: rgba(0, 168, 132, 0.06);
+  --wa-editable-border: rgba(0, 168, 132, 0.34);
+  --wa-editable-ring: rgba(0, 168, 132, 0.18);
+  --wa-accent: #008069;
+  --wa-button-ink: #027eb5;
+  --wa-button-divider: rgba(17, 27, 33, 0.09);
 }
 
 /* ==========================================================================
@@ -106,6 +123,23 @@
   --shadow-drawer: 0 24px 56px -12px rgba(4, 2, 10, 0.78);
   --skeleton-base: #26213b;
   --skeleton-highlight: rgba(167, 139, 250, 0.14);
+
+  --wa-wallpaper: #0b141a;
+  --wa-wallpaper-pattern: rgba(233, 237, 239, 0.045);
+  --wa-header-bg: #202c33;
+  --wa-header-border: rgba(233, 237, 239, 0.08);
+  --wa-bubble-bg: #202c33;
+  --wa-bubble-border: rgba(233, 237, 239, 0.08);
+  --wa-bubble-ink: #e9edef;
+  --wa-bubble-muted: #aebac1;
+  --wa-bubble-meta: #8696a0;
+  --wa-bubble-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --wa-editable-bg: rgba(0, 168, 132, 0.12);
+  --wa-editable-border: rgba(37, 211, 102, 0.36);
+  --wa-editable-ring: rgba(37, 211, 102, 0.2);
+  --wa-accent: #25d366;
+  --wa-button-ink: #53bdeb;
+  --wa-button-divider: rgba(233, 237, 239, 0.1);
 }
 
 @theme inline {
@@ -224,6 +258,49 @@
 .foco-visivel:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Simulador de Mensagem Recebida do WhatsApp (Configurações)
+   ========================================================================== */
+.wa-chat-canvas {
+  background-color: var(--wa-wallpaper);
+  background-image: radial-gradient(var(--wa-wallpaper-pattern) 1.15px, transparent 1.15px);
+  background-size: 16px 16px;
+}
+
+.wa-campo-editavel {
+  border-radius: 0.625rem;
+  border: 1px dashed var(--wa-editable-border);
+  background-color: var(--wa-editable-bg);
+  color: var(--wa-bubble-ink);
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.wa-campo-editavel::placeholder {
+  color: var(--wa-bubble-muted);
+  opacity: 0.88;
+}
+
+.wa-campo-editavel:hover:not(:disabled) {
+  border-style: solid;
+  border-color: var(--wa-accent);
+}
+
+.wa-campo-editavel:focus-visible {
+  outline: none;
+  border-style: solid;
+  border-color: var(--wa-accent);
+  box-shadow: 0 0 0 3px var(--wa-editable-ring);
+}
+
+.wa-campo-editavel:disabled {
+  cursor: default;
+  border-color: transparent;
+  background-color: transparent;
 }
 
 /* ==========================================================================
