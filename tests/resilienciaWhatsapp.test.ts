@@ -1,6 +1,7 @@
 jest.mock('@/infra/whatsapp', () => ({
   enviarMensagemTexto: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-txt' }] }),
   enviarMensagemBotoes: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-btn' }] }),
+  enviarMensagemTemplate: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-tpl-simples' }] }),
   enviarMensagemTemplateComBotoes: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-tpl' }] }),
 }));
 
@@ -46,6 +47,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
 
   let profissionalId: number;
   let servicoId: number;
+  let servicoSecundarioId: number;
   let clienteAtendId: number;
   let clienteCronId: number;
 
@@ -86,9 +88,19 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
       )
     ).rows[0].id;
 
+    // Segundo serviço ativo garante que menu_agendar sempre abra a escolha de serviço,
+    // mesmo em um banco limpo (CI) sem outros serviços pré-cadastrados.
+    servicoSecundarioId = (
+      await pool.query(
+        `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+         VALUES ('Servico Resiliencia Jest 2', 30, 80, true) RETURNING id`,
+      )
+    ).rows[0].id;
+
     await pool.query(
-      `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
-      [profissionalId, servicoId],
+      `INSERT INTO profissional_servicos (profissional_id, servico_id)
+       VALUES ($1, $2), ($1, $3)`,
+      [profissionalId, servicoId, servicoSecundarioId],
     );
 
     // Regras de disponibilidade todos os dias 00:00-23:59
@@ -166,7 +178,9 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     await pool.query(`DELETE FROM clientes WHERE telefone = ANY($1::text[])`, [
       [TELEFONE_BOT, TELEFONE_ATEND, TELEFONE_CRON],
     ]);
-    await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoId]);
+    await pool.query(`DELETE FROM servicos WHERE id = ANY($1::int[])`, [
+      [servicoId, servicoSecundarioId],
+    ]);
     await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profissionalId]);
     await pool.query(
       `DELETE FROM mensagens_whatsapp_processadas WHERE id LIKE 'wamid.resiliencia-%'`,
@@ -537,7 +551,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     expect(r2.status).toBe(200);
 
     const chamadasDoNosso = mockEnviarTemplate.mock.calls.filter((c) =>
-      (c[0].payloadsBotoes as string[]).includes(`lembrete_cancelar_${agendamentoId}`),
+      (c[0].payloadsBotoes as string[]).includes(`lembrete_confirmar_${agendamentoId}`),
     );
     expect(chamadasDoNosso).toHaveLength(1);
   });
@@ -610,7 +624,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
 
     // Quando o cron estiver enviando o lembrete do ag1, cancelamos o ag2 no banco!
     mockEnviarTemplate.mockImplementation(async (input: { payloadsBotoes: string[] }) => {
-      if (input.payloadsBotoes.includes(`lembrete_cancelar_${ag1}`)) {
+      if (input.payloadsBotoes.includes(`lembrete_confirmar_${ag1}`)) {
         await pool.query(`UPDATE agendamentos SET status = 'cancelado' WHERE id = $1`, [ag2]);
       }
       return { messages: [{ id: 'wamid-ataque-cron' }] };
@@ -622,7 +636,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     await getCronLembretes(req);
 
     const chamadasParaAg2Cancelado = mockEnviarTemplate.mock.calls.filter((c) =>
-      (c[0].payloadsBotoes as string[]).includes(`lembrete_cancelar_${ag2}`),
+      (c[0].payloadsBotoes as string[]).includes(`lembrete_confirmar_${ag2}`),
     );
     // Esse teste DEVE FALHAR se o cron não re-verificar status IN ('agendado', 'confirmado') dentro do lock!
     expect(chamadasParaAg2Cancelado).toHaveLength(0);

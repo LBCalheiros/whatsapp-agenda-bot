@@ -11,6 +11,7 @@ import {
 import {
   criarAgendamento,
   cancelarComoCliente,
+  marcarComoConfirmado,
   reagendarAgendamento,
   listarAgendamentos,
   buscarPorId,
@@ -126,6 +127,24 @@ async function processarMensagemInterna(telefone: string, entrada: Entrada) {
     const texto =
       entrada.tipo === 'texto' ? entrada.valor : `[cliente tocou em um botão: ${entrada.id}]`;
     await registrarMensagem(atendimentoAberto.id, 'cliente', texto);
+    return;
+  }
+
+  if (entrada.tipo === 'botao' && entrada.id.startsWith('lembrete_confirmar_')) {
+    await processarGatilhoLembrete(
+      telefone,
+      entrada.id.slice('lembrete_confirmar_'.length),
+      'confirmar',
+    );
+    return;
+  }
+
+  if (entrada.tipo === 'botao' && entrada.id.startsWith('lembrete_nao_comparecer_')) {
+    await processarGatilhoLembrete(
+      telefone,
+      entrada.id.slice('lembrete_nao_comparecer_'.length),
+      'nao_comparecer',
+    );
     return;
   }
 
@@ -858,7 +877,7 @@ function parseIdPositivo(texto: string): number | null {
 async function processarGatilhoLembrete(
   telefone: string,
   agendamentoIdRaw: string,
-  acao: 'cancelar' | 'remarcar',
+  acao: 'confirmar' | 'nao_comparecer' | 'cancelar' | 'remarcar',
 ) {
   const agendamentoId = parseIdPositivo(agendamentoIdRaw);
   if (agendamentoId === null) {
@@ -889,6 +908,41 @@ async function processarGatilhoLembrete(
   }
 
   await buscarOuCriarConversa(telefone);
+
+  if (acao === 'confirmar') {
+    try {
+      await marcarComoConfirmado(agendamento.id);
+    } catch (error) {
+      if (error instanceof AppError) {
+        await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');
+        await atualizarEstado(telefone, 'menu');
+        await enviarMenu(telefone);
+        return;
+      }
+      throw error;
+    }
+
+    await atualizarEstado(telefone, 'menu');
+    await enviarMensagemTexto(
+      telefone,
+      `Presença confirmada para ${formatarDataHora(new Date(agendamento.data_hora))}! Te esperamos lá. ✅`,
+    );
+    return;
+  }
+
+  if (acao === 'nao_comparecer') {
+    await enviarMensagemBotoes({
+      telefone,
+      corpo: `Sem problemas! O que você deseja fazer com o agendamento de ${formatarDataHora(new Date(agendamento.data_hora))}?`,
+      botoes: [
+        { id: 'acao_remarcar', titulo: 'Reagendar' },
+        { id: 'acao_cancelar', titulo: 'Cancelar' },
+        ...BOTAO_VOLTAR,
+      ],
+    });
+    await atualizarEstado(telefone, 'fluxo_agendamento_acao', { agendamentoId: agendamento.id });
+    return;
+  }
 
   if (acao === 'cancelar') {
     await abrirConfirmacaoCancelamento(telefone, agendamento.id, new Date(agendamento.data_hora));

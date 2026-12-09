@@ -334,6 +334,180 @@ describe('models/conversa (integração)', () => {
     );
   });
 
+  it('confirma agendamento pelo botão confirmar do lembrete de 24h e valida titularidade', async () => {
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+    const {
+      rows: [agendamento],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 48 * 3600_000)],
+    );
+
+    // outro telefone tentando confirmar -> recusado
+    await processarMensagem(OUTRO_TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_confirmar_${agendamento.id}`,
+    });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      OUTRO_TELEFONE,
+      expect.stringContaining('não está mais disponível'),
+    );
+
+    // dono confirma presença -> status vira 'confirmado'
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_confirmar_${agendamento.id}`,
+    });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      expect.stringContaining('Presença confirmada'),
+    );
+
+    const { rows } = await pool.query(`SELECT status FROM agendamentos WHERE id = $1`, [
+      agendamento.id,
+    ]);
+    expect(rows[0].status).toBe('confirmado');
+
+    // duplo clique em confirmar é idempotente
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_confirmar_${agendamento.id}`,
+    });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      expect.stringContaining('Presença confirmada'),
+    );
+
+    // após cancelado, tentar confirmar novamente é recusado
+    await pool.query(`UPDATE agendamentos SET status = 'cancelado' WHERE id = $1`, [
+      agendamento.id,
+    ]);
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_confirmar_${agendamento.id}`,
+    });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      expect.stringContaining('não está mais disponível'),
+    );
+  });
+
+  it('botão não posso comparecer seguido de Reagendar oferece horários (ou atendente se < 24h)', async () => {
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+    const {
+      rows: [agendamentoForaPrazo],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 6 * 3600_000)],
+    );
+
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_nao_comparecer_${agendamentoForaPrazo.id}`,
+    });
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_remarcar' });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        telefone: TELEFONE,
+        corpo: expect.stringContaining('24h'),
+        botoes: expect.arrayContaining([expect.objectContaining({ id: 'menu_atendente' })]),
+      }),
+    );
+
+    // agora um agendamento com mais de 24h -> exibe horários para remarcar
+    const {
+      rows: [agendamentoNoPrazo],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 48 * 3600_000)],
+    );
+
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_nao_comparecer_${agendamentoNoPrazo.id}`,
+    });
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_remarcar' });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        telefone: TELEFONE,
+        corpo: 'Escolha o novo horário:',
+      }),
+    );
+  });
+
+  it('botão não posso comparecer do lembrete exibe opções de reagendar ou cancelar', async () => {
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+    const {
+      rows: [agendamento],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 48 * 3600_000)],
+    );
+
+    // outro telefone -> recusado
+    await processarMensagem(OUTRO_TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_nao_comparecer_${agendamento.id}`,
+    });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      OUTRO_TELEFONE,
+      expect.stringContaining('não está mais disponível'),
+    );
+
+    // dono toca em "Não posso comparecer" -> mostra Reagendar e Cancelar
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_nao_comparecer_${agendamento.id}`,
+    });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        telefone: TELEFONE,
+        botoes: expect.arrayContaining([
+          expect.objectContaining({ id: 'acao_remarcar', titulo: 'Reagendar' }),
+          expect.objectContaining({ id: 'acao_cancelar', titulo: 'Cancelar' }),
+        ]),
+      }),
+    );
+
+    // seguindo para Cancelar -> abre confirmação e cancela
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_cancelar' });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        telefone: TELEFONE,
+        corpo: expect.stringContaining('Confirmar cancelamento'),
+      }),
+    );
+
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_cancelamento' });
+    const { rows } = await pool.query(`SELECT status FROM agendamentos WHERE id = $1`, [
+      agendamento.id,
+    ]);
+    expect(rows[0].status).toBe('cancelado');
+  });
+
   it('expira estado temporal após 10 minutos, mas não expira estado menu', async () => {
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
@@ -429,6 +603,8 @@ describe('models/conversa (integração)', () => {
   });
 
   it('trata payloads de botão malformados (NaN, INT4 overflow e data inválida) sem quebrar o bot', async () => {
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'lembrete_confirmar_abc' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'lembrete_nao_comparecer_9999999999' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'lembrete_cancelar_abc' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'lembrete_remarcar_9999999999' });
 
