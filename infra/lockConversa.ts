@@ -1,30 +1,22 @@
-import { pool } from '@/infra/database';
+import { comAdvisoryLockTransacional } from '@/infra/database';
+import { variantesDoTelefone } from '@/infra/telefone';
 
 /**
- * Serializa a execução de `fn` por telefone usando um advisory lock do Postgres.
- * Diferente de um mutex em memória, isso funciona corretamente mesmo se o app
- * rodar em múltiplas instâncias (ex: funções serverless da Vercel), porque o
- * lock vive no banco, não no processo Node.
- *
- * `pg_advisory_lock` bloqueia até conseguir o lock — uma segunda mensagem do
- * mesmo telefone simplesmente espera a primeira terminar antes de começar,
- * em vez de ler o estado da conversa em paralelo.
+ * Serializa a execução de `fn` por telefone usando um advisory lock transacional
+ * do Postgres (`pg_advisory_xact_lock`), compatível com transaction pooling
+ * (Neon/PgBouncer) e normalizado para variantes com/sem 9º dígito.
  */
 const NAMESPACE_CONVERSA = 1;
 
+function chaveCanonicaTelefone(telefone: string): string {
+  const variantes = variantesDoTelefone(telefone);
+  return [...variantes].sort()[0] ?? telefone;
+}
+
 export async function comLockDeConversa<T>(telefone: string, fn: () => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query('SELECT pg_advisory_lock($1, hashtext($2))', [NAMESPACE_CONVERSA, telefone]);
-    try {
-      return await fn();
-    } finally {
-      await client.query('SELECT pg_advisory_unlock($1, hashtext($2))', [
-        NAMESPACE_CONVERSA,
-        telefone,
-      ]);
-    }
-  } finally {
-    client.release();
-  }
+  return comAdvisoryLockTransacional(
+    'SELECT pg_advisory_xact_lock($1, hashtext($2))',
+    [NAMESPACE_CONVERSA, chaveCanonicaTelefone(telefone)],
+    fn,
+  );
 }

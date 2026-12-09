@@ -27,13 +27,13 @@
     "agendamentos:listar": "TS_NODE_BASEURL=. TS_NODE_COMPILER_OPTIONS='{\"module\":\"commonjs\"}' node -r ts-node/register -r tsconfig-paths/register scripts/proximo-slot-servico.ts"
   },
   "dependencies": {
-    "next": "16.3.4",
+    "next": "^16.5.1",
     "pg": "^8.23.0",
     "pino": "^10.3.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "resend": "^6.43.0",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.6",
@@ -48,7 +48,7 @@
     "dotenv": "^17.4.2",
     "dotenv-expand": "^1000.0.0",
     "eslint": "^9",
-    "eslint-config-next": "16.3.4",
+    "eslint-config-next": "^16.5.1",
     "eslint-config-prettier": "^10.1.8",
     "jest": "^30.5.1",
     "node-pg-migrate": "^9.0.0",

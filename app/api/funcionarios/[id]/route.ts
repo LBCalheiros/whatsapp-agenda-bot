@@ -6,10 +6,11 @@ import {
   atualizarFuncionarioComoGerente,
   atualizarPerfilProprio,
   buscarFuncionarioPorId,
-  definirAtivo,
   excluirFuncionarioPorId,
 } from '@/models/usuarioAdmin';
 import { z } from 'zod';
+
+const MAX_INT4 = 2_147_483_647;
 
 const schemaPatchProprio = z.object({
   email: z.string().trim().email().max(254).optional(),
@@ -19,7 +20,7 @@ const schemaPatchProprio = z.object({
 
 const schemaPatchGerente = schemaPatchProprio.extend({
   role: z.enum(['gerente', 'funcionario']).optional(),
-  profissionalId: z.number().int().positive().nullable().optional(),
+  profissionalId: z.number().int().positive().max(MAX_INT4).nullable().optional(),
   ativo: z.boolean().optional(),
 });
 
@@ -69,17 +70,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     // funcionário comum editando a si mesmo só mexe nos próprios dados de contato
     if (sessao.role === 'gerente') {
       const dados = validar(schemaPatchGerente, body);
-      let funcionario = await atualizarFuncionarioComoGerente(idAlvo, sessao.usuarioId, {
+      const funcionario = await atualizarFuncionarioComoGerente(idAlvo, sessao.usuarioId, {
         email: dados.email,
         telefoneNotificacao: dados.telefoneNotificacao,
         novaSenha: dados.novaSenha,
         role: dados.role,
         profissionalId: dados.profissionalId,
+        ativo: dados.ativo,
       });
-
-      if (dados.ativo !== undefined) {
-        funcionario = await definirAtivo(idAlvo, sessao.usuarioId, dados.ativo);
-      }
 
       return Response.json(funcionario);
     }

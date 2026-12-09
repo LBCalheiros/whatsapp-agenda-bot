@@ -2,6 +2,7 @@ import { pool } from '@/infra/database';
 import { AppError } from '@/infra/errors';
 import { enviarMensagemTexto } from '@/infra/whatsapp';
 import { logger } from '@/infra/logger';
+import { variantesDoTelefone } from '@/infra/telefone';
 
 export type StatusAtendimento = 'bot_ativo' | 'aguardando_humano' | 'humano_ativo' | 'encerrado';
 
@@ -39,7 +40,9 @@ export async function iniciarAtendimento(clienteId: number, agendamentoId: numbe
 
 async function notificarFuncionariosNovoAtendimento(clienteId: number) {
   const { rows: funcionarios } = await pool.query(
-    `SELECT telefone_notificacao FROM usuarios_admin WHERE telefone_notificacao IS NOT NULL`,
+    `SELECT telefone_notificacao
+     FROM usuarios_admin
+     WHERE ativo = true AND telefone_notificacao IS NOT NULL`,
   );
   if (funcionarios.length === 0) return;
 
@@ -75,12 +78,13 @@ export async function buscarAtendimentoAbertoPorCliente(clienteId: number) {
 }
 
 export async function buscarAtendimentoAbertoPorTelefone(telefone: string) {
+  const variantes = variantesDoTelefone(telefone);
   const { rows } = await pool.query(
     `SELECT ca.* FROM conversas_atendimento ca
      JOIN clientes c ON c.id = ca.cliente_id
-     WHERE c.telefone = $1 AND ca.status IN ('aguardando_humano', 'humano_ativo')
+     WHERE c.telefone = ANY($1::text[]) AND ca.status IN ('aguardando_humano', 'humano_ativo')
      ORDER BY ca.criado_em DESC LIMIT 1`,
-    [telefone],
+    [variantes],
   );
   return rows[0] ?? null;
 }
@@ -127,7 +131,10 @@ export async function assumirAtendimento(id: number, funcionarioId: number) {
   const { rows } = await pool.query(
     `UPDATE conversas_atendimento
      SET funcionario_id = $1, status = 'humano_ativo', atualizado_em = now()
-     WHERE id = $2 AND status <> 'encerrado' RETURNING *`,
+     WHERE id = $2
+       AND status <> 'encerrado'
+       AND (status <> 'humano_ativo' OR funcionario_id IS NULL OR funcionario_id = $1)
+     RETURNING *`,
     [funcionarioId, id],
   );
 
@@ -136,6 +143,10 @@ export async function assumirAtendimento(id: number, funcionarioId: number) {
     if (atendimento.status === 'encerrado') {
       throw new AppError('Esse atendimento já foi encerrado');
     }
+    if (atendimento.status === 'humano_ativo' && atendimento.funcionario_id !== funcionarioId) {
+      throw new AppError('Esse atendimento já está sendo atendido por outro funcionário', 409);
+    }
+    throw new AppError('Não foi possível assumir o atendimento', 409);
   }
 
   return rows[0];
@@ -154,6 +165,7 @@ export async function encerrarAtendimento(id: number) {
     if (atendimento.status === 'encerrado') {
       throw new AppError('Esse atendimento já está encerrado');
     }
+    throw new AppError('Não foi possível encerrar o atendimento', 409);
   }
 
   return rows[0];

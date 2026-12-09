@@ -186,9 +186,9 @@ function SecaoReceita() {
       const hojeStr = formatarDataYYYYMMDD(new Date());
       return { dataInicio: hojeStr, dataFim: hojeStr };
     }
-    const agora = new Date();
-    const inicioMes = new Date(agora.getFullYear(), agora.getMonth(), 1);
-    return { dataInicio: formatarDataYYYYMMDD(inicioMes), dataFim: formatarDataYYYYMMDD(agora) };
+    const hojeStr = formatarDataYYYYMMDD(new Date());
+    const inicioMesStr = `${hojeStr.slice(0, 8)}01`;
+    return { dataInicio: inicioMesStr, dataFim: hojeStr };
   }, [periodo, dataInicioCustom, dataFimCustom]);
 
   const caminho = useMemo(() => {
@@ -904,24 +904,26 @@ export default function AgendaPage() {
                   />
                 )}
 
-                <div className="flex flex-col gap-2">
-                  <h3 className="text-sm font-semibold text-tinta">Reagendar</h3>
-                  <form onSubmit={reagendar} className="flex flex-wrap items-center gap-2">
-                    <input
-                      aria-label="Nova data e hora"
-                      type="datetime-local"
-                      value={novaDataHora}
-                      onChange={(e) => setNovaDataHora(e.target.value)}
-                      className="campo-base font-mono tabular-nums"
-                    />
-                    <Button type="submit" tamanho="sm" disabled={salvando || !novaDataHora}>
-                      {salvando ? 'Confirmando…' : 'Confirmar horário'}
-                    </Button>
-                  </form>
-                  <p className="text-xs text-tinta-suave">
-                    Reagendamento administrativo aceita qualquer horário sem conflito.
-                  </p>
-                </div>
+                {souGerente && (
+                  <div className="flex flex-col gap-2">
+                    <h3 className="text-sm font-semibold text-tinta">Reagendar</h3>
+                    <form onSubmit={reagendar} className="flex flex-wrap items-center gap-2">
+                      <input
+                        aria-label="Nova data e hora"
+                        type="datetime-local"
+                        value={novaDataHora}
+                        onChange={(e) => setNovaDataHora(e.target.value)}
+                        className="campo-base font-mono tabular-nums"
+                      />
+                      <Button type="submit" tamanho="sm" disabled={salvando || !novaDataHora}>
+                        {salvando ? 'Confirmando…' : 'Confirmar horário'}
+                      </Button>
+                    </form>
+                    <p className="text-xs text-tinta-suave">
+                      Reagendamento administrativo aceita qualquer horário sem conflito.
+                    </p>
+                  </div>
+                )}
 
                 <div className="flex flex-col gap-2">
                   <h3 className="text-sm font-semibold text-tinta">Observações</h3>

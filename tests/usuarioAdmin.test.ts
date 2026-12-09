@@ -141,6 +141,16 @@ describe('models/usuarioAdmin (integração)', () => {
         .spyOn(pool, 'query')
         .mockImplementation(((...args: unknown[]) =>
           (client.query as (...a: unknown[]) => unknown)(...args)) as typeof pool.query);
+      jest.spyOn(pool, 'connect').mockImplementation((async () => ({
+        query: async (sql: string, params?: unknown[]) => {
+          const cmd = typeof sql === 'string' ? sql.trim().toUpperCase() : '';
+          if (cmd === 'BEGIN' || cmd === 'COMMIT' || cmd === 'ROLLBACK') {
+            return { rows: [], rowCount: 0 };
+          }
+          return client.query(sql, params);
+        },
+        release: () => undefined,
+      })) as unknown as typeof pool.connect);
 
       // desativa outros gerentes apenas dentro desta transação (será revertida no ROLLBACK)
       await client.query(`UPDATE usuarios_admin SET ativo = false WHERE role = 'gerente'`);

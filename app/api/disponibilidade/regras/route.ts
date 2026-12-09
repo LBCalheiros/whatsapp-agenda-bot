@@ -10,12 +10,15 @@ import {
 } from '@/models/disponibilidade';
 import { z } from 'zod';
 
+const MAX_INT4 = 2_147_483_647;
+const REGEX_HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 const schemaUpsertRegra = z.object({
   diaSemana: z.number().int().min(0).max(6),
-  horarioInicio: z.string().regex(/^\d{2}:\d{2}$/, 'Use o formato HH:mm'),
-  horarioFim: z.string().regex(/^\d{2}:\d{2}$/, 'Use o formato HH:mm'),
-  intervaloMinutos: z.number().int().positive(),
-  profissionalId: z.number().int().positive().optional(),
+  horarioInicio: z.string().regex(REGEX_HORA, 'Use o formato HH:mm (00:00 a 23:59)'),
+  horarioFim: z.string().regex(REGEX_HORA, 'Use o formato HH:mm (00:00 a 23:59)'),
+  intervaloMinutos: z.number().int().positive().max(720),
+  profissionalId: z.number().int().positive().max(MAX_INT4).optional(),
 });
 
 export async function GET(request: Request) {

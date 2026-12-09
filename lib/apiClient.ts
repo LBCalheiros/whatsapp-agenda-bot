@@ -28,6 +28,14 @@ export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T>
   if (!response.ok) {
     if (response.status === 401) {
       limparCacheApi();
+      if (
+        typeof window !== 'undefined' &&
+        !window.location.pathname.startsWith('/painel/login') &&
+        !window.location.pathname.startsWith('/painel/esqueci-senha')
+      ) {
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- redirecionamento imediato após 401 fora do ciclo React
+        window.location.assign('/painel/login');
+      }
     }
     const mensagem = dados?.error ?? 'Erro inesperado';
     throw new ApiError(mensagem, response.status);

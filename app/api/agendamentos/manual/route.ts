@@ -6,11 +6,13 @@ import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import { criarAgendamentoManual } from '@/models/agendamento';
 import { z } from 'zod';
 
+const MAX_INT4 = 2_147_483_647;
+
 const schemaCriarAgendamentoManual = z.object({
-  telefone: z.string().trim().min(1, 'Telefone é obrigatório'),
+  telefone: z.string().trim().min(1, 'Telefone é obrigatório').max(30),
   nomeCliente: z.string().trim().max(100).nullable().optional(),
-  profissionalId: z.number().int().positive(),
-  servicoId: z.number().int().positive(),
+  profissionalId: z.number().int().positive().max(MAX_INT4),
+  servicoId: z.number().int().positive().max(MAX_INT4),
   dataHora: z.coerce.date(),
   observacoes: z.string().max(1000).nullable().optional(),
 });

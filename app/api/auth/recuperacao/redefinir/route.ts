@@ -4,10 +4,10 @@ import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import {
+  consumirRateLimit,
+  devolverTentativaRateLimit,
   extrairIpRequisicao,
   limparTentativasLogin,
-  registrarFalhaLogin,
-  verificarRateLimitLogin,
 } from '@/infra/rateLimitLogin';
 import { redefinirSenhaComCodigo } from '@/models/recuperacaoSenha';
 
@@ -29,10 +29,11 @@ export async function POST(request: Request) {
     const { email, codigo, novaSenha } = validar(schemaRedefinir, body);
 
     const ip = extrairIpRequisicao(request);
+    const chaveIp = `recuperacao-redefinir:ip:${ip}`;
     const chaveEmail = `recuperacao-redefinir:email:${email.toLowerCase()}`;
-    const chaves = [`recuperacao-redefinir:ip:${ip}`, chaveEmail];
+    const chaves = [chaveIp, chaveEmail];
 
-    const limite = await verificarRateLimitLogin(chaves);
+    const limite = await consumirRateLimit(chaves);
     if (limite.bloqueado) {
       logger.warn({ ip }, 'Redefinição de senha bloqueada por excesso de tentativas');
       return NextResponse.json(
@@ -44,16 +45,10 @@ export async function POST(request: Request) {
       );
     }
 
-    try {
-      await redefinirSenhaComCodigo({ email, codigo, novaSenha });
-    } catch (error) {
-      if (error instanceof AppError && error.statusCode === 400) {
-        await registrarFalhaLogin(chaves);
-      }
-      throw error;
-    }
+    await redefinirSenhaComCodigo({ email, codigo, novaSenha });
 
     await limparTentativasLogin([chaveEmail]);
+    await devolverTentativaRateLimit([chaveIp]);
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof AppError) {

@@ -3,7 +3,7 @@ import { pool, withTransaction } from '@/infra/database';
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { compararSegredoSeguro } from '@/infra/seguranca';
-import { gerarHashSenha } from '@/infra/senha';
+import { gerarHashSenhaAsync } from '@/infra/senha';
 import { normalizarTelefone } from '@/infra/telefone';
 import { enviarMensagemTemplateAutenticacao } from '@/infra/whatsapp';
 import { enviarEmailRecuperacaoSenha } from '@/infra/email';
@@ -111,9 +111,16 @@ export async function solicitarRecuperacaoSenha(
 
     logger.info({ usuarioId: usuario.id, canal }, 'Código de recuperação enviado');
   } catch (error) {
-    await pool.query(`UPDATE tokens_recuperacao_senha SET usado_em = now() WHERE id = $1`, [
-      tokenId,
-    ]);
+    try {
+      await pool.query(`UPDATE tokens_recuperacao_senha SET usado_em = now() WHERE id = $1`, [
+        tokenId,
+      ]);
+    } catch (compensacaoError) {
+      logger.error(
+        { compensacaoError, usuarioId: usuario.id, tokenId },
+        'Falha ao invalidar token de recuperação após erro de envio',
+      );
+    }
     logger.error({ error, usuarioId: usuario.id, canal }, 'Falha ao enviar código de recuperação');
   }
 }
@@ -182,7 +189,7 @@ export async function redefinirSenhaComCodigo(input: {
       return { ok: false as const };
     }
 
-    const senhaHash = gerarHashSenha(input.novaSenha);
+    const senhaHash = await gerarHashSenhaAsync(input.novaSenha);
     await client.query(
       `UPDATE usuarios_admin
        SET senha_hash = $1, versao_token = versao_token + 1

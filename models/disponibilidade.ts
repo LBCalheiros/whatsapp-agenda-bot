@@ -235,6 +235,7 @@ export async function consultarHorariosDisponiveisParaServico(
   servicoId: number,
   data: Date,
   duracaoMinutos: number,
+  agendamentoIdIgnorado?: number,
 ): Promise<Date[]> {
   const { rows: profissionais } = await pool.query(
     `SELECT p.id FROM profissionais p
@@ -245,7 +246,12 @@ export async function consultarHorariosDisponiveisParaServico(
 
   const conjunto = new Map<number, Date>();
   for (const { id: profissionalId } of profissionais) {
-    const horarios = await consultarHorariosDisponiveis(profissionalId, data, duracaoMinutos);
+    const horarios = await consultarHorariosDisponiveis(
+      profissionalId,
+      data,
+      duracaoMinutos,
+      agendamentoIdIgnorado,
+    );
     for (const horario of horarios) {
       conjunto.set(horario.getTime(), horario);
     }

@@ -105,23 +105,52 @@ describe('app/api: endurecimento de login, validação de IDs e limites de paylo
     expect(restantes.map((r) => r.chave)).not.toContain(chaveEmailRateLimit(EMAIL));
   });
 
-  it('prioriza x-vercel-forwarded-for e x-real-ip sobre x-forwarded-for spoofado', () => {
-    const comVercel = new Request('http://localhost/api/auth/login', {
-      headers: {
-        'x-forwarded-for': '1.2.3.4, 203.0.113.50',
-        'x-real-ip': '203.0.113.50',
-        'x-vercel-forwarded-for': '203.0.113.99',
-      },
-    });
-    expect(extrairIpRequisicao(comVercel)).toBe('203.0.113.99');
+  it('prioriza x-vercel-forwarded-for apenas na Vercel e x-real-ip sobre x-forwarded-for spoofado', () => {
+    const vercelOriginal = process.env.VERCEL;
+    try {
+      process.env.VERCEL = '1';
+      const comVercel = new Request('http://localhost/api/auth/login', {
+        headers: {
+          'x-forwarded-for': '1.2.3.4, 203.0.113.50',
+          'x-real-ip': '203.0.113.50',
+          'x-vercel-forwarded-for': '203.0.113.99',
+        },
+      });
+      expect(extrairIpRequisicao(comVercel)).toBe('203.0.113.99');
 
-    const comRealIp = new Request('http://localhost/api/auth/login', {
-      headers: {
-        'x-forwarded-for': '1.2.3.4',
-        'x-real-ip': '203.0.113.50',
-      },
-    });
-    expect(extrairIpRequisicao(comRealIp)).toBe('203.0.113.50');
+      delete process.env.VERCEL;
+      expect(extrairIpRequisicao(comVercel)).toBe('203.0.113.50');
+
+      const comRealIp = new Request('http://localhost/api/auth/login', {
+        headers: {
+          'x-forwarded-for': '1.2.3.4',
+          'x-real-ip': '203.0.113.50',
+        },
+      });
+      expect(extrairIpRequisicao(comRealIp)).toBe('203.0.113.50');
+    } finally {
+      if (vercelOriginal === undefined) {
+        delete process.env.VERCEL;
+      } else {
+        process.env.VERCEL = vercelOriginal;
+      }
+    }
+  });
+
+  it('consumirRateLimit bloqueia exatamente no limite mesmo em rajada paralela (sem TOCTOU)', async () => {
+    const { consumirRateLimit, limparTentativasLogin } = await import('@/infra/rateLimitLogin');
+    const chave = `teste-concorrencia:${Date.now()}`;
+    try {
+      const resultados = await Promise.all(
+        Array.from({ length: 15 }, () => consumirRateLimit([chave], 5, 60)),
+      );
+      const permitidas = resultados.filter((r) => !r.bloqueado).length;
+      const bloqueadas = resultados.filter((r) => r.bloqueado).length;
+      expect(permitidas).toBe(5);
+      expect(bloqueadas).toBe(10);
+    } finally {
+      await limparTentativasLogin([chave]);
+    }
   });
 
   it('rejeita ID acima de INT4_MAX do Postgres com 400 (sem erro 500)', async () => {

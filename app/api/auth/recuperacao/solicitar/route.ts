@@ -3,11 +3,7 @@ import { z } from 'zod';
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { lerJsonRequisicao, validar } from '@/infra/validacao';
-import {
-  extrairIpRequisicao,
-  registrarFalhaLogin,
-  verificarRateLimitLogin,
-} from '@/infra/rateLimitLogin';
+import { consumirRateLimit, extrairIpRequisicao } from '@/infra/rateLimitLogin';
 import { solicitarRecuperacaoSenha } from '@/models/recuperacaoSenha';
 
 const LIMITE_SOLICITACOES_RECUPERACAO = 5;
@@ -28,7 +24,7 @@ export async function POST(request: Request) {
       `recuperacao-solicitar:email:${email.toLowerCase()}`,
     ];
 
-    const limite = await verificarRateLimitLogin(chaves, LIMITE_SOLICITACOES_RECUPERACAO);
+    const limite = await consumirRateLimit(chaves, LIMITE_SOLICITACOES_RECUPERACAO);
     if (limite.bloqueado) {
       logger.warn({ ip }, 'Solicitação de recuperação bloqueada por excesso de tentativas');
       return NextResponse.json(
@@ -40,7 +36,6 @@ export async function POST(request: Request) {
       );
     }
 
-    await registrarFalhaLogin(chaves);
     await solicitarRecuperacaoSenha(email, canal);
 
     const mensagem =

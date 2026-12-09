@@ -6,9 +6,9 @@ import { criarServico, listarServicosAtivos, listarTodosServicos } from '@/model
 import { z } from 'zod';
 
 const schemaCriarServico = z.object({
-  nome: z.string().min(1, 'Nome é obrigatório'),
-  duracaoMinutos: z.number().int().positive(),
-  preco: z.number().nonnegative().nullable().optional(),
+  nome: z.string().trim().min(1, 'Nome é obrigatório').max(100),
+  duracaoMinutos: z.number().int().positive().max(1440),
+  preco: z.number().nonnegative().max(99_999_999.99).nullable().optional(),
 });
 
 export async function GET(request: Request) {
