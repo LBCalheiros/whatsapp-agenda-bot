@@ -85,6 +85,7 @@ O projeto utiliza recursos do PostgreSQL para lidar com concorrência e falhas e
 - `pg`
 - `node-pg-migrate`
 - WhatsApp Cloud API
+- Resend (e-mail transacional)
 - Zod 4
 - Pino
 - Jest 30 e `ts-jest`
@@ -173,6 +174,7 @@ O PostgreSQL armazena, entre outros dados:
 - configurações da empresa
 - mensagens de atendimento
 - usuários administrativos
+- tokens de recuperação de senha (e-mail e WhatsApp)
 - tentativas de login (rate limit)
 - mensagens do WhatsApp já processadas (com _lease_ de idempotência)
 
@@ -249,6 +251,13 @@ WHATSAPP_PHONE_NUMBER_ID=
 WHATSAPP_BUSINESS_ACCOUNT_ID=
 WHATSAPP_VERIFY_TOKEN=
 WHATSAPP_APP_SECRET=
+# Opcional: template OTP da Meta (padrão: recuperacao_senha_codigo)
+WHATSAPP_TEMPLATE_RECUPERACAO_SENHA=
+
+# E-mail transacional (Resend)
+RESEND_API_KEY=
+# Opcional: remetente verificado (padrão: Agenda Bot <onboarding@resend.dev>)
+EMAIL_FROM=
 ```
 
 A precedência seguida por `next dev`, migrations, Jest e scripts CLI é:
@@ -310,7 +319,7 @@ Os testes ficam em `tests/` e cobrem regras de domínio, infraestrutura e rotas 
 - Conversas concorrentes, atendimentos humanos e cron de lembretes.
 - Cache SWR do painel administrativo, carregamento de variáveis de ambiente e script de build da Vercel.
 
-A suíte atual conta com **214 testes automatizados** distribuídos em **31 arquivos de teste**.
+A suíte atual conta com **227 testes automatizados** distribuídos em **33 arquivos de teste**.
 
 `npm test` inicia o `next dev` ao lado do Jest e encerra os dois quando o Jest termina, então não funciona com `npm run dev` já aberto (as duas instâncias disputam a mesma pasta `.next`). Os argumentos de `npm test -- ...` vão para o `concurrently`, não para o Jest.
 
@@ -340,6 +349,30 @@ A partir da introdução do CI de proteção de PR no GitHub Actions (PR #41), o
 - **Contexto e regras versionadas no repositório**: o arquivo [AGENTS.md](AGENTS.md) (referenciado por `CLAUDE.md`) documenta a arquitetura, fronteiras de camadas, invariantes críticas de domínio (concorrência, fuso horário, segurança e limites da Meta), convenções de código e checklist de validação. As _skills_ em `.agents/skills/` complementam o fluxo com diretrizes reutilizáveis de UI/UX e acessibilidade.
 - **Escopo coberto desde a adoção**: o fluxo assistido por IA vem sendo aplicado ponta a ponta nas entregas — desde a configuração do CI no GitHub Actions até a expansão da suíte de testes, endurecimento de segurança (rate limit, headers HTTP, validação e correções de sessão), redesign da interface e cache SWR do painel, migrations automáticas no deploy da Vercel, padronização do `.env.development`, resiliência/idempotência na integração com o WhatsApp e atualização da documentação.
 - **Controle de qualidade e revisão humana**: nenhuma mudança vai direto para a `main`. Cada tarefa segue o fluxo de branch dedicada, Pull Request, validação automática no GitHub Actions (`eslint --max-warnings 0`, `prettier --check .`, `next typegen` e `tsc --noEmit`), testes contra o PostgreSQL local e revisão humana antes do merge.
+
+## Limitações técnicas atuais
+
+Os pontos abaixo são limitações conhecidas da versão atual do projeto e estão mapeados para evolução futura:
+
+- **Cron de lembretes 24h (`/api/cron/lembretes`)**:
+  - Dispara lembretes fora da janela gratuita de 24h da Meta, exigindo template **Utility** (`lembrete_agendamento_24h`) aprovado no WhatsApp Manager e forma de pagamento cadastrada na Meta.
+  - Executa uma vez ao dia via Vercel Cron (`0 11 * * *`, 08h BRT), enviando em lote para todos os agendamentos do dia seguinte em vez de exatamente 24h antes de cada horário.
+  - No plano gratuito (Hobby) da Vercel, há limite de frequência e precisão do cron.
+- **Recuperação de senha por e-mail (Resend)**:
+  - Sem um **domínio próprio verificado** (SPF, DKIM e DMARC) no Resend, o remetente padrão (`Agenda Bot <onboarding@resend.dev>`) só entrega e-mails para o endereço dono da conta Resend, impedindo o envio para outros funcionários até a configuração de `EMAIL_FROM` com domínio próprio.
+- **Recuperação de senha por WhatsApp**:
+  - Exige template da categoria **Authentication** (`recuperacao_senha_codigo`, ou `WHATSAPP_TEMPLATE_RECUPERACAO_SENHA`) aprovado na Meta e cobrança ativa por disparo.
+  - Funcionários sem `telefone_notificacao` cadastrado não conseguem utilizar esse canal.
+- **Notificações de atendimento humano para funcionários**:
+  - O alerta de novo atendimento (`models/atendimento.ts`) usa mensagem de texto livre (`enviarMensagemTexto`), que falha com erro `131047` caso o funcionário não tenha interagido com o número do bot nas últimas 24 horas. Ainda não há fallback por template aprovado ou e-mail.
+- **Limite de 3 botões da WhatsApp Cloud API**:
+  - Os menus interativos do bot exibem até 3 botões por mensagem (`MAX_HORARIOS_EXIBIDOS = 3`, `MAX_AGENDAMENTOS_LISTADOS = 2` + `Voltar`). Em agendas com muitos serviços, profissionais ou horários, ainda não há migração para _List Messages_ (até 10 opções) ou paginação completa.
+- **Formatação e padronização de telefones**:
+  - `normalizarTelefone` já padroniza telefones de clientes e `usuarios_admin.telefone_notificacao`, mas ainda não é aplicada em `profissionais.telefone_contato`, e o painel ainda não conta com máscara visual nos inputs/exibições.
+- **Fuso horário fixo e arquitetura single-tenant**:
+  - A lógica de datas e disponibilidade assume `America/Sao_Paulo` (`infra/data.ts`) e uma única empresa/número de WhatsApp por instância.
+- **Atualização do painel sem tempo real (polling)**:
+  - A interface atualiza dados e mensagens de atendimento via polling (SWR em memória da aba), sem WebSockets/SSE ou notificações push.
 
 ## Status
 
