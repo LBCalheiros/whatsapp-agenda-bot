@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { pool } from '@/infra/database';
 import { enviarMensagemTexto } from '@/infra/whatsapp';
-import { listarMensagens, registrarMensagem, buscarAtendimentoPorId } from '@/models/atendimento';
+import {
+  buscarAtendimentoPorId,
+  buscarTelefoneClientePorId,
+  listarMensagens,
+  registrarMensagem,
+} from '@/models/atendimento';
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { lerJsonRequisicao, validar, validarIdInteiro } from '@/infra/validacao';
@@ -48,10 +52,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       throw new AppError('Esse atendimento já foi encerrado');
     }
 
-    const { rows } = await pool.query(`SELECT telefone FROM clientes WHERE id = $1`, [
-      atendimento.cliente_id,
-    ]);
-    const telefoneCliente = rows[0]?.telefone;
+    const telefoneCliente = await buscarTelefoneClientePorId(atendimento.cliente_id);
 
     if (!telefoneCliente) {
       throw new AppError('Cliente do atendimento não encontrado', 404);

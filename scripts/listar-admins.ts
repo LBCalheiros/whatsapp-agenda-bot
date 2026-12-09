@@ -2,19 +2,20 @@ import { carregarEnvDesenvolvimento } from '../infra/scripts/carregar-env';
 carregarEnvDesenvolvimento();
 
 import { pool } from '../infra/database';
+import { listarFuncionarios } from '../models/usuarioAdmin';
 
 async function main() {
-  const { rows } = await pool.query(
-    `SELECT id, email, role, telefone_notificacao, criado_em FROM usuarios_admin ORDER BY id`,
-  );
+  try {
+    const rows = await listarFuncionarios();
 
-  if (rows.length === 0) {
-    console.log('Nenhum admin cadastrado.');
-  } else {
-    console.table(rows);
+    if (rows.length === 0) {
+      console.log('Nenhum admin cadastrado.');
+    } else {
+      console.table(rows);
+    }
+  } finally {
+    await pool.end();
   }
-
-  await pool.end();
 }
 
 main().catch((error) => {

@@ -13,8 +13,21 @@ import { comLockDeProfissional } from '@/infra/lockProfissional';
 import { compararSegredoSeguro } from '@/infra/seguranca';
 import { limparMensagensAntigas } from '@/infra/idempotenciaWebhook';
 import { limparTentativasLoginExpiradas } from '@/infra/rateLimitLogin';
+import { limparTokensRecuperacaoExpirados } from '@/models/recuperacaoSenha';
 
 export const maxDuration = 60;
+const CONCORRENCIA_CRON = process.env.NODE_ENV === 'test' ? 1 : 5;
+
+async function processarEmLotes<T>(
+  itens: T[],
+  tamanhoLote: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  for (let i = 0; i < itens.length; i += tamanhoLote) {
+    const lote = itens.slice(i, i + tamanhoLote);
+    await Promise.allSettled(lote.map((item) => fn(item)));
+  }
+}
 
 const NOME_TEMPLATE_LEMBRETE = 'lembrete_agendamento_24h';
 const NOME_TEMPLATE_RESUMO_DIARIO = 'resumo_agendamentos_dia';
@@ -62,7 +75,7 @@ export async function GET(request: Request) {
   let enviados = 0;
   let falhas = 0;
 
-  for (const agendamento of agendamentos) {
+  await processarEmLotes(agendamentos, CONCORRENCIA_CRON, async (agendamento) => {
     try {
       await comLockDeAgendamento(agendamento.id, async () => {
         const { rows } = await pool.query(
@@ -128,7 +141,7 @@ export async function GET(request: Request) {
 
       falhas++;
     }
-  }
+  });
 
   const resumoFuncionarios = await enviarResumosDiariosFuncionarios();
 
@@ -147,8 +160,9 @@ export async function GET(request: Request) {
 
   try {
     await limparTentativasLoginExpiradas();
+    await limparTokensRecuperacaoExpirados();
   } catch (error) {
-    logger.error({ error }, 'Falha ao limpar tentativas de login expiradas');
+    logger.error({ error }, 'Falha ao limpar registros expirados de autenticação');
   }
 
   logger.info(

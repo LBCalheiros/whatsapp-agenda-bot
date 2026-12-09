@@ -76,7 +76,7 @@ export function useApiPolling<T>(caminho: string | null, intervaloMs: number): E
 
     function aoMudarVisibilidade() {
       if (!document.hidden && ativo) {
-        void buscar({ silencioso: true, forcar: true });
+        void buscar({ silencioso: true, forcar: false });
       }
     }
 

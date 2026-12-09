@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
 import { ocultarPrecosParaNaoGerente } from '@/infra/visibilidade';
-import { listarAgendamentos } from '@/models/agendamento';
+import { contarResumoAgendamentosFuturos, listarAgendamentos } from '@/models/agendamento';
 import { listarAtendimentos } from '@/models/atendimento';
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
@@ -16,30 +16,24 @@ export async function GET() {
   }
 
   try {
-    const [agendamentosFuturos, atendimentosAguardando] = await Promise.all([
-      listarAgendamentos({ apenasFuturos: true }),
-      listarAtendimentos({ status: 'aguardando_humano' }),
-    ]);
-
     const agora = new Date();
     const fimDeHoje = fimDoDiaBRT(agora);
     const fimDaSemana = new Date(agora.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-    const agendamentosHoje = agendamentosFuturos.filter(
-      (a) => new Date(a.data_hora) <= fimDeHoje,
-    ).length;
-    const agendamentosSemana = agendamentosFuturos.filter(
-      (a) => new Date(a.data_hora) <= fimDaSemana,
-    ).length;
+    const [contagens, proximosAgendamentos, atendimentosAguardando] = await Promise.all([
+      contarResumoAgendamentosFuturos(agora, fimDeHoje, fimDaSemana),
+      listarAgendamentos({ apenasFuturos: true, limite: LIMITE_PROXIMOS_AGENDAMENTOS }),
+      listarAtendimentos({ status: 'aguardando_humano' }),
+    ]);
 
     return NextResponse.json({
       resumo: {
-        agendamentosHoje,
-        agendamentosSemana,
+        agendamentosHoje: contagens.agendamentosHoje,
+        agendamentosSemana: contagens.agendamentosSemana,
         atendimentosAguardando: atendimentosAguardando.length,
       },
       proximosAgendamentos: ocultarPrecosParaNaoGerente(
-        agendamentosFuturos.slice(0, LIMITE_PROXIMOS_AGENDAMENTOS),
+        proximosAgendamentos,
         sessao.role === 'gerente',
       ),
       atendimentosAguardando,

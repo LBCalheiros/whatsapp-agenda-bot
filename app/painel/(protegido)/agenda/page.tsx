@@ -1,10 +1,11 @@
 'use client';
 
-import { useMemo, useState, FormEvent } from 'react';
+import { useEffect, useMemo, useState, FormEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError, precarregarApi } from '@/lib/apiClient';
+import { useSessao } from '@/components/painel/SessaoProvider';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge, TomBadge } from '@/components/ui/Badge';
@@ -38,12 +39,6 @@ type Agendamento = {
 type Servico = {
   id: number;
   nome: string;
-};
-
-type EuMesmo = {
-  id: number;
-  email: string;
-  role: 'gerente' | 'funcionario';
 };
 
 type Receita = {
@@ -321,18 +316,22 @@ export default function AgendaPage() {
   const [novaDataHora, setNovaDataHora] = useState('');
   const [erroAcao, setErroAcao] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
   const [limpando, setLimpando] = useState(false);
   const [erroLimpeza, setErroLimpeza] = useState<string | null>(null);
   const [resultadoLimpeza, setResultadoLimpeza] = useState<string | null>(null);
+  const [filtroClienteDebounced, setFiltroClienteDebounced] = useState('');
 
-  const euEstado = useApiPolling<EuMesmo>('/api/auth/me', 60000);
-  const souGerente = euEstado.status === 'sucesso' && euEstado.dados.role === 'gerente';
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setFiltroClienteDebounced(filtroCliente.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [filtroCliente]);
 
-  const aba: Aba =
-    abaEscolhida === 'receita' && euEstado.status === 'sucesso' && !souGerente
-      ? 'proximos'
-      : abaEscolhida;
+  const { role } = useSessao();
+  const souGerente = role === 'gerente';
+
+  const aba: Aba = abaEscolhida === 'receita' && !souGerente ? 'proximos' : abaEscolhida;
 
   const servicosEstado = useApiPolling<Servico[]>('/api/servicos', 60000);
   const servicos = servicosEstado.status === 'sucesso' ? servicosEstado.dados : [];
@@ -361,10 +360,9 @@ export default function AgendaPage() {
       params.set('dataFim', dataFim);
     }
     if (filtroServicoId) params.set('servicoId', filtroServicoId);
-    if (filtroCliente.trim()) params.set('buscaCliente', filtroCliente.trim());
-    params.set('_r', String(refreshKey));
+    if (filtroClienteDebounced) params.set('buscaCliente', filtroClienteDebounced);
     return `/api/agendamentos?${params.toString()}`;
-  }, [aba, dataInicio, dataFim, filtroServicoId, filtroCliente, filtroStatusHistorico, refreshKey]);
+  }, [aba, dataInicio, dataFim, filtroServicoId, filtroClienteDebounced, filtroStatusHistorico]);
 
   const listaEstado = useApiPolling<Agendamento[]>(
     aba !== 'receita' ? caminhoLista : null,
@@ -376,7 +374,7 @@ export default function AgendaPage() {
   const mostrandoDetalheMobile = aba !== 'receita' && (criando || Boolean(selecionado));
 
   function forcarAtualizacao() {
-    setRefreshKey((k) => k + 1);
+    // apiFetch já invalida e revalida as chaves de /api/agendamentos automaticamente
   }
 
   function trocarAba(novaAba: Aba) {
@@ -595,15 +593,14 @@ export default function AgendaPage() {
 
   function precarregarAba(alvo: Aba) {
     if (alvo === 'proximos') {
-      precarregarApi(['/api/agendamentos?escopo=proximos']);
+      precarregarApi(['/api/agendamentos?apenasFuturos=true&incluirAtivosPassados=true']);
     } else if (alvo === 'historico') {
-      precarregarApi(['/api/agendamentos?escopo=historico']);
+      precarregarApi(['/api/agendamentos?historico=true']);
     } else if (alvo === 'receita') {
-      const agora = new Date();
-      const inicioMes = new Date(agora.getFullYear(), agora.getMonth(), 1);
+      const hojeStr = formatarDataYYYYMMDD(new Date());
       const params = new URLSearchParams({
-        dataInicio: formatarDataYYYYMMDD(inicioMes),
-        dataFim: formatarDataYYYYMMDD(agora),
+        dataInicio: `${hojeStr.slice(0, 8)}01`,
+        dataFim: hojeStr,
       });
       precarregarApi([`/api/agendamentos/receita?${params.toString()}`]);
     }

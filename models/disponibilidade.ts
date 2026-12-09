@@ -194,15 +194,22 @@ export async function consultarHorariosDisponiveis(
   const inicioDia = paraInstanteReal(inicioDiaLocal);
   const fimDia = paraInstanteReal(fimDiaLocal);
 
-  const { rows: ocupados } = await pool.query(
-    `SELECT a.data_hora, a.duracao_minutos
-   FROM agendamentos a
-   WHERE a.profissional_id = $1
-     AND a.data_hora BETWEEN $2 AND $3
-     AND a.status IN ('agendado', 'confirmado')
-     AND ($4::integer IS NULL OR a.id <> $4)`,
-    [profissionalId, inicioDia, fimDia, agendamentoIdIgnorado ?? null],
-  );
+  const [{ rows: ocupados }, { rows: bloqueios }] = await Promise.all([
+    pool.query(
+      `SELECT a.data_hora, a.duracao_minutos
+       FROM agendamentos a
+       WHERE a.profissional_id = $1
+         AND a.data_hora BETWEEN $2 AND $3
+         AND a.status IN ('agendado', 'confirmado')
+         AND ($4::integer IS NULL OR a.id <> $4)`,
+      [profissionalId, inicioDia, fimDia, agendamentoIdIgnorado ?? null],
+    ),
+    pool.query(
+      `SELECT inicio, fim FROM indisponibilidades
+       WHERE profissional_id = $1 AND inicio < $3 AND fim > $2`,
+      [profissionalId, inicioDia, fimDia],
+    ),
+  ]);
 
   const faixasOcupadas = ocupados.map((r) => {
     const inicio = new Date(r.data_hora);
@@ -210,11 +217,10 @@ export async function consultarHorariosDisponiveis(
     return { inicio, fim };
   });
 
-  const { rows: bloqueios } = await pool.query(
-    `SELECT inicio, fim FROM indisponibilidades
-     WHERE profissional_id = $1 AND inicio < $3 AND fim > $2`,
-    [profissionalId, inicioDia, fimDia],
-  );
+  const faixasBloqueadas = bloqueios.map((b) => ({
+    inicio: new Date(b.inicio),
+    fim: new Date(b.fim),
+  }));
 
   return candidatos.filter((slot) => {
     if (slot.getTime() - agora < antecedenciaMinimaMs) return false;
@@ -224,11 +230,149 @@ export async function consultarHorariosDisponiveis(
     const conflitaAgendamento = faixasOcupadas.some((f) => slot < f.fim && slotFim > f.inicio);
     if (conflitaAgendamento) return false;
 
-    const conflitaBloqueio = bloqueios.some(
-      (b) => slot < new Date(b.fim) && slotFim > new Date(b.inicio),
-    );
+    const conflitaBloqueio = faixasBloqueadas.some((b) => slot < b.fim && slotFim > b.inicio);
     return !conflitaBloqueio;
   });
+}
+
+// Busca os próximos horários disponíveis para um serviço em uma janela de `dias`
+// executando no máximo 4 queries em lote (em vez de N+1 por dia e por profissional).
+export async function consultarProximosHorariosParaServico(
+  servicoId: number,
+  duracaoMinutos: number,
+  dias: number,
+  maxHorarios: number,
+  agendamentoIdIgnorado?: number,
+): Promise<Date[]> {
+  if (dias <= 0 || maxHorarios <= 0) return [];
+
+  const { rows: profissionais } = await pool.query<{
+    id: number;
+    antecedencia_minima_horas: number;
+  }>(
+    `SELECT p.id, p.antecedencia_minima_horas
+     FROM profissionais p
+     JOIN profissional_servicos ps ON ps.profissional_id = p.id
+     WHERE ps.servico_id = $1 AND p.ativo = true`,
+    [servicoId],
+  );
+
+  if (profissionais.length === 0) return [];
+
+  const agoraMs = Date.now();
+  const diasDatas = Array.from(
+    { length: dias },
+    (_, i) => new Date(agoraMs + i * 24 * 60 * 60 * 1000),
+  );
+  const primeiroLocal = paraHorarioLocal(diasDatas[0]);
+  primeiroLocal.setUTCHours(0, 0, 0, 0);
+  const ultimoLocal = paraHorarioLocal(diasDatas[diasDatas.length - 1]);
+  ultimoLocal.setUTCHours(23, 59, 59, 999);
+
+  const inicioJanela = paraInstanteReal(primeiroLocal);
+  const fimJanela = paraInstanteReal(ultimoLocal);
+  const ids = profissionais.map((p) => p.id);
+
+  const [{ rows: regras }, { rows: ocupados }, { rows: bloqueios }] = await Promise.all([
+    pool.query<{
+      profissional_id: number;
+      dia_semana: number;
+      horario_inicio: string;
+      horario_fim: string;
+      intervalo_minutos: number;
+    }>(
+      `SELECT profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos
+       FROM regras_disponibilidade
+       WHERE profissional_id = ANY($1::int[])`,
+      [ids],
+    ),
+    pool.query<{ profissional_id: number; data_hora: string; duracao_minutos: number }>(
+      `SELECT a.profissional_id, a.data_hora, a.duracao_minutos
+       FROM agendamentos a
+       WHERE a.profissional_id = ANY($1::int[])
+         AND a.data_hora BETWEEN $2 AND $3
+         AND a.status IN ('agendado', 'confirmado')
+         AND ($4::integer IS NULL OR a.id <> $4)`,
+      [ids, inicioJanela, fimJanela, agendamentoIdIgnorado ?? null],
+    ),
+    pool.query<{ profissional_id: number; inicio: string; fim: string }>(
+      `SELECT profissional_id, inicio, fim
+       FROM indisponibilidades
+       WHERE profissional_id = ANY($1::int[])
+         AND inicio < $3 AND fim > $2`,
+      [ids, inicioJanela, fimJanela],
+    ),
+  ]);
+
+  const regrasPorProfDia = new Map<string, (typeof regras)[number]>();
+  for (const r of regras) {
+    regrasPorProfDia.set(`${r.profissional_id}:${r.dia_semana}`, r);
+  }
+
+  const ocupadosPorProf = new Map<number, Array<{ inicio: number; fim: number }>>();
+  for (const o of ocupados) {
+    const ini = new Date(o.data_hora).getTime();
+    const lista = ocupadosPorProf.get(o.profissional_id) ?? [];
+    lista.push({ inicio: ini, fim: ini + o.duracao_minutos * 60_000 });
+    ocupadosPorProf.set(o.profissional_id, lista);
+  }
+
+  const bloqueiosPorProf = new Map<number, Array<{ inicio: number; fim: number }>>();
+  for (const b of bloqueios) {
+    const lista = bloqueiosPorProf.get(b.profissional_id) ?? [];
+    lista.push({ inicio: new Date(b.inicio).getTime(), fim: new Date(b.fim).getTime() });
+    bloqueiosPorProf.set(b.profissional_id, lista);
+  }
+
+  const encontrados: Date[] = [];
+
+  for (const dia of diasDatas) {
+    if (encontrados.length >= maxHorarios) break;
+
+    const dataLocal = paraHorarioLocal(dia);
+    const diaSemana = dataLocal.getUTCDay();
+    const conjuntoDia = new Map<number, Date>();
+
+    for (const prof of profissionais) {
+      const regra = regrasPorProfDia.get(`${prof.id}:${diaSemana}`);
+      if (!regra) continue;
+
+      const [horaIni, minIni] = regra.horario_inicio.split(':').map(Number);
+      const [horaFim, minFim] = regra.horario_fim.split(':').map(Number);
+
+      const iniLocal = new Date(dataLocal);
+      iniLocal.setUTCHours(horaIni, minIni, 0, 0);
+      const fimLocal = new Date(dataLocal);
+      fimLocal.setUTCHours(horaFim, minFim, 0, 0);
+
+      const inicioExpMs = paraInstanteReal(iniLocal).getTime();
+      const fimExpMs = paraInstanteReal(fimLocal).getTime();
+      const duracaoMs = duracaoMinutos * 60_000;
+      const passoMs = regra.intervalo_minutos * 60_000;
+      const antecedenciaMinimaMs = prof.antecedencia_minima_horas * 60 * 60 * 1000;
+      const faixasOc = ocupadosPorProf.get(prof.id) ?? [];
+      const faixasBl = bloqueiosPorProf.get(prof.id) ?? [];
+
+      for (let slotMs = inicioExpMs; slotMs + duracaoMs <= fimExpMs; slotMs += passoMs) {
+        if (slotMs - agoraMs < antecedenciaMinimaMs) continue;
+        if (conjuntoDia.has(slotMs)) continue;
+
+        const slotFimMs = slotMs + duracaoMs;
+        if (faixasOc.some((f) => slotMs < f.fim && slotFimMs > f.inicio)) continue;
+        if (faixasBl.some((b) => slotMs < b.fim && slotFimMs > b.inicio)) continue;
+
+        conjuntoDia.set(slotMs, new Date(slotMs));
+      }
+    }
+
+    const ordenadosDia = [...conjuntoDia.values()].sort((a, b) => a.getTime() - b.getTime());
+    for (const horario of ordenadosDia) {
+      if (encontrados.length >= maxHorarios) break;
+      encontrados.push(horario);
+    }
+  }
+
+  return encontrados;
 }
 
 export async function consultarHorariosDisponiveisParaServico(

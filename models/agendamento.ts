@@ -207,6 +207,7 @@ export async function listarAgendamentos(filtros: {
   apenasFuturos?: boolean;
   incluirAtivosPassados?: boolean;
   historico?: boolean;
+  limite?: number;
 }) {
   const condicoes: string[] = [];
   const valores: unknown[] = [];
@@ -285,6 +286,11 @@ export async function listarAgendamentos(filtros: {
   const where = condicoes.length > 0 ? `WHERE ${condicoes.join(' AND ')}` : '';
 
   const ordem = filtros.historico ? 'a.data_hora DESC' : 'a.data_hora ASC';
+  let clausulaLimite = '';
+  if (filtros.limite && Number.isInteger(filtros.limite) && filtros.limite > 0) {
+    valores.push(filtros.limite);
+    clausulaLimite = `LIMIT $${valores.length}`;
+  }
 
   const { rows } = await pool.query(
     `SELECT
@@ -298,11 +304,36 @@ export async function listarAgendamentos(filtros: {
      JOIN profissionais p ON p.id = a.profissional_id
      JOIN servicos s ON s.id = a.servico_id
      ${where}
-     ORDER BY ${ordem}`,
+     ORDER BY ${ordem}
+     ${clausulaLimite}`,
     valores,
   );
 
   return rows;
+}
+
+export async function contarResumoAgendamentosFuturos(
+  agora: Date,
+  fimDeHoje: Date,
+  fimDaSemana: Date,
+): Promise<{ agendamentosHoje: number; agendamentosSemana: number }> {
+  const { rows } = await pool.query<{
+    agendamentos_hoje: number;
+    agendamentos_semana: number;
+  }>(
+    `SELECT
+       COUNT(*) FILTER (WHERE data_hora <= $2)::int AS agendamentos_hoje,
+       COUNT(*) FILTER (WHERE data_hora <= $3)::int AS agendamentos_semana
+     FROM agendamentos
+     WHERE data_hora >= $1
+       AND status != 'cancelado'`,
+    [agora, fimDeHoje, fimDaSemana],
+  );
+
+  return {
+    agendamentosHoje: rows[0]?.agendamentos_hoje ?? 0,
+    agendamentosSemana: rows[0]?.agendamentos_semana ?? 0,
+  };
 }
 
 export async function calcularReceita(filtros: { dataInicio?: Date; dataFim?: Date }) {
