@@ -8,9 +8,11 @@ import { ErrorState } from '@/components/ui/ErrorState';
 import { ThemeToggle } from '@/components/painel/ThemeToggle';
 
 type Etapa = 'solicitar' | 'redefinir' | 'concluido';
+type Canal = 'email' | 'whatsapp';
 
 export function RecuperacaoSenhaForm() {
   const [etapa, setEtapa] = useState<Etapa>('solicitar');
+  const [canal, setCanal] = useState<Canal>('email');
   const [email, setEmail] = useState('');
   const [codigo, setCodigo] = useState('');
   const [novaSenha, setNovaSenha] = useState('');
@@ -29,12 +31,14 @@ export function RecuperacaoSenhaForm() {
         '/api/auth/recuperacao/solicitar',
         {
           method: 'POST',
-          body: JSON.stringify({ email }),
+          body: JSON.stringify({ email, canal }),
         },
       );
       setAviso(
         resposta.mensagem ??
-          'Se o e-mail estiver cadastrado com um WhatsApp ativo, você receberá um código de verificação.',
+          (canal === 'email'
+            ? 'Se o e-mail estiver cadastrado, você receberá um código de verificação.'
+            : 'Se o e-mail estiver cadastrado com um WhatsApp ativo, você receberá um código de verificação.'),
       );
       setEtapa('redefinir');
     } catch (error) {
@@ -117,11 +121,47 @@ export function RecuperacaoSenhaForm() {
               <form onSubmit={solicitarCodigo}>
                 <h1 className="text-xl font-bold tracking-tight text-tinta">Recuperar senha</h1>
                 <p className="mt-1 text-sm text-tinta-suave">
-                  Informe seu e-mail. Enviaremos um código de 6 dígitos para o WhatsApp cadastrado
-                  na sua conta.
+                  {canal === 'email'
+                    ? 'Informe seu e-mail. Enviaremos um código de 6 dígitos para a sua caixa de entrada.'
+                    : 'Informe seu e-mail. Enviaremos um código de 6 dígitos para o WhatsApp cadastrado na sua conta.'}
                 </p>
 
-                <div className="mt-6 flex flex-col gap-4">
+                <div
+                  role="group"
+                  aria-label="Canal de recuperação"
+                  className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl border border-borda bg-superficie p-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCanal('email');
+                      setErro(null);
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                      canal === 'email'
+                        ? 'bg-acento text-acento-tinta shadow-xs'
+                        : 'text-tinta-suave hover:text-tinta'
+                    }`}
+                  >
+                    E-mail
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCanal('whatsapp');
+                      setErro(null);
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                      canal === 'whatsapp'
+                        ? 'bg-acento text-acento-tinta shadow-xs'
+                        : 'text-tinta-suave hover:text-tinta'
+                    }`}
+                  >
+                    WhatsApp
+                  </button>
+                </div>
+
+                <div className="mt-5 flex flex-col gap-4">
                   <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
                     E-mail
                     <input
@@ -140,7 +180,11 @@ export function RecuperacaoSenhaForm() {
                   {erro && <ErrorState mensagem={erro} />}
 
                   <Button type="submit" disabled={enviando} className="mt-2 w-full">
-                    {enviando ? 'Enviando…' : 'Enviar código no WhatsApp'}
+                    {enviando
+                      ? 'Enviando…'
+                      : canal === 'email'
+                        ? 'Enviar código por e-mail'
+                        : 'Enviar código no WhatsApp'}
                   </Button>
 
                   <Link

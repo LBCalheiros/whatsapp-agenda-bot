@@ -2,8 +2,13 @@ jest.mock('@/infra/whatsapp', () => ({
   enviarMensagemTemplateAutenticacao: jest.fn(),
 }));
 
+jest.mock('@/infra/email', () => ({
+  enviarEmailRecuperacaoSenha: jest.fn(),
+}));
+
 import { pool } from '@/infra/database';
 import { enviarMensagemTemplateAutenticacao } from '@/infra/whatsapp';
+import { enviarEmailRecuperacaoSenha } from '@/infra/email';
 import {
   autenticar,
   criarUsuarioAdmin,
@@ -15,6 +20,7 @@ import { POST as postSolicitar } from '@/app/api/auth/recuperacao/solicitar/rout
 import { POST as postRedefinir } from '@/app/api/auth/recuperacao/redefinir/route';
 
 const mockEnviarTemplateOtp = enviarMensagemTemplateAutenticacao as jest.Mock;
+const mockEnviarEmailOtp = enviarEmailRecuperacaoSenha as jest.Mock;
 
 describe('app/api/auth/recuperacao (integração)', () => {
   const secretOriginal = process.env.AUTH_SECRET;
@@ -45,6 +51,7 @@ describe('app/api/auth/recuperacao (integração)', () => {
 
   beforeEach(async () => {
     mockEnviarTemplateOtp.mockReset().mockResolvedValue({ messages: [{ id: 'wamid-otp' }] });
+    mockEnviarEmailOtp.mockReset().mockResolvedValue({ id: 'email-otp-1' });
     await pool.query(`DELETE FROM tentativas_login WHERE chave LIKE 'recuperacao-%'`);
   });
 
@@ -66,6 +73,53 @@ describe('app/api/auth/recuperacao (integração)', () => {
     await pool.end();
   });
 
+  it('envia OTP por e-mail (padrão) mesmo sem telefone cadastrado, redefine senha e bloqueia reuso', async () => {
+    const email = emailUnico('fluxo-email');
+    const usuario = await criarUsuarioAdmin(email, 'SenhaAntiga123', null, 'funcionario');
+
+    const resSolicitar = await postSolicitar(
+      reqJson('http://localhost/api/auth/recuperacao/solicitar', { email }),
+    );
+    expect(resSolicitar.status).toBe(200);
+    expect(mockEnviarEmailOtp).toHaveBeenCalledTimes(1);
+    expect(mockEnviarTemplateOtp).not.toHaveBeenCalled();
+
+    const chamada = mockEnviarEmailOtp.mock.calls[0][0];
+    expect(chamada.para).toBe(email);
+    expect(chamada.codigo).toMatch(/^\d{6}$/);
+    expect(chamada.idempotencyKey).toMatch(/^recuperacao-senha\/\d+$/);
+
+    const { rows: tokensSalvos } = await pool.query(
+      `SELECT token_hash, canal FROM tokens_recuperacao_senha WHERE usuario_id = $1`,
+      [usuario.id],
+    );
+    expect(tokensSalvos).toHaveLength(1);
+    expect(tokensSalvos[0].canal).toBe('email');
+    expect(tokensSalvos[0].token_hash).not.toBe(chamada.codigo);
+
+    const resRedefinir = await postRedefinir(
+      reqJson('http://localhost/api/auth/recuperacao/redefinir', {
+        email,
+        codigo: chamada.codigo,
+        novaSenha: 'NovaSenhaEmail!2026',
+      }),
+    );
+    expect(resRedefinir.status).toBe(200);
+
+    expect(await autenticar(email, 'SenhaAntiga123')).toBeNull();
+    const autenticado = await autenticar(email, 'NovaSenhaEmail!2026');
+    expect(autenticado?.versao_token).toBe(1);
+
+    const reuso = await postRedefinir(
+      reqJson('http://localhost/api/auth/recuperacao/redefinir', {
+        email,
+        codigo: chamada.codigo,
+        novaSenha: 'OutraSenha!2026',
+      }),
+    );
+    expect(reuso.status).toBe(400);
+  });
+
   it('envia OTP no WhatsApp, redefine senha, invalida sessões antigas e bloqueia reuso do código', async () => {
     const email = emailUnico('fluxo');
     const usuario = await criarUsuarioAdmin(
@@ -77,7 +131,7 @@ describe('app/api/auth/recuperacao (integração)', () => {
     expect(usuario.telefone_notificacao).toBe('5511987654321');
 
     const resSolicitar = await postSolicitar(
-      reqJson('http://localhost/api/auth/recuperacao/solicitar', { email }),
+      reqJson('http://localhost/api/auth/recuperacao/solicitar', { email, canal: 'whatsapp' }),
     );
     expect(resSolicitar.status).toBe(200);
     expect(mockEnviarTemplateOtp).toHaveBeenCalledTimes(1);
@@ -125,7 +179,10 @@ describe('app/api/auth/recuperacao (integração)', () => {
     await criarUsuarioAdmin(emailSemNumero, 'SenhaSegura123', null, 'funcionario');
 
     const resSemNum = await postSolicitar(
-      reqJson('http://localhost/api/auth/recuperacao/solicitar', { email: emailSemNumero }),
+      reqJson('http://localhost/api/auth/recuperacao/solicitar', {
+        email: emailSemNumero,
+        canal: 'whatsapp',
+      }),
     );
     expect(resSemNum.status).toBe(200);
     expect(mockEnviarTemplateOtp).not.toHaveBeenCalled();
@@ -139,7 +196,10 @@ describe('app/api/auth/recuperacao (integração)', () => {
     );
 
     const resLegado = await postSolicitar(
-      reqJson('http://localhost/api/auth/recuperacao/solicitar', { email: emailLegado }),
+      reqJson('http://localhost/api/auth/recuperacao/solicitar', {
+        email: emailLegado,
+        canal: 'whatsapp',
+      }),
     );
     expect(resLegado.status).toBe(200);
     expect(mockEnviarTemplateOtp).toHaveBeenCalledWith(
@@ -155,6 +215,7 @@ describe('app/api/auth/recuperacao (integração)', () => {
     );
     expect(resInexistente.status).toBe(200);
     expect(mockEnviarTemplateOtp).not.toHaveBeenCalled();
+    expect(mockEnviarEmailOtp).not.toHaveBeenCalled();
 
     const gerente = await criarUsuarioAdmin(emailUnico('ger'), 'SenhaSegura123', null, 'gerente');
     const emailInativo = emailUnico('inativo');
@@ -171,6 +232,7 @@ describe('app/api/auth/recuperacao (integração)', () => {
     );
     expect(resInativo.status).toBe(200);
     expect(mockEnviarTemplateOtp).not.toHaveBeenCalled();
+    expect(mockEnviarEmailOtp).not.toHaveBeenCalled();
   });
 
   it('queima o código após excesso de tentativas incorretas e rejeita código expirado', async () => {
@@ -182,7 +244,9 @@ describe('app/api/auth/recuperacao (integração)', () => {
       'funcionario',
     );
 
-    await postSolicitar(reqJson('http://localhost/api/auth/recuperacao/solicitar', { email }));
+    await postSolicitar(
+      reqJson('http://localhost/api/auth/recuperacao/solicitar', { email, canal: 'whatsapp' }),
+    );
     const codigoCorreto = mockEnviarTemplateOtp.mock.calls[0][0].codigo as string;
     const codigoErrado = codigoCorreto === '000000' ? '999999' : '000000';
 
@@ -209,7 +273,9 @@ describe('app/api/auth/recuperacao (integração)', () => {
 
     // solicita novo código e força expiração no banco
     mockEnviarTemplateOtp.mockClear();
-    await postSolicitar(reqJson('http://localhost/api/auth/recuperacao/solicitar', { email }));
+    await postSolicitar(
+      reqJson('http://localhost/api/auth/recuperacao/solicitar', { email, canal: 'whatsapp' }),
+    );
     const codigoExpirado = mockEnviarTemplateOtp.mock.calls[0][0].codigo as string;
 
     await pool.query(
