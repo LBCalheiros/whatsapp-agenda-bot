@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { ocultarPrecosParaNaoGerente } from '@/infra/visibilidade';
 import { listarAgendamentos } from '@/models/agendamento';
 import { listarAtendimentos } from '@/models/atendimento';
 import { AppError } from '@/infra/errors';
@@ -37,7 +38,10 @@ export async function GET() {
         agendamentosSemana,
         atendimentosAguardando: atendimentosAguardando.length,
       },
-      proximosAgendamentos: agendamentosFuturos.slice(0, LIMITE_PROXIMOS_AGENDAMENTOS),
+      proximosAgendamentos: ocultarPrecosParaNaoGerente(
+        agendamentosFuturos.slice(0, LIMITE_PROXIMOS_AGENDAMENTOS),
+        sessao.role === 'gerente',
+      ),
       atendimentosAguardando,
     });
   } catch (error) {
