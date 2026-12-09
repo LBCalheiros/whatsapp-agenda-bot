@@ -17,7 +17,7 @@
     "test": "npm run services:up && npm run wait-for-postgres && npm run migration:up && concurrently -n next,jest --hide next -k -s command-jest 'next dev' 'jest --runInBand --verbose --colors'",
     "test:watch": "jest --watchAll --runInBand",
     "migration:create": "node-pg-migrate -m infra/migrations create",
-    "migration:up": "node-pg-migrate -m infra/migrations --envPath .env.development up",
+    "migration:up": "node infra/scripts/migrate-up.js",
     "wait-for-postgres": "node infra/scripts/wait-for-postgres.js",
     "admin:criar": "TS_NODE_COMPILER_OPTIONS='{\"module\":\"commonjs\"}' node -r ts-node/register -r tsconfig-paths/register scripts/criar-admin.ts",
     "admin:resetar-senha": "TS_NODE_COMPILER_OPTIONS='{\"module\":\"commonjs\"}' node -r ts-node/register -r tsconfig-paths/register scripts/resetar-senha.ts",

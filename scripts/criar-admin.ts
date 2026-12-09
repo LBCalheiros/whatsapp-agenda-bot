@@ -1,5 +1,5 @@
-import { config } from 'dotenv';
-config({ path: '.env.development' });
+import { carregarEnvDesenvolvimento } from '../infra/scripts/carregar-env';
+carregarEnvDesenvolvimento();
 
 import { pool } from '../infra/database';
 import { criarUsuarioAdmin } from '../models/usuarioAdmin';

@@ -1,4 +1,5 @@
-require('dotenv-expand').expand(require('dotenv').config({ path: '.env.development' }));
+const { carregarEnvDesenvolvimento } = require('./infra/scripts/carregar-env');
+carregarEnvDesenvolvimento();
 
 module.exports = {
   preset: 'ts-jest',

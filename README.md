@@ -205,44 +205,28 @@ Em produção, essas rotas podem ser executadas por um scheduler externo, como o
 npm install
 ```
 
-Crie o arquivo de ambiente:
+O repositório já inclui um `.env.development` versionado apenas com configurações seguras para desenvolvimento local (PostgreSQL do Docker e segredos fictícios de dev). Você **não** precisa copiar nada para subir o banco, rodar os testes ou usar o painel administrativo:
 
 ```bash
-cp .env.example .env.development
+npm run dev
 ```
 
-Preencha as variáveis necessárias:
+_(O `npm run dev` sobe o PostgreSQL via Docker, aguarda a conexão, executa as migrations pendentes e inicia o Next.js.)_
+
+#### Credenciais reais locais (opcional — WhatsApp Cloud API)
+
+Se quiser testar o envio real de mensagens pela WhatsApp Cloud API no ambiente local, **não** edite `.env.development` com tokens reais. Crie um arquivo `.env.development.local` (ignorado pelo Git) ou configure GitHub Codespaces Secrets / `vercel env pull`:
 
 ```env
-DATABASE_URL=
-
 WHATSAPP_TOKEN=
 WHATSAPP_PHONE_NUMBER_ID=
 WHATSAPP_BUSINESS_ACCOUNT_ID=
 WHATSAPP_VERIFY_TOKEN=
 WHATSAPP_APP_SECRET=
-
-CRON_SECRET=
-AUTH_SECRET=
 ```
 
-Suba o PostgreSQL:
-
-```bash
-npm run services:up
-```
-
-Execute as migrations:
-
-```bash
-npm run migration:up
-```
-
-Inicie a aplicação:
-
-```bash
-npm run dev
-```
+A precedência seguida por `next dev`, migrations, Jest e scripts CLI é:
+`variáveis do sistema (ex.: Codespaces Secrets)` > `.env.development.local` > `.env.local` > `.env.development`.
 
 Por padrão, a aplicação local fica disponível em:
 

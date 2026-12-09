@@ -95,7 +95,7 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
 | `npm run dev`                                             | Sobe Postgres, aguarda conexão, roda migrations e inicia `next dev`                                          |
 | `npm run services:up` / `services:stop` / `services:down` | Gerencia o container PostgreSQL 16 (`infra/compose.yaml`)                                                    |
 | `npm run wait-for-postgres`                               | Aguarda o Postgres aceitar conexões                                                                          |
-| `npm run migration:up`                                    | Aplica migrations pendentes usando `.env.development`                                                        |
+| `npm run migration:up`                                    | Aplica migrations pendentes usando `.env.development.local` / `.env.development`                             |
 | `npm run migration:create -- <nome>`                      | Cria nova migration em `infra/migrations/`                                                                   |
 | `npm run lint:check` / `npm run lint:fix`                 | Executa ESLint + Prettier (`--check` / `--write`)                                                            |
 | `npx tsc --noEmit`                                        | Verificação de tipos TypeScript                                                                              |
@@ -111,7 +111,7 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
   npx jest --runInBand tests/agendamento.test.ts
   ```
 - **Regras para novos testes de integração**:
-  - Os testes usam o banco definido em `.env.development` (carregado em `jest.config.js`) e rodam em série (`--runInBand`).
+  - Os testes usam o banco definido em `.env.development` (com sobrescrita opcional por `.env.development.local` ou `process.env`, carregado em `jest.config.js`) e rodam em série (`--runInBand`).
   - Crie dados próprios com nomes/telefones distintos, limpe apenas seus registros em `afterEach`/`afterAll` (não faça `TRUNCATE` global em dados que não criou) e encerre com `await pool.end()` no `afterAll`.
 - **Checklist antes de concluir uma alteração**:
   ```bash
