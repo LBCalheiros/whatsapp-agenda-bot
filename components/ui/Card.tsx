@@ -1,9 +1,17 @@
 import { HTMLAttributes } from 'react';
 
-export function Card({ className = '', ...props }: HTMLAttributes<HTMLDivElement>) {
+type CardProps = HTMLAttributes<HTMLDivElement> & {
+  interativo?: boolean;
+};
+
+export function Card({ className = '', interativo = false, ...props }: CardProps) {
   return (
     <div
-      className={`rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800 ${className}`}
+      className={`rounded-2xl border border-borda bg-elevated p-5 shadow-[var(--shadow-card)] transition-[border-color,box-shadow,transform] duration-200 ${
+        interativo
+          ? 'hover:-translate-y-0.5 hover:border-borda-forte hover:shadow-[var(--shadow-card-hover)]'
+          : ''
+      } ${className}`}
       {...props}
     />
   );

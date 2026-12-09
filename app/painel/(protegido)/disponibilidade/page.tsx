@@ -5,6 +5,7 @@ import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/Badge';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { ErrorState } from '@/components/ui/ErrorState';
 
@@ -122,74 +123,85 @@ function LinhaDia({
     return (
       <form
         onSubmit={salvar}
-        className="flex flex-wrap items-center gap-2 border-b border-gray-100 py-2 last:border-0 dark:border-gray-800"
+        className="animate-painel flex flex-col gap-3 rounded-xl border border-acento/40 bg-subtle/60 p-3.5 sm:flex-row sm:flex-wrap sm:items-center"
       >
-        <span className="w-32 text-sm text-gray-900 dark:text-gray-100">
-          {NOMES_DIAS[diaSemana]}
-        </span>
-        <input
-          type="time"
-          value={horarioInicio}
-          onChange={(e) => setHorarioInicio(e.target.value)}
-          className="rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-        />
-        <span className="text-sm text-gray-400">até</span>
-        <input
-          type="time"
-          value={horarioFim}
-          onChange={(e) => setHorarioFim(e.target.value)}
-          className="rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-        />
-        <input
-          type="number"
-          min={5}
-          step={5}
-          value={intervaloMinutos}
-          onChange={(e) => setIntervaloMinutos(Number(e.target.value))}
-          className="w-20 rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-        />
-        <span className="text-sm text-gray-400">min/consulta</span>
-        <Button type="submit" disabled={salvando}>
-          Salvar
-        </Button>
-        <button
-          type="button"
-          onClick={() => setEditando(false)}
-          className="text-xs text-gray-500 hover:underline dark:text-gray-400"
-        >
-          Cancelar
-        </button>
+        <span className="text-sm font-semibold text-tinta sm:w-32">{NOMES_DIAS[diaSemana]}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            aria-label={`Horário inicial de ${NOMES_DIAS[diaSemana]}`}
+            type="time"
+            value={horarioInicio}
+            onChange={(e) => setHorarioInicio(e.target.value)}
+            className="campo-base font-mono tabular-nums"
+          />
+          <span className="text-xs text-tinta-suave">até</span>
+          <input
+            aria-label={`Horário final de ${NOMES_DIAS[diaSemana]}`}
+            type="time"
+            value={horarioFim}
+            onChange={(e) => setHorarioFim(e.target.value)}
+            className="campo-base font-mono tabular-nums"
+          />
+          <input
+            aria-label={`Intervalo em minutos de ${NOMES_DIAS[diaSemana]}`}
+            type="number"
+            min={5}
+            step={5}
+            value={intervaloMinutos}
+            onChange={(e) => setIntervaloMinutos(Number(e.target.value))}
+            className="campo-base w-20 font-mono tabular-nums"
+          />
+          <span className="text-xs text-tinta-suave">min/consulta</span>
+        </div>
+        <div className="flex items-center gap-2 sm:ml-auto">
+          <Button type="submit" tamanho="sm" disabled={salvando}>
+            {salvando ? 'Salvando…' : 'Salvar'}
+          </Button>
+          <Button variante="fantasma" tamanho="sm" onClick={() => setEditando(false)}>
+            Cancelar
+          </Button>
+        </div>
       </form>
     );
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-y-1 border-b border-gray-100 py-2 last:border-0 dark:border-gray-800">
-      <span className="w-full text-sm text-gray-900 sm:w-32 dark:text-gray-100">
-        {NOMES_DIAS[diaSemana]}
-      </span>
-      {regra ? (
-        <span className="flex-1 text-sm text-gray-600 dark:text-gray-400">
-          {regra.horario_inicio.slice(0, 5)} às {regra.horario_fim.slice(0, 5)} ·{' '}
-          {regra.intervalo_minutos} min entre consultas
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borda py-3 last:border-0">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="w-32 shrink-0 text-sm font-semibold text-tinta">
+          {NOMES_DIAS[diaSemana]}
         </span>
-      ) : (
-        <span className="flex-1 text-sm text-gray-400 dark:text-gray-500">Fechado</span>
-      )}
-      <div className="flex shrink-0 gap-3">
+        {regra ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tom="sucesso">Aberto</Badge>
+            <span className="font-mono text-xs text-tinta-secundaria tabular-nums">
+              {regra.horario_inicio.slice(0, 5)} às {regra.horario_fim.slice(0, 5)}
+            </span>
+            <span className="text-xs text-tinta-suave">
+              intervalo de {regra.intervalo_minutos} min
+            </span>
+          </div>
+        ) : (
+          <Badge tom="neutro">Fechado</Badge>
+        )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-3">
         <button
+          type="button"
           onClick={() => setEditando(true)}
-          className="text-xs text-gray-500 hover:underline dark:text-gray-400"
+          className="foco-visivel cursor-pointer rounded text-xs font-semibold text-acento hover:underline"
         >
-          {regra ? 'editar' : 'abrir'}
+          {regra ? 'Editar' : 'Abrir'}
         </button>
         {regra && (
           <button
+            type="button"
             onClick={remover}
             disabled={salvando}
-            className="text-xs text-gray-500 hover:underline disabled:opacity-50 dark:text-gray-400"
+            className="foco-visivel cursor-pointer rounded text-xs font-medium text-tinta-suave hover:text-[var(--status-danger-ink)] hover:underline disabled:opacity-50"
           >
-            fechar
+            Fechar
           </button>
         )}
       </div>
@@ -239,36 +251,49 @@ function SecaoAntecedenciaMinima({
   }
 
   if (configEstado.status === 'carregando') {
-    return <LoadingState texto="Carregando..." />;
+    return <LoadingState texto="Carregando…" />;
   }
   if (configEstado.status === 'erro') {
     return <ErrorState mensagem={configEstado.mensagem} />;
   }
 
   return (
-    <form onSubmit={salvar} className="flex flex-wrap items-center gap-2">
-      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-        Exigir pelo menos
-        <input
-          type="number"
-          min={0}
-          value={valorAtual}
-          onChange={(e) => {
-            setHoras(Number(e.target.value));
-            setSalvo(false);
-          }}
-          className="w-20 rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-        />
-        horas de antecedência pra agendar ou reagendar
-      </label>
-      <Button type="submit" disabled={salvando}>
-        Salvar
-      </Button>
-      {salvo && <span className="text-xs text-gray-400 dark:text-gray-500">Salvo.</span>}
+    <form onSubmit={salvar} className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <label className="flex flex-wrap items-center gap-2 text-sm text-tinta-secundaria">
+          <span>Exigir pelo menos</span>
+          <input
+            name="antecedenciaMinimaHoras"
+            type="number"
+            min={0}
+            value={valorAtual}
+            onChange={(e) => {
+              setHoras(Number(e.target.value));
+              setSalvo(false);
+            }}
+            className="campo-base w-20 font-mono tabular-nums"
+          />
+          <span>horas de antecedência para agendar ou reagendar</span>
+        </label>
+        <Button type="submit" tamanho="sm" disabled={salvando}>
+          {salvando ? 'Salvando…' : 'Salvar'}
+        </Button>
+        {salvo && (
+          <span
+            role="status"
+            aria-live="polite"
+            className="text-xs font-medium text-[var(--status-success-ink)]"
+          >
+            Salvo.
+          </span>
+        )}
+      </div>
+
       {erro && <ErrorState mensagem={erro} />}
-      <p className="mt-1 w-full text-xs text-gray-400 dark:text-gray-500">
-        Vale pro fluxo do cliente pelo WhatsApp. Reagendamentos feitos por você no painel de agenda
-        não respeitam esse limite — você decide livremente qualquer horário.
+
+      <p className="text-xs text-tinta-suave">
+        Vale para o atendimento pelo WhatsApp. Reagendamentos feitos pelo painel ignoram esse
+        limite.
       </p>
     </form>
   );
@@ -279,8 +304,6 @@ export default function DisponibilidadePage() {
   const [erroBloqueio, setErroBloqueio] = useState<string | null>(null);
   const [salvandoBloqueio, setSalvandoBloqueio] = useState(false);
 
-  // null = "usa o padrão" (comportamento de sempre); só gerente consegue
-  // trocar isso pra editar a disponibilidade de outro profissional
   const [profissionalSelecionadoId, setProfissionalSelecionadoId] = useState<number | null>(null);
 
   const agora = new Date();
@@ -297,8 +320,6 @@ export default function DisponibilidadePage() {
     60000,
   );
 
-  // sem profissionalId a API usa o ativo de menor id; o select mostra esse mesmo
-  // profissional no lugar de uma opção "padrão" duplicada
   const idProfissionalPadrao =
     profissionaisEstado.status === 'sucesso' && profissionaisEstado.dados.length > 0
       ? Math.min(...profissionaisEstado.dados.map((p) => p.id))
@@ -345,7 +366,6 @@ export default function DisponibilidadePage() {
     setErroBloqueio(null);
     setSalvandoBloqueio(true);
     try {
-      // datetime-local não carrega timezone; assume-se sempre horário de Brasília (-03:00)
       await apiFetch('/api/disponibilidade/bloqueios', {
         method: 'POST',
         body: JSON.stringify({
@@ -371,20 +391,28 @@ export default function DisponibilidadePage() {
   }
 
   return (
-    <div className="flex max-w-3xl flex-col gap-6">
-      <h1 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">Disponibilidade</h1>
+    <div className="animate-entrar flex max-w-4xl flex-col gap-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">
+          Disponibilidade
+        </h1>
+        <p className="mt-1 text-sm text-tinta-suave">
+          Configure expediente semanal, antecedência mínima e bloqueios de agenda.
+        </p>
+      </div>
 
       {souGerente && profissionaisEstado.status === 'sucesso' && (
         <Card>
-          <label className="flex flex-col gap-1 text-sm text-gray-700 dark:text-gray-300">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria sm:max-w-sm">
             Editando disponibilidade de
             <select
+              name="profissionalId"
               value={profissionalSelecionadoId ?? idProfissionalPadrao ?? ''}
               onChange={(e) => {
                 setProfissionalSelecionadoId(e.target.value ? Number(e.target.value) : null);
                 forcarAtualizacao();
               }}
-              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+              className="campo-base w-full"
             >
               {profissionaisEstado.dados.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -397,15 +425,15 @@ export default function DisponibilidadePage() {
       )}
 
       <Card>
-        <h2 className="mb-3 text-sm font-semibold text-gray-900 dark:text-gray-100">
+        <h2 className="mb-3 border-b border-borda pb-3 text-base font-semibold text-tinta">
           Dias de atendimento
         </h2>
 
-        {regrasEstado.status === 'carregando' && <LoadingState texto="Carregando..." />}
+        {regrasEstado.status === 'carregando' && <LoadingState texto="Carregando expediente…" />}
         {regrasEstado.status === 'erro' && <ErrorState mensagem={regrasEstado.mensagem} />}
 
         {regrasEstado.status === 'sucesso' && (
-          <div>
+          <div className="flex flex-col">
             {Array.from({ length: 7 }, (_, diaSemana) => (
               <LinhaDia
                 key={`${profissionalSelecionadoId ?? 'padrao'}-${diaSemana}`}
@@ -420,7 +448,7 @@ export default function DisponibilidadePage() {
       </Card>
 
       <Card>
-        <h2 className="mb-3 text-sm font-semibold text-gray-900 dark:text-gray-100">
+        <h2 className="mb-3 border-b border-borda pb-3 text-base font-semibold text-tinta">
           Antecedência mínima
         </h2>
         <SecaoAntecedenciaMinima
@@ -430,69 +458,82 @@ export default function DisponibilidadePage() {
         />
       </Card>
 
-      <Card>
-        <h2 className="mb-3 text-sm font-semibold text-gray-900 dark:text-gray-100">Bloqueios</h2>
+      <Card className="flex flex-col gap-4">
+        <h2 className="border-b border-borda pb-3 text-base font-semibold text-tinta">Bloqueios</h2>
 
         {erroBloqueio && <ErrorState mensagem={erroBloqueio} />}
 
-        <form onSubmit={criarBloqueio} className="mb-4 flex flex-wrap items-end gap-2">
-          <div className="flex flex-col gap-1">
-            <label className="text-xs text-gray-500 dark:text-gray-400">Início</label>
+        <form
+          onSubmit={criarBloqueio}
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          <label className="flex flex-col gap-1 text-xs font-medium text-tinta-suave">
+            Início
             <input
+              name="inicioBloqueio"
               type="datetime-local"
               value={inicioBloqueio}
               onChange={(e) => setInicioBloqueio(e.target.value)}
-              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+              className="campo-base w-full font-mono tabular-nums"
             />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs text-gray-500 dark:text-gray-400">Fim</label>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium text-tinta-suave">
+            Fim
             <input
+              name="fimBloqueio"
               type="datetime-local"
               value={fimBloqueio}
               onChange={(e) => setFimBloqueio(e.target.value)}
-              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+              className="campo-base w-full font-mono tabular-nums"
             />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label className="text-xs text-gray-500 dark:text-gray-400">Motivo (opcional)</label>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium text-tinta-suave">
+            Motivo (opcional)
             <input
+              name="motivoBloqueio"
               type="text"
               value={motivoBloqueio}
               onChange={(e) => setMotivoBloqueio(e.target.value)}
-              placeholder="Ex: férias"
-              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+              placeholder="Ex: férias…"
+              className="campo-base w-full"
             />
+          </label>
+          <div className="flex items-end">
+            <Button type="submit" disabled={salvandoBloqueio} className="w-full">
+              {salvandoBloqueio ? 'Adicionando…' : 'Adicionar bloqueio'}
+            </Button>
           </div>
-          <Button type="submit" disabled={salvandoBloqueio}>
-            Adicionar bloqueio
-          </Button>
         </form>
 
-        {bloqueiosEstado.status === 'carregando' && <LoadingState texto="Carregando..." />}
+        {bloqueiosEstado.status === 'carregando' && <LoadingState texto="Carregando bloqueios…" />}
         {bloqueiosEstado.status === 'erro' && <ErrorState mensagem={bloqueiosEstado.mensagem} />}
 
         {bloqueiosEstado.status === 'sucesso' && (
-          <ul className="flex flex-col gap-1">
+          <ul className="flex flex-col divide-y divide-borda">
             {bloqueiosEstado.dados.length === 0 && (
-              <p className="text-xs text-gray-400 dark:text-gray-500">
+              <li className="py-4 text-center text-xs text-tinta-suave">
                 Nenhum bloqueio futuro cadastrado.
-              </p>
+              </li>
             )}
             {bloqueiosEstado.dados.map((bloqueio) => (
               <li
                 key={bloqueio.id}
-                className="flex items-center justify-between border-b border-gray-100 py-2 text-sm last:border-0 dark:border-gray-800"
+                className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm first:pt-1 last:pb-0"
               >
-                <span className="text-gray-700 dark:text-gray-300">
-                  {formatarDataHora(bloqueio.inicio)} até {formatarDataHora(bloqueio.fim)}
-                  {bloqueio.motivo ? ` · ${bloqueio.motivo}` : ''}
-                </span>
+                <div className="min-w-0">
+                  <p className="font-mono text-xs text-tinta tabular-nums">
+                    {formatarDataHora(bloqueio.inicio)} até {formatarDataHora(bloqueio.fim)}
+                  </p>
+                  {bloqueio.motivo && (
+                    <p className="mt-0.5 text-xs text-tinta-suave break-words">{bloqueio.motivo}</p>
+                  )}
+                </div>
                 <button
+                  type="button"
                   onClick={() => removerBloqueio(bloqueio.id)}
-                  className="text-xs text-gray-500 hover:underline dark:text-gray-400"
+                  className="foco-visivel cursor-pointer rounded text-xs font-medium text-[var(--status-danger-ink)] hover:underline"
                 >
-                  remover
+                  Remover
                 </button>
               </li>
             ))}

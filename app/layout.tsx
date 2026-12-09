@@ -1,24 +1,35 @@
-import { Geist, Geist_Mono } from 'next/font/google';
+import type { Metadata } from 'next';
+import { JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 
-const geistSans = Geist({
-  variable: '--font-geist-sans',
+const plusJakartaSans = Plus_Jakarta_Sans({
+  variable: '--font-jakarta',
   subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  display: 'swap',
 });
 
-const geistMono = Geist_Mono({
-  variable: '--font-geist-mono',
+const jetBrainsMono = JetBrains_Mono({
+  variable: '--font-jetbrains',
   subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  display: 'swap',
 });
+
+export const metadata: Metadata = {
+  title: 'Painel de Agenda · WhatsApp Bot',
+  description: 'Gestão de agendamentos, disponibilidade e atendimento via WhatsApp.',
+};
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
     <html
       lang="pt-BR"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${plusJakartaSans.variable} ${jetBrainsMono.variable} h-full antialiased`}
     >
       <head>
+        <meta name="theme-color" content="#f6f5ee" />
         <script
           dangerouslySetInnerHTML={{
             __html: `
@@ -28,8 +39,10 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
                   tema === 'escuro' ||
                   (!tema && window.matchMedia('(prefers-color-scheme: dark)').matches);
 
-                if (escuro) {
-                  document.documentElement.classList.add('dark');
+                document.documentElement.classList.toggle('dark', escuro);
+                var meta = document.querySelector('meta[name="theme-color"]');
+                if (meta) {
+                  meta.setAttribute('content', escuro ? '#12101c' : '#f6f5ee');
                 }
               } catch (e) {}
             `,
@@ -37,7 +50,9 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
         />
       </head>
 
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="flex min-h-full flex-col bg-canvas text-tinta selection:bg-acento-suave selection:text-acento-suave-tinta">
+        {children}
+      </body>
     </html>
   );
 }
