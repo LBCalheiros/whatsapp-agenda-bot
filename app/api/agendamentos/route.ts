@@ -2,7 +2,7 @@ import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
 import { ocultarPrecoParaNaoGerente, ocultarPrecosParaNaoGerente } from '@/infra/visibilidade';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import { criarDataBRT } from '@/infra/data';
 import { criarAgendamento, listarAgendamentos } from '@/models/agendamento';
 import { z } from 'zod';
@@ -95,7 +95,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaCriarAgendamento, body);
 
     const agendamento = await criarAgendamento({

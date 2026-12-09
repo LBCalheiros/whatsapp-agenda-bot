@@ -1,7 +1,7 @@
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar, validarIdInteiro } from '@/infra/validacao';
 import {
   atualizarFuncionarioComoGerente,
   atualizarPerfilProprio,
@@ -12,9 +12,9 @@ import {
 import { z } from 'zod';
 
 const schemaPatchProprio = z.object({
-  email: z.string().email().optional(),
-  telefoneNotificacao: z.string().nullable().optional(),
-  novaSenha: z.string().min(8, 'A senha precisa ter pelo menos 8 caracteres').optional(),
+  email: z.string().trim().email().max(254).optional(),
+  telefoneNotificacao: z.string().max(30).nullable().optional(),
+  novaSenha: z.string().min(8, 'A senha precisa ter pelo menos 8 caracteres').max(128).optional(),
 });
 
 const schemaPatchGerente = schemaPatchProprio.extend({
@@ -29,14 +29,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     return Response.json({ error: 'Não autenticado' }, { status: 401 });
   }
 
-  const { id } = await params;
-  const idAlvo = Number(id);
-
-  if (sessao.role !== 'gerente' && sessao.usuarioId !== idAlvo) {
-    return Response.json({ error: 'Sem permissão pra ver esse funcionário' }, { status: 403 });
-  }
-
   try {
+    const { id } = await params;
+    const idAlvo = validarIdInteiro(id);
+
+    if (sessao.role !== 'gerente' && sessao.usuarioId !== idAlvo) {
+      return Response.json({ error: 'Sem permissão pra ver esse funcionário' }, { status: 403 });
+    }
+
     const funcionario = await buscarFuncionarioPorId(idAlvo);
     return Response.json(funcionario);
   } catch (error) {
@@ -54,16 +54,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return Response.json({ error: 'Não autenticado' }, { status: 401 });
   }
 
-  const { id } = await params;
-  const idAlvo = Number(id);
-  const ehVocêMesmo = sessao.usuarioId === idAlvo;
-
-  if (sessao.role !== 'gerente' && !ehVocêMesmo) {
-    return Response.json({ error: 'Sem permissão pra editar esse funcionário' }, { status: 403 });
-  }
-
   try {
-    const body = await request.json();
+    const { id } = await params;
+    const idAlvo = validarIdInteiro(id);
+    const ehVocêMesmo = sessao.usuarioId === idAlvo;
+
+    if (sessao.role !== 'gerente' && !ehVocêMesmo) {
+      return Response.json({ error: 'Sem permissão pra editar esse funcionário' }, { status: 403 });
+    }
+
+    const body = await lerJsonRequisicao(request);
 
     // gerente editando alguém (inclusive a si mesmo) pode mexer em papel/vínculo/ativo;
     // funcionário comum editando a si mesmo só mexe nos próprios dados de contato
@@ -111,7 +111,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
 
   try {
     const { id } = await params;
-    await excluirFuncionarioPorId(Number(id), sessao.usuarioId);
+    await excluirFuncionarioPorId(validarIdInteiro(id), sessao.usuarioId);
     return Response.json({ ok: true });
   } catch (error) {
     if (error instanceof AppError) {

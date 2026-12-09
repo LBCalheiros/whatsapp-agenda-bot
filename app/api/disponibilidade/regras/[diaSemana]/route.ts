@@ -3,6 +3,7 @@ import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
 import { obterProfissionalPadrao, removerRegraDisponibilidade } from '@/models/disponibilidade';
 import { resolverProfissionalAutorizado } from '@/infra/autorizacaoProfissional';
+import { validarDiaSemanaParam, validarIdOpcional } from '@/infra/validacao';
 
 export async function DELETE(
   request: Request,
@@ -20,11 +21,11 @@ export async function DELETE(
 
     const profissionalId = resolverProfissionalAutorizado(
       sessao,
-      profissionalIdParam ? Number(profissionalIdParam) : undefined,
+      validarIdOpcional(profissionalIdParam, 'profissionalId'),
       await obterProfissionalPadrao(),
     );
 
-    await removerRegraDisponibilidade(profissionalId, Number(diaSemana));
+    await removerRegraDisponibilidade(profissionalId, validarDiaSemanaParam(diaSemana));
     return Response.json({ ok: true });
   } catch (error) {
     if (error instanceof AppError) {

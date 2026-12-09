@@ -1,7 +1,7 @@
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar, validarIdInteiro } from '@/infra/validacao';
 import {
   atualizarProfissional,
   buscarProfissionalPorId,
@@ -26,7 +26,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   try {
     const { id } = await params;
-    const idNumero = Number(id);
+    const idNumero = validarIdInteiro(id);
     const profissional = await buscarProfissionalPorId(idNumero);
     const servicoIds = await listarServicoIdsDoProfissional(idNumero);
     return Response.json({ ...profissional, servicoIds });
@@ -50,8 +50,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params;
-    const idNumero = Number(id);
-    const body = await request.json();
+    const idNumero = validarIdInteiro(id);
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaPatchProfissional, body);
 
     let profissional = await atualizarProfissional(idNumero, {
@@ -86,7 +86,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
 
   try {
     const { id } = await params;
-    await excluirProfissional(Number(id));
+    await excluirProfissional(validarIdInteiro(id));
     return Response.json({ ok: true });
   } catch (error) {
     if (error instanceof AppError) {

@@ -10,13 +10,13 @@ export async function obterSessaoAtual() {
   if (!payload) return null;
 
   const { rows } = await pool.query(
-    `SELECT versao_token, profissional_id, role
-   FROM usuarios_admin
-   WHERE id = $1`,
+    `SELECT versao_token, profissional_id, role, ativo
+     FROM usuarios_admin
+     WHERE id = $1`,
     [payload.usuarioId],
   );
 
-  if (rows.length === 0 || rows[0].versao_token !== payload.versaoToken) {
+  if (rows.length === 0 || !rows[0].ativo || rows[0].versao_token !== payload.versaoToken) {
     return null;
   }
 

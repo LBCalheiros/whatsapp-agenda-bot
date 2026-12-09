@@ -2,7 +2,7 @@ import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
 import { resolverProfissionalAutorizado } from '@/infra/autorizacaoProfissional';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar, validarIdOpcional } from '@/infra/validacao';
 import { obterProfissionalPadrao } from '@/models/disponibilidade';
 import { atualizarAntecedenciaMinima, buscarAntecedenciaMinima } from '@/models/profissional';
 import { z } from 'zod';
@@ -24,7 +24,7 @@ export async function GET(request: Request) {
 
     const profissionalId = resolverProfissionalAutorizado(
       sessao,
-      profissionalIdParam ? Number(profissionalIdParam) : undefined,
+      validarIdOpcional(profissionalIdParam, 'profissionalId'),
       await obterProfissionalPadrao(),
     );
 
@@ -51,7 +51,7 @@ export async function PUT(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaAntecedencia, body);
     const profissionalId = dados.profissionalId ?? (await obterProfissionalPadrao());
     const antecedenciaMinimaHoras = await atualizarAntecedenciaMinima(

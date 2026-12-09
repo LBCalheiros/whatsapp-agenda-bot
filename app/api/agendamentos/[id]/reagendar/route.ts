@@ -1,7 +1,7 @@
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar, validarIdInteiro } from '@/infra/validacao';
 import { reagendarComoAdmin } from '@/models/agendamento';
 import { z } from 'zod';
 
@@ -24,9 +24,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params;
-    const body = await request.json();
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaReagendar, body);
-    await reagendarComoAdmin(Number(id), dados.novaDataHora);
+    await reagendarComoAdmin(validarIdInteiro(id), dados.novaDataHora);
     return Response.json({ ok: true });
   } catch (error) {
     if (error instanceof AppError) {

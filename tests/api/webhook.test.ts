@@ -73,6 +73,14 @@ describe('app/api/webhook (integração)', () => {
       ),
     );
     expect(recusado.status).toBe(403);
+
+    delete process.env.WHATSAPP_VERIFY_TOKEN;
+    const semTokenEnv = await GET(
+      new Request(
+        'http://localhost/api/webhook?hub.mode=subscribe&hub.verify_token=undefined&hub.challenge=abc123',
+      ),
+    );
+    expect(semTokenEnv.status).toBe(403);
   });
 
   it('POST retorna 500 se WHATSAPP_APP_SECRET estiver ausente, 403 para assinatura inválida e 400 para JSON inválido', async () => {

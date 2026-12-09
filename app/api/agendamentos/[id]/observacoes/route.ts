@@ -2,12 +2,12 @@ import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
 import { ocultarPrecoParaNaoGerente } from '@/infra/visibilidade';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar, validarIdInteiro } from '@/infra/validacao';
 import { atualizarObservacoes } from '@/models/agendamento';
 import { z } from 'zod';
 
 const schemaObservacoes = z.object({
-  observacoes: z.string().nullable(),
+  observacoes: z.string().max(1000).nullable(),
 });
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -18,9 +18,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params;
-    const body = await request.json();
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaObservacoes, body);
-    const agendamento = await atualizarObservacoes(Number(id), dados.observacoes);
+    const agendamento = await atualizarObservacoes(validarIdInteiro(id), dados.observacoes);
     return Response.json(ocultarPrecoParaNaoGerente(agendamento, sessao.role === 'gerente'));
   } catch (error) {
     if (error instanceof AppError) {

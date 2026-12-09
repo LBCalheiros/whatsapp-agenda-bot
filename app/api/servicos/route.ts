@@ -1,7 +1,7 @@
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import { criarServico, listarServicosAtivos, listarTodosServicos } from '@/models/servico';
 import { z } from 'zod';
 
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaCriarServico, body);
 
     const servico = await criarServico({

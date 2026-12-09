@@ -2,14 +2,14 @@ import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
 import { resolverProfissionalAutorizado } from '@/infra/autorizacaoProfissional';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar, validarIdOpcional } from '@/infra/validacao';
 import { criarBloqueio, listarBloqueios, obterProfissionalPadrao } from '@/models/disponibilidade';
 import { z } from 'zod';
 
 const schemaCriarBloqueio = z.object({
   inicio: z.coerce.date(),
   fim: z.coerce.date(),
-  motivo: z.string().optional(),
+  motivo: z.string().max(200).optional(),
   profissionalId: z.number().int().positive().optional(),
 });
 
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
 
     const profissionalId = resolverProfissionalAutorizado(
       sessao,
-      profissionalIdParam ? Number(profissionalIdParam) : undefined,
+      validarIdOpcional(profissionalIdParam, 'profissionalId'),
       await obterProfissionalPadrao(),
     );
 
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaCriarBloqueio, body);
 
     const profissionalId = resolverProfissionalAutorizado(

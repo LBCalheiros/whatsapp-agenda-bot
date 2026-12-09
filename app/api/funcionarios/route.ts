@@ -1,14 +1,14 @@
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import { criarUsuarioAdmin, listarFuncionarios } from '@/models/usuarioAdmin';
 import { z } from 'zod';
 
 const schemaCriarFuncionario = z.object({
-  email: z.string().email(),
-  senha: z.string().min(8, 'A senha precisa ter pelo menos 8 caracteres'),
-  telefoneNotificacao: z.string().nullable().optional(),
+  email: z.string().trim().email().max(254),
+  senha: z.string().min(8, 'A senha precisa ter pelo menos 8 caracteres').max(128),
+  telefoneNotificacao: z.string().max(30).nullable().optional(),
   role: z.enum(['gerente', 'funcionario']).default('funcionario'),
   profissionalId: z.number().int().positive().nullable().optional(),
 });
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaCriarFuncionario, body);
 
     const funcionario = await criarUsuarioAdmin(
