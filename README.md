@@ -14,6 +14,8 @@ O projeto foi desenvolvido como estudo prático de backend, banco de dados, inte
 - Menu conversacional com estado persistido no PostgreSQL.
 - Agendamento de serviços com escolha de horário.
 - Confirmação de agendamento por mensagem interativa.
+- Lembrete automático de 24h via template com botões de resposta rápida (`Confirmar` e `Não posso comparecer`, que abre atalhos para reagendar, cancelar ou voltar).
+- Resumo diário automático para funcionários vinculados a profissionais com agendamentos ativos no dia (`resumo_agendamentos_dia`).
 - Consulta, cancelamento e remarcação de agendamentos pelo cliente, respeitando o prazo de 24 horas.
 - Fluxo para falar com um atendente, com o agendamento associado quando o pedido parte de uma tela de agendamento.
 - Mensagem inicial, confirmação e encerramento personalizáveis pela empresa.
@@ -34,7 +36,8 @@ O painel protegido permite gerenciar:
 - Configurações de antecedência mínima por profissional.
 - Atendimentos humanos.
 - Receita por período e visualização de preços (restritas a `gerente`).
-- Dados da empresa e mensagens do WhatsApp.
+- Dados da empresa e mensagens do WhatsApp, com simulador interativo editável direto no balão e prévia interativa do lembrete de 24h (incluindo simulação do tipo de serviço e respostas dos botões).
+- Recuperação de senha (`/painel/esqueci-senha`) com código OTP de 6 dígitos por e-mail (Resend) ou WhatsApp.
 - Limpeza de agendamentos com mais de 30 dias.
 
 A interface do painel conta com:
@@ -175,6 +178,7 @@ O PostgreSQL armazena, entre outros dados:
 - mensagens de atendimento
 - usuários administrativos
 - tokens de recuperação de senha (e-mail e WhatsApp)
+- resumos diários enviados aos funcionários
 - tentativas de login (rate limit)
 - mensagens do WhatsApp já processadas (com _lease_ de idempotência)
 
@@ -184,7 +188,8 @@ A relação `profissional_servicos` permite que um serviço seja oferecido por v
 
 - **Sessão assinada**: cookie `HttpOnly` assinado com HMAC-SHA256 (`AUTH_SECRET`), verificação em tempo constante (`timingSafeEqual`) e proteção contra maleabilidade de sessão.
 - **Revogação imediata**: a sessão carrega a `versao_token` do usuário; alterações sensíveis (senha, papel, desativação ou logout) incrementam essa versão e invalidam sessões anteriores.
-- **Rate limit no login**: controle de tentativas persistido no PostgreSQL (`tentativas_login`), com proteção contra spoofing de IP.
+- **Rate limit persistido**: controle de tentativas no PostgreSQL (`tentativas_login`) aplicado ao login e às rotas de recuperação de senha, com proteção contra spoofing de IP.
+- **Recuperação de senha**: fluxo em `/painel/esqueci-senha` (`/api/auth/recuperacao/solicitar` e `/api/auth/recuperacao/redefinir`) com código OTP de 6 dígitos armazenado como hash HMAC-SHA256 (`AUTH_SECRET`), validade de 10 minutos, limite de 5 tentativas, envio por e-mail (Resend) ou WhatsApp (template de autenticação) e revogação automática de sessões anteriores (`versao_token`).
 - **Headers HTTP de segurança**: configurados no `next.config.ts` (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` e `Strict-Transport-Security` em produção).
 - **Validação de entrada**: validação estrita com Zod nas rotas HTTP, incluindo limites contra overflow de `INT4` e payloads malformados do bot.
 - **Controle de acesso por papel**:
@@ -194,26 +199,32 @@ A relação `profissional_servicos` permite que um serviço seja oferecido por v
 
 ## Jobs automáticos, CI/CD e deploy
 
-### Cron de lembretes
+### Cron de lembretes, resumo diário e limpeza
 
-A rota protegida por `CRON_SECRET` executa o envio programado de lembretes:
+A rota protegida por `CRON_SECRET` executa as rotinas diárias programadas:
 
 ```text
 /api/cron/lembretes
 ```
 
-O cron procura agendamentos elegíveis, usa advisory lock por agendamento e evita envio duplicado. Em produção, está configurado no `vercel.json` via Vercel Cron (`0 11 * * *`).
+Em cada execução (configurada em produção no `vercel.json` via Vercel Cron às `0 11 * * *`, equivalente às 08h BRT), a rota realiza três tarefas:
+
+1. **Lembretes de 24h para clientes**: busca agendamentos ativos do dia seguinte ainda não lembrados, usa advisory lock por agendamento (`comLockDeAgendamento`) para evitar duplicidade e envia o template `lembrete_agendamento_24h` com botões rápidos (`Confirmar` e `Não posso comparecer`).
+2. **Resumo diário para funcionários**: envia o template `resumo_agendamentos_dia` com o total de atendimentos do dia para cada funcionário ativo vinculado a um profissional ativo que possua `telefone_notificacao` e agendamentos no dia, usando advisory lock por profissional (`comLockDeProfissional`) e controle de deduplicação em `resumos_diarios_funcionarios`.
+3. **Limpeza de idempotência do webhook**: remove registros de mensagens processadas do WhatsApp com mais de 30 dias (`limparMensagensAntigas(30)`).
 
 Não há conclusão automática: agendamentos ativos cujo horário passou continuam na aba Próximos até serem marcados manualmente como concluídos ou como não compareceu.
 
 ### Proteção de PR (GitHub Actions)
 
-O workflow `.github/workflows/pr-checks.yml` executa automaticamente em pull requests e pushes na branch `main`:
+O workflow `.github/workflows/pr-checks.yml` executa automaticamente dois jobs em pull requests e pushes na branch `main`:
 
-- `npx eslint --max-warnings 0`
-- `npx prettier --check .`
-- `npx next typegen`
-- `npx tsc --noEmit`
+- **Qualidade de código**:
+  - `npx eslint --max-warnings 0`
+  - `npx prettier --check .`
+  - `npx next typegen`
+  - `npx tsc --noEmit`
+- **Testes automatizados**: sobe um container `postgres:16`, aplica as migrations (`npm run migration:up`) e executa `npx jest --runInBand --ci`.
 
 ### Build e migrations automáticas (Vercel)
 
@@ -313,13 +324,13 @@ Os testes ficam em `tests/` e cobrem regras de domínio, infraestrutura e rotas 
 - Snapshot de duração e preço, conclusão manual, não comparecimento e limpeza de agendamentos antigos.
 - CRUD de profissionais, serviços, clientes, disponibilidade e configurações da empresa.
 - Autorização por profissional e visibilidade de preços/receita por papel.
-- Sessões, middleware de autenticação, hash/verificação de senhas, rate limit de login e hardening de segurança.
+- Sessões, middleware de autenticação, hash/verificação de senhas, rate limit de login, recuperação de senha (e-mail via Resend e WhatsApp) e hardening de segurança.
 - Validação de entradas com Zod, normalização de telefones e utilitários de data/fuso horário.
-- Assinatura do webhook, idempotência com _lease_, retry e resiliência da integração com a WhatsApp Cloud API.
-- Conversas concorrentes, atendimentos humanos e cron de lembretes.
+- Assinatura do webhook, idempotência com _lease_, retry e resiliência da integração com a WhatsApp Cloud API e envio de e-mails via Resend.
+- Conversas concorrentes, atendimentos humanos, cron de lembretes 24h e resumo diário de funcionários.
 - Cache SWR do painel administrativo, carregamento de variáveis de ambiente e script de build da Vercel.
 
-A suíte atual conta com **227 testes automatizados** distribuídos em **33 arquivos de teste**.
+A suíte atual conta com **234 testes automatizados** distribuídos em **33 arquivos de teste**.
 
 `npm test` inicia o `next dev` ao lado do Jest e encerra os dois quando o Jest termina, então não funciona com `npm run dev` já aberto (as duas instâncias disputam a mesma pasta `.next`). Os argumentos de `npm test -- ...` vão para o `concurrently`, não para o Jest.
 
@@ -348,15 +359,15 @@ A partir da introdução do CI de proteção de PR no GitHub Actions (PR #41), o
 
 - **Contexto e regras versionadas no repositório**: o arquivo [AGENTS.md](AGENTS.md) (referenciado por `CLAUDE.md`) documenta a arquitetura, fronteiras de camadas, invariantes críticas de domínio (concorrência, fuso horário, segurança e limites da Meta), convenções de código e checklist de validação. As _skills_ em `.agents/skills/` complementam o fluxo com diretrizes reutilizáveis de UI/UX e acessibilidade.
 - **Escopo coberto desde a adoção**: o fluxo assistido por IA vem sendo aplicado ponta a ponta nas entregas — desde a configuração do CI no GitHub Actions até a expansão da suíte de testes, endurecimento de segurança (rate limit, headers HTTP, validação e correções de sessão), redesign da interface e cache SWR do painel, migrations automáticas no deploy da Vercel, padronização do `.env.development`, resiliência/idempotência na integração com o WhatsApp e atualização da documentação.
-- **Controle de qualidade e revisão humana**: nenhuma mudança vai direto para a `main`. Cada tarefa segue o fluxo de branch dedicada, Pull Request, validação automática no GitHub Actions (`eslint --max-warnings 0`, `prettier --check .`, `next typegen` e `tsc --noEmit`), testes contra o PostgreSQL local e revisão humana antes do merge.
+- **Controle de qualidade e revisão humana**: nenhuma mudança vai direto para a `main`. Cada tarefa segue o fluxo de branch dedicada, Pull Request, validação automática no GitHub Actions (`eslint --max-warnings 0`, `prettier --check .`, `next typegen`, `tsc --noEmit` e suíte Jest contra PostgreSQL 16) e revisão humana antes do merge.
 
 ## Limitações técnicas atuais
 
 Os pontos abaixo são limitações conhecidas da versão atual do projeto e estão mapeados para evolução futura:
 
-- **Cron de lembretes 24h (`/api/cron/lembretes`)**:
-  - Dispara lembretes fora da janela gratuita de 24h da Meta, exigindo template **Utility** (`lembrete_agendamento_24h`) aprovado no WhatsApp Manager e forma de pagamento cadastrada na Meta.
-  - Executa uma vez ao dia via Vercel Cron (`0 11 * * *`, 08h BRT), enviando em lote para todos os agendamentos do dia seguinte em vez de exatamente 24h antes de cada horário.
+- **Cron de lembretes 24h e resumo diário (`/api/cron/lembretes`)**:
+  - Dispara lembretes de clientes e resumos diários para funcionários fora da janela gratuita de 24h da Meta, exigindo templates **Utility** (`lembrete_agendamento_24h` e `resumo_agendamentos_dia`) aprovados no WhatsApp Manager e forma de pagamento cadastrada na Meta.
+  - Executa uma vez ao dia via Vercel Cron (`0 11 * * *`, 08h BRT), enviando em lote para todos os agendamentos do dia seguinte (e o resumo do dia atual para funcionários) em vez de exatamente 24h antes de cada horário.
   - No plano gratuito (Hobby) da Vercel, há limite de frequência e precisão do cron.
 - **Recuperação de senha por e-mail (Resend)**:
   - Sem um **domínio próprio verificado** (SPF, DKIM e DMARC) no Resend, o remetente padrão (`Agenda Bot <onboarding@resend.dev>`) só entrega e-mails para o endereço dono da conta Resend, impedindo o envio para outros funcionários até a configuração de `EMAIL_FROM` com domínio próprio.
