@@ -4,6 +4,7 @@ jest.mock('@/infra/whatsapp', () => ({
 }));
 
 import { pool } from '@/infra/database';
+import { AppError } from '@/infra/errors';
 import { enviarMensagemBotoes, enviarMensagemTexto } from '@/infra/whatsapp';
 import { processarMensagem } from '@/models/conversa';
 import { encerrarAtendimento } from '@/models/atendimento';
@@ -455,5 +456,45 @@ describe('models/conversa (integração)', () => {
       TELEFONE,
       expect.stringContaining('escolha um dos horários'),
     );
+  });
+
+  it('não trata falha de envio da Meta após criar agendamento como erro de horário ocupado', async () => {
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+
+    const chamadaHorarios = mockEnviarBotoes.mock.calls.at(-1)?.[0];
+    const slotId = chamadaHorarios.botoes.find((b: { id: string }) => b.id.startsWith('slot_')).id;
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: slotId });
+
+    mockEnviarTexto.mockClear();
+    mockEnviarBotoes.mockClear();
+    mockEnviarTexto.mockRejectedValueOnce(
+      new AppError('Token de acesso do WhatsApp expirado ou inválido', 401),
+    );
+
+    await expect(
+      processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_agendamento' }),
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      message: expect.stringMatching(/expirado ou inválido/i),
+    });
+
+    // O agendamento foi criado e o estado foi movido para 'menu' (não voltou para escolha de horário)
+    const { rows: agendamentos } = await pool.query(
+      `SELECT id FROM agendamentos WHERE profissional_id = $1`,
+      [profissionalId],
+    );
+    expect(agendamentos).toHaveLength(1);
+
+    const { rows: conversas } = await pool.query(
+      `SELECT estado FROM conversas WHERE telefone = $1`,
+      [TELEFONE],
+    );
+    expect(conversas[0].estado).toBe('menu');
+
+    // Não tentou reenviar lista de horários nem mensagem de erro de domínio ao cliente
+    expect(mockEnviarTexto).toHaveBeenCalledTimes(1);
+    expect(mockEnviarBotoes).not.toHaveBeenCalled();
   });
 });

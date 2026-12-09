@@ -239,4 +239,95 @@ describe('infra/whatsapp', () => {
       message: expect.stringMatching(/expirado ou inválido/i),
     });
   });
+
+  it('mapeia erro 131047 (janela de 24h expirada) pra AppError 502 com mensagem clara', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValue(mockResponse(400, { error: { code: 131047, message: 'Re-engagement' } }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(enviarMensagemTexto('5511999999999', 'oi')).rejects.toMatchObject({
+      name: 'AppError',
+      statusCode: 502,
+      message: expect.stringMatching(/24 horas/i),
+    });
+  });
+
+  it('envia AbortSignal de timeout e trata resposta 4xx não-JSON sem lançar SyntaxError', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => {
+        throw new SyntaxError('Unexpected token <');
+      },
+    } as unknown as Response);
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(enviarMensagemTexto('5511999999999', 'oi')).rejects.toMatchObject({
+      name: 'AppError',
+      statusCode: 502,
+    });
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('aborta requisição travada via timeout de 5s sem retentar para evitar duplicidade', async () => {
+    const fetchMock = jest.fn().mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const err = new Error('The operation was aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        }),
+    );
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const promise = enviarMensagemTexto('5511999999999', 'oi');
+    const expectativa = expect(promise).rejects.toMatchObject({
+      name: 'AppError',
+      statusCode: 504,
+      message: expect.stringMatching(/tempo esgotado/i),
+    });
+    await jest.runAllTimersAsync();
+    await expectativa;
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('falha rápido sem chamar fetch quando WHATSAPP_PHONE_NUMBER_ID ou WHATSAPP_TOKEN está ausente', async () => {
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+    await expect(enviarMensagemTexto('5511999999999', 'oi')).rejects.toMatchObject({
+      name: 'AppError',
+      statusCode: 500,
+      message: expect.stringMatching(/WHATSAPP_PHONE_NUMBER_ID/),
+    });
+
+    process.env.WHATSAPP_PHONE_NUMBER_ID = 'id-teste';
+    delete process.env.WHATSAPP_TOKEN;
+    await expect(enviarMensagemTexto('5511999999999', 'oi')).rejects.toMatchObject({
+      name: 'AppError',
+      statusCode: 500,
+      message: expect.stringMatching(/WHATSAPP_TOKEN/),
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('retorna null em resposta 200 com corpo não-JSON sem lançar SyntaxError', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('Unexpected end of JSON input');
+      },
+    } as unknown as Response);
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const resultado = await enviarMensagemTexto('5511999999999', 'oi');
+    expect(resultado).toBeNull();
+  });
 });

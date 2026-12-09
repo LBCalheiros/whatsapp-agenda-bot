@@ -16,12 +16,21 @@ export async function iniciarAtendimento(clienteId: number, agendamentoId: numbe
   const existente = await buscarAtendimentoAbertoPorCliente(clienteId);
   if (existente) return existente;
 
-  const { rows } = await pool.query(
-    `INSERT INTO conversas_atendimento (cliente_id, agendamento_id, status)
-     VALUES ($1, $2, 'aguardando_humano') RETURNING *`,
-    [clienteId, agendamentoId],
-  );
-  const atendimento = rows[0];
+  let atendimento;
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO conversas_atendimento (cliente_id, agendamento_id, status)
+       VALUES ($1, $2, 'aguardando_humano') RETURNING *`,
+      [clienteId, agendamentoId],
+    );
+    atendimento = rows[0];
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+      const concorrente = await buscarAtendimentoAbertoPorCliente(clienteId);
+      if (concorrente) return concorrente;
+    }
+    throw error;
+  }
 
   await notificarFuncionariosNovoAtendimento(clienteId);
 
@@ -115,33 +124,38 @@ export async function buscarAtendimentoPorId(id: number) {
 }
 
 export async function assumirAtendimento(id: number, funcionarioId: number) {
-  const atendimento = await buscarAtendimentoPorId(id);
-
-  if (atendimento.status === 'encerrado') {
-    throw new AppError('Esse atendimento já foi encerrado');
-  }
-
   const { rows } = await pool.query(
     `UPDATE conversas_atendimento
      SET funcionario_id = $1, status = 'humano_ativo', atualizado_em = now()
-     WHERE id = $2 RETURNING *`,
+     WHERE id = $2 AND status <> 'encerrado' RETURNING *`,
     [funcionarioId, id],
   );
+
+  if (rows.length === 0) {
+    const atendimento = await buscarAtendimentoPorId(id);
+    if (atendimento.status === 'encerrado') {
+      throw new AppError('Esse atendimento já foi encerrado');
+    }
+  }
+
   return rows[0];
 }
 
 export async function encerrarAtendimento(id: number) {
-  const atendimento = await buscarAtendimentoPorId(id);
-
-  if (atendimento.status === 'encerrado') {
-    throw new AppError('Esse atendimento já está encerrado');
-  }
-
   const { rows } = await pool.query(
-    `UPDATE conversas_atendimento SET status = 'encerrado', atualizado_em = now()
-     WHERE id = $1 RETURNING *`,
+    `UPDATE conversas_atendimento
+     SET status = 'encerrado', atualizado_em = now()
+     WHERE id = $1 AND status <> 'encerrado' RETURNING *`,
     [id],
   );
+
+  if (rows.length === 0) {
+    const atendimento = await buscarAtendimentoPorId(id);
+    if (atendimento.status === 'encerrado') {
+      throw new AppError('Esse atendimento já está encerrado');
+    }
+  }
+
   return rows[0];
 }
 

@@ -1,5 +1,7 @@
 import { pool } from '@/infra/database';
 
+const NAMESPACE_PROFISSIONAL = 3;
+
 export async function comLockDeProfissional<T>(
   profissionalId: number,
   fn: () => Promise<T>,
@@ -7,13 +9,14 @@ export async function comLockDeProfissional<T>(
   const client = await pool.connect();
 
   try {
-    await client.query('SELECT pg_advisory_lock(hashtext($1))', [`profissional:${profissionalId}`]);
+    await client.query('SELECT pg_advisory_lock($1, $2)', [NAMESPACE_PROFISSIONAL, profissionalId]);
 
     try {
       return await fn();
     } finally {
-      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [
-        `profissional:${profissionalId}`,
+      await client.query('SELECT pg_advisory_unlock($1, $2)', [
+        NAMESPACE_PROFISSIONAL,
+        profissionalId,
       ]);
     }
   } finally {

@@ -323,7 +323,6 @@ async function iniciarFluxoAgendamento(telefone: string) {
   // mais de um serviço: cliente escolhe primeiro. Limite de 3 botões por
   // mensagem do WhatsApp — com mais de 3 serviços ativos, só os 3 primeiros
   // (por nome) aparecem aqui; não existe paginação ainda.
-  await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_servico');
   await enviarMensagemBotoes({
     telefone,
     corpo: 'Qual serviço você quer agendar?',
@@ -332,6 +331,7 @@ async function iniciarFluxoAgendamento(telefone: string) {
       titulo: s.nome,
     })),
   });
+  await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_servico');
 }
 
 async function processarEscolhaServico(telefone: string, entrada: Entrada) {
@@ -383,11 +383,6 @@ async function exibirHorariosDisponiveis(
     return;
   }
 
-  await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_horario', {
-    servicoId,
-    duracaoMinutos,
-  });
-
   await enviarMensagemBotoes({
     telefone,
     corpo: 'Escolha um horário:',
@@ -395,6 +390,11 @@ async function exibirHorariosDisponiveis(
       id: `slot_${horario.toISOString()}`,
       titulo: formatarDataHora(horario),
     })),
+  });
+
+  await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_horario', {
+    servicoId,
+    duracaoMinutos,
   });
 }
 
@@ -424,12 +424,6 @@ async function processarEscolhaHorario(
   const servicoId = contexto?.servicoId as number;
   const duracaoMinutos = contexto?.duracaoMinutos as number;
 
-  await atualizarEstado(telefone, 'fluxo_agendamento_confirmando', {
-    servicoId,
-    duracaoMinutos,
-    dataHora: dataHoraIso,
-  });
-
   await enviarMensagemBotoes({
     telefone,
     corpo: `Confirmar agendamento para ${formatarDataHora(new Date(dataHoraIso))}?`,
@@ -437,6 +431,12 @@ async function processarEscolhaHorario(
       { id: 'confirmar_agendamento', titulo: 'Confirmar' },
       { id: 'abortar_agendamento', titulo: 'Escolher outro' },
     ],
+  });
+
+  await atualizarEstado(telefone, 'fluxo_agendamento_confirmando', {
+    servicoId,
+    duracaoMinutos,
+    dataHora: dataHoraIso,
   });
 }
 
@@ -483,8 +483,8 @@ async function processarConfirmacao(
     return;
   }
 
+  const dataHora = new Date(dataHoraIso);
   try {
-    const dataHora = new Date(dataHoraIso);
     // decide AGORA (não na listagem) qual profissional específico atende —
     // reconfere do zero, porque o tempo passou entre o cliente ver a lista
     // e confirmar, e outro agendamento pode ter ocupado esse horário
@@ -497,14 +497,6 @@ async function processarConfirmacao(
       servicoId,
       dataHora,
     });
-
-    await atualizarEstado(telefone, 'menu');
-    const { mensagem_confirmacao } = await obterConfiguracaoEmpresaSegura();
-    await enviarMensagemTexto(
-      telefone,
-      mensagemConfirmacaoAgendamento(dataHora, mensagem_confirmacao),
-    );
-    await enviarMenu(telefone);
   } catch (error) {
     if (error instanceof AppError) {
       // horário ocupado por concorrência, ou caiu abaixo da antecedência mínima
@@ -515,6 +507,14 @@ async function processarConfirmacao(
     }
     throw error;
   }
+
+  await atualizarEstado(telefone, 'menu');
+  const { mensagem_confirmacao } = await obterConfiguracaoEmpresaSegura();
+  await enviarMensagemTexto(
+    telefone,
+    mensagemConfirmacaoAgendamento(dataHora, mensagem_confirmacao),
+  );
+  await enviarMenu(telefone);
 }
 
 // --- Fluxo: ver agendamentos (escolher um, depois cancelar ou remarcar) ---
@@ -561,10 +561,6 @@ async function iniciarFluxoVerAgendamentos(telefone: string) {
       ? `\n\nMostrando os ${MAX_AGENDAMENTOS_LISTADOS} mais próximos por aqui. Pra mexer nos outros, fale com um atendente.`
       : '';
 
-  await atualizarEstado(telefone, 'fluxo_ver_agendamentos', {
-    agendamentoIds: selecionaveis.map((a) => a.id),
-  });
-
   await enviarMensagemBotoes({
     telefone,
     corpo: `Seus agendamentos:\n${lista}${aviso}\n\nToque em um agendamento abaixo pra ver as opções:`,
@@ -575,6 +571,10 @@ async function iniciarFluxoVerAgendamentos(telefone: string) {
       })),
       ...BOTAO_VOLTAR,
     ],
+  });
+
+  await atualizarEstado(telefone, 'fluxo_ver_agendamentos', {
+    agendamentoIds: selecionaveis.map((a) => a.id),
   });
 }
 
@@ -605,7 +605,6 @@ async function processarEscolhaAgendamento(
 
   const agendamento = await buscarPorId(agendamentoId);
 
-  await atualizarEstado(telefone, 'fluxo_agendamento_acao', { agendamentoId });
   await enviarMensagemBotoes({
     telefone,
     corpo: `O que você quer fazer com o agendamento de ${formatarDataHora(new Date(agendamento.data_hora))}?`,
@@ -615,6 +614,7 @@ async function processarEscolhaAgendamento(
       ...BOTAO_VOLTAR,
     ],
   });
+  await atualizarEstado(telefone, 'fluxo_agendamento_acao', { agendamentoId });
 }
 
 async function processarAcaoAgendamento(
@@ -643,7 +643,6 @@ async function abrirConfirmacaoCancelamento(
   agendamentoId: number,
   dataHora: Date,
 ) {
-  await atualizarEstado(telefone, 'fluxo_cancelamento_confirmando', { agendamentoId });
   await enviarMensagemBotoes({
     telefone,
     corpo: `Confirmar cancelamento do agendamento de ${formatarDataHora(dataHora)}?`,
@@ -652,6 +651,7 @@ async function abrirConfirmacaoCancelamento(
       { id: 'manter_agendamento', titulo: 'Manter agendamento' },
     ],
   });
+  await atualizarEstado(telefone, 'fluxo_cancelamento_confirmando', { agendamentoId });
 }
 
 async function processarConfirmacaoCancelamento(
@@ -673,9 +673,6 @@ async function processarConfirmacaoCancelamento(
 
   try {
     await cancelarComoCliente(agendamentoId);
-    await atualizarEstado(telefone, 'menu');
-    await enviarMensagemTexto(telefone, 'Agendamento cancelado. ✅');
-    await enviarMenu(telefone);
   } catch (error) {
     if (error instanceof AppError) {
       // ex: regra de 24h não cumprida (pode ter mudado entre a listagem e a confirmação)
@@ -686,6 +683,10 @@ async function processarConfirmacaoCancelamento(
     }
     throw error;
   }
+
+  await atualizarEstado(telefone, 'menu');
+  await enviarMensagemTexto(telefone, 'Agendamento cancelado. ✅');
+  await enviarMenu(telefone);
 }
 
 // --- Fluxo: remarcar (reagendar) agendamento ---
@@ -745,12 +746,6 @@ async function exibirHorariosParaRemarcar(
     return;
   }
 
-  await atualizarEstado(telefone, 'fluxo_remarcar_escolhendo_horario', {
-    agendamentoId,
-    servicoId,
-    duracaoMinutos,
-  });
-
   await enviarMensagemBotoes({
     telefone,
     corpo: 'Escolha o novo horário:',
@@ -758,6 +753,12 @@ async function exibirHorariosParaRemarcar(
       id: `remarcar_slot_${horario.toISOString()}`,
       titulo: formatarDataHora(horario),
     })),
+  });
+
+  await atualizarEstado(telefone, 'fluxo_remarcar_escolhendo_horario', {
+    agendamentoId,
+    servicoId,
+    duracaoMinutos,
   });
 }
 
@@ -788,13 +789,6 @@ async function processarEscolhaHorarioRemarcar(
   const servicoId = contexto?.servicoId as number;
   const duracaoMinutos = contexto?.duracaoMinutos as number;
 
-  await atualizarEstado(telefone, 'fluxo_remarcar_confirmando', {
-    agendamentoId,
-    servicoId,
-    duracaoMinutos,
-    novaDataHora: novaDataHoraIso,
-  });
-
   await enviarMensagemBotoes({
     telefone,
     corpo: `Remarcar para ${formatarDataHora(new Date(novaDataHoraIso))}?`,
@@ -802,6 +796,13 @@ async function processarEscolhaHorarioRemarcar(
       { id: 'confirmar_remarcacao', titulo: 'Confirmar' },
       { id: 'abortar_remarcacao', titulo: 'Escolher outro' },
     ],
+  });
+
+  await atualizarEstado(telefone, 'fluxo_remarcar_confirmando', {
+    agendamentoId,
+    servicoId,
+    duracaoMinutos,
+    novaDataHora: novaDataHoraIso,
   });
 }
 
@@ -825,14 +826,9 @@ async function processarConfirmacaoRemarcacao(
     return;
   }
 
+  const novaDataHora = new Date(novaDataHoraIso);
   try {
-    await reagendarAgendamento(agendamentoId, new Date(novaDataHoraIso));
-    await atualizarEstado(telefone, 'menu');
-    await enviarMensagemTexto(
-      telefone,
-      `Agendamento remarcado para ${formatarDataHora(new Date(novaDataHoraIso))}. ✅`,
-    );
-    await enviarMenu(telefone);
+    await reagendarAgendamento(agendamentoId, novaDataHora);
   } catch (error) {
     if (error instanceof AppError) {
       // horário ocupado por concorrência, ou caiu abaixo da antecedência mínima
@@ -842,6 +838,13 @@ async function processarConfirmacaoRemarcacao(
     }
     throw error;
   }
+
+  await atualizarEstado(telefone, 'menu');
+  await enviarMensagemTexto(
+    telefone,
+    `Agendamento remarcado para ${formatarDataHora(novaDataHora)}. ✅`,
+  );
+  await enviarMenu(telefone);
 }
 
 const MAX_INT4 = 2_147_483_647;

@@ -2,24 +2,46 @@ import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 
 const WHATSAPP_API_VERSION = 'v21.0';
+const TIMEOUT_REQUISICAO_MS = 5_000;
 
 function montarUrl(): string {
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  if (!phoneNumberId) {
+    throw new AppError('WHATSAPP_PHONE_NUMBER_ID não configurado', 500);
+  }
   return `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${phoneNumberId}/messages`;
 }
 
+function obterToken(): string {
+  const token = process.env.WHATSAPP_TOKEN?.trim();
+  if (!token) {
+    throw new AppError('WHATSAPP_TOKEN não configurado', 500);
+  }
+  return token;
+}
+
+function ehAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
 async function chamarApiComRetry(body: Record<string, unknown>, tentativas = 3): Promise<Response> {
+  const url = montarUrl();
+  const token = obterToken();
   let ultimoErro: unknown;
 
   for (let tentativa = 1; tentativa <= tentativas; tentativa++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_REQUISICAO_MS);
+
     try {
-      const response = await fetch(montarUrl(), {
+      const response = await fetch(url, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}`,
+          Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
+        signal: controller.signal,
       });
 
       if (response.status >= 500 || response.status === 429) {
@@ -28,6 +50,14 @@ async function chamarApiComRetry(body: Record<string, unknown>, tentativas = 3):
 
       return response;
     } catch (error) {
+      if (ehAbortError(error)) {
+        logger.error(
+          { tentativa, timeoutMs: TIMEOUT_REQUISICAO_MS },
+          'Timeout ao chamar API do WhatsApp; não retentando para evitar duplicidade',
+        );
+        throw new AppError('Tempo esgotado ao chamar a API do WhatsApp', 504);
+      }
+
       ultimoErro = error;
       if (tentativa < tentativas) {
         const esperaMs = 500 * 2 ** (tentativa - 1);
@@ -37,14 +67,30 @@ async function chamarApiComRetry(body: Record<string, unknown>, tentativas = 3):
         );
         await new Promise((resolve) => setTimeout(resolve, esperaMs));
       }
+    } finally {
+      clearTimeout(timer);
     }
   }
 
   throw ultimoErro;
 }
 
-async function processarResposta(response: Response) {
-  const data = await response.json();
+type RespostaWhatsapp = {
+  messages?: Array<{ id?: string }>;
+  error?: { code?: number; message?: string };
+};
+
+async function processarResposta(response: Response): Promise<RespostaWhatsapp | null> {
+  let data: RespostaWhatsapp | null = null;
+  try {
+    data = await response.json();
+  } catch {
+    if (!response.ok) {
+      logger.error({ status: response.status }, 'Resposta não-JSON retornada pela API do WhatsApp');
+      throw new AppError('Erro ao enviar mensagem pelo WhatsApp', 502);
+    }
+    return null;
+  }
 
   if (!response.ok) {
     const erro = data?.error;
@@ -53,6 +99,12 @@ async function processarResposta(response: Response) {
     if (codigo === 130497) {
       throw new AppError(
         'Conta restrita para enviar mensagem a esse país (limitação da Meta, não do código)',
+        502,
+      );
+    }
+    if (codigo === 131047) {
+      throw new AppError(
+        'Janela de 24 horas expirada para enviar mensagem livre a este cliente',
         502,
       );
     }

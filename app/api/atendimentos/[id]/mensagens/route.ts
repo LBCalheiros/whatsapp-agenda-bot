@@ -57,8 +57,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       throw new AppError('Cliente do atendimento não encontrado', 404);
     }
 
-    const mensagem = await registrarMensagem(atendimentoId, 'funcionario', texto);
     await enviarMensagemTexto(telefoneCliente, texto);
+    const mensagem = await registrarMensagem(atendimentoId, 'funcionario', texto);
 
     return NextResponse.json(mensagem);
   } catch (error) {

@@ -347,19 +347,32 @@ describe('models/disponibilidade (integração)', () => {
     );
     expect(escolhido).toBe(prof2Id);
 
-    // ocupa prof2 também -> erro de horário ocupado
-    await pool.query(
-      `INSERT INTO agendamentos
-       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
-       VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
-      [clienteId, prof2Id, servicoId, horarioBRT(diaFuturo, 9, 30)],
-    );
+    // ocupa prof2 também (com outro cliente) -> erro de horário ocupado
+    const outroClienteId = (
+      await pool.query(
+        `INSERT INTO clientes (telefone, nome)
+         VALUES ($1, 'Outro Cliente Disp Jest') RETURNING id`,
+        [`5511900099${Date.now().toString().slice(-3)}`],
+      )
+    ).rows[0].id as number;
 
-    await expect(
-      obterProfissionalDisponivel(servicoId, horarioBRT(diaFuturo, 9, 30), 30),
-    ).rejects.toMatchObject({
-      name: 'AppError',
-      message: expect.stringContaining('acabou de ser ocupado'),
-    });
+    try {
+      await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+        [outroClienteId, prof2Id, servicoId, horarioBRT(diaFuturo, 9, 30)],
+      );
+
+      await expect(
+        obterProfissionalDisponivel(servicoId, horarioBRT(diaFuturo, 9, 30), 30),
+      ).rejects.toMatchObject({
+        name: 'AppError',
+        message: expect.stringContaining('acabou de ser ocupado'),
+      });
+    } finally {
+      await pool.query(`DELETE FROM agendamentos WHERE cliente_id = $1`, [outroClienteId]);
+      await pool.query(`DELETE FROM clientes WHERE id = $1`, [outroClienteId]);
+    }
   });
 });

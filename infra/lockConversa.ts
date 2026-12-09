@@ -10,14 +10,19 @@ import { pool } from '@/infra/database';
  * mesmo telefone simplesmente espera a primeira terminar antes de começar,
  * em vez de ler o estado da conversa em paralelo.
  */
+const NAMESPACE_CONVERSA = 1;
+
 export async function comLockDeConversa<T>(telefone: string, fn: () => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
-    await client.query('SELECT pg_advisory_lock(hashtext($1))', [telefone]);
+    await client.query('SELECT pg_advisory_lock($1, hashtext($2))', [NAMESPACE_CONVERSA, telefone]);
     try {
       return await fn();
     } finally {
-      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [telefone]);
+      await client.query('SELECT pg_advisory_unlock($1, hashtext($2))', [
+        NAMESPACE_CONVERSA,
+        telefone,
+      ]);
     }
   } finally {
     client.release();

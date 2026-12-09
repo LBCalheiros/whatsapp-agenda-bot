@@ -1,5 +1,9 @@
 import { pool } from '@/infra/database';
-import { reivindicarMensagem, liberarMensagem } from '@/infra/idempotenciaWebhook';
+import {
+  reivindicarMensagem,
+  concluirMensagem,
+  liberarMensagem,
+} from '@/infra/idempotenciaWebhook';
 
 function novoId(sufixo: string) {
   return `wamid.teste-idempotencia-${Date.now()}-${sufixo}`;
@@ -47,5 +51,40 @@ describe('infra/idempotenciaWebhook', () => {
 
     const vitorias = resultados.filter(Boolean).length;
     expect(vitorias).toBe(1);
+  });
+
+  it('permite re-reivindicar mensagem presa em processando após expirar o lease', async () => {
+    const messageId = novoId('lease-expirado');
+    expect(await reivindicarMensagem(messageId)).toBe(true);
+    expect(await reivindicarMensagem(messageId)).toBe(false);
+
+    // Simula processo que morreu há 10 minutos sem concluir nem liberar
+    await pool.query(
+      `UPDATE mensagens_whatsapp_processadas
+       SET reivindicado_em = now() - interval '10 minutes'
+       WHERE id = $1`,
+      [messageId],
+    );
+
+    expect(await reivindicarMensagem(messageId)).toBe(true);
+  });
+
+  it('não permite re-reivindicar nem liberar mensagem já concluída', async () => {
+    const messageId = novoId('concluida');
+    expect(await reivindicarMensagem(messageId)).toBe(true);
+    await concluirMensagem(messageId);
+
+    // Mesmo que o tempo passe, mensagem concluída nunca volta a ser reivindicada
+    await pool.query(
+      `UPDATE mensagens_whatsapp_processadas
+       SET reivindicado_em = now() - interval '10 minutes'
+       WHERE id = $1`,
+      [messageId],
+    );
+
+    expect(await reivindicarMensagem(messageId)).toBe(false);
+
+    await liberarMensagem(messageId);
+    expect(await reivindicarMensagem(messageId)).toBe(false);
   });
 });

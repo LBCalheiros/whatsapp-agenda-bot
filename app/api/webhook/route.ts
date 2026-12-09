@@ -1,6 +1,11 @@
 import { logger } from '@/infra/logger';
+import { AppError } from '@/infra/errors';
 import { processarMensagem } from '@/models/conversa';
-import { reivindicarMensagem, liberarMensagem } from '@/infra/idempotenciaWebhook';
+import {
+  reivindicarMensagem,
+  concluirMensagem,
+  liberarMensagem,
+} from '@/infra/idempotenciaWebhook';
 import { verificarAssinaturaWebhook } from '@/infra/assinaturaWebhook';
 import { compararSegredoSeguro } from '@/infra/seguranca';
 
@@ -153,7 +158,13 @@ export async function POST(request: Request) {
           continue;
         }
 
-        const podeProcessar = await reivindicarMensagem(messageId);
+        let podeProcessar: boolean;
+        try {
+          podeProcessar = await reivindicarMensagem(messageId);
+        } catch (error) {
+          logger.error({ error, messageId }, 'Erro ao reivindicar mensagem do webhook');
+          return Response.json({ ok: false }, { status: 500 });
+        }
 
         if (!podeProcessar) {
           logger.info({ messageId }, 'Mensagem duplicada da Meta, ignorando');
@@ -164,11 +175,43 @@ export async function POST(request: Request) {
         try {
           await processarConteudo(numeroCliente, message);
         } catch (error) {
-          await liberarMensagem(messageId);
+          const ehErroPermanente =
+            error instanceof AppError && error.statusCode >= 400 && error.statusCode < 500;
+
+          if (ehErroPermanente) {
+            logger.error(
+              { error, messageId, statusCode: error.statusCode },
+              'Erro permanente ao processar mensagem do webhook; concluindo para não bloquear o lote',
+            );
+            try {
+              await concluirMensagem(messageId);
+            } catch (erroConcluir) {
+              logger.error(
+                { error: erroConcluir, messageId },
+                'Falha ao concluir mensagem após erro permanente',
+              );
+            }
+            continue;
+          }
+
+          try {
+            await liberarMensagem(messageId);
+          } catch (erroLiberar) {
+            logger.error(
+              { error: erroLiberar, messageId },
+              'Falha ao liberar mensagem após erro de processamento',
+            );
+          }
 
           logger.error({ error, messageId }, 'Erro ao processar webhook do WhatsApp');
 
           return Response.json({ ok: false }, { status: 500 });
+        }
+
+        try {
+          await concluirMensagem(messageId);
+        } catch (error) {
+          logger.error({ error, messageId }, 'Falha ao marcar mensagem do webhook como concluída');
         }
       }
     }

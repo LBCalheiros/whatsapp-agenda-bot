@@ -132,4 +132,19 @@ describe('models/atendimento (integração)', () => {
       message: expect.stringContaining('não encontrado'),
     });
   });
+
+  it('encerramento concorrente só permite uma conclusão e rejeita a segunda', async () => {
+    const atendimento = await iniciarAtendimento(clienteId);
+
+    const resultados = await Promise.allSettled([
+      encerrarAtendimento(atendimento.id),
+      encerrarAtendimento(atendimento.id),
+    ]);
+
+    const sucessos = resultados.filter((r) => r.status === 'fulfilled');
+    const falhas = resultados.filter((r) => r.status === 'rejected');
+
+    expect(sucessos).toHaveLength(1);
+    expect(falhas).toHaveLength(1);
+  });
 });
