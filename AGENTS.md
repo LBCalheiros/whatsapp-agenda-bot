@@ -18,20 +18,21 @@ Sistema de agendamento de serviços integrado à WhatsApp Cloud API (Meta), comp
 
 - **Framework / UI**: Next.js 16 (App Router), React 19, TypeScript 5 (`strict: true`), Tailwind CSS 4.
 - **Banco de dados**: PostgreSQL 16 acessado diretamente com `pg` (sem ORM). Migrations em CommonJS via `node-pg-migrate`.
+- **Integrações externas**: WhatsApp Cloud API (`infra/whatsapp.ts`) e Resend para e-mail transacional (`infra/email.ts`).
 - **Validação e logs**: Zod 4 (`infra/validacao.ts`) e Pino (`infra/logger.ts`).
-- **Testes**: Jest 30 + `ts-jest` (testes unitários e de integração real contra o PostgreSQL local).
+- **Testes e CI**: Jest 30 + `ts-jest` (testes unitários e de integração real contra PostgreSQL 16 local e no GitHub Actions em `.github/workflows/pr-checks.yml`).
 - **Alias de importação**: `@/*` aponta para a raiz do repositório (`tsconfig.json` e `jest.config.js`).
 
 ## Arquitetura e Fronteiras de Camadas
 
-Fluxo principal: `app/api/` → `models/` → `infra/` → PostgreSQL / WhatsApp Cloud API.
+Fluxo principal: `app/api/` → `models/` → `infra/` → PostgreSQL / WhatsApp Cloud API / Resend.
 
 - `app/api/`: Route Handlers HTTP. Responsáveis por autenticação (`obterSessaoAtual`), checagem de papel/escopo, validação de entrada com Zod (`validar`), chamada aos `models/` e tradução de `AppError` / erro interno para JSON. Não colocar regras de negócio nem SQL complexo aqui (exceção atual: `app/api/cron/lembretes/route.ts` e `app/api/auth/me/route.ts`).
-- `app/painel/`: interface administrativa. O layout `app/painel/(protegido)/layout.tsx` valida a sessão no servidor e redireciona para `/painel/login`; as páginas internas são Client Components (`'use client'`) que consomem `app/api/` via `apiFetch` (`lib/apiClient.ts`), `useApi` (`hooks/useApi.ts`) e `useApiPolling` (`hooks/useApiPolling.ts`).
-- `models/`: regras de domínio e queries SQL parametrizadas (`$1`, `$2`, ...). Módulos principais: `agendamento.ts`, `conversa.ts`, `disponibilidade.ts`, `profissional.ts`, `servico.ts`, `atendimento.ts`, `cliente.ts`, `usuarioAdmin.ts`, `configuracaoEmpresa.ts`.
-- `infra/`: infraestrutura transversal (pool/transação, erros, validação, sessão, senha, auth/autorização/visibilidade, advisory locks, fuso horário, normalização de telefone, cliente WhatsApp, idempotência/assinatura de webhook, logger, migrations e `compose.yaml`).
+- `app/painel/`: interface administrativa. O layout `app/painel/(protegido)/layout.tsx` valida a sessão no servidor e redireciona para `/painel/login`; `/painel/login` e `/painel/esqueci-senha` são rotas públicas de autenticação/recuperação; as páginas internas são Client Components (`'use client'`) que consomem `app/api/` via `apiFetch` (`lib/apiClient.ts`), `cacheApi` (`lib/cacheApi.ts`), `useApi` (`hooks/useApi.ts`) e `useApiPolling` (`hooks/useApiPolling.ts`).
+- `models/`: regras de domínio e queries SQL parametrizadas (`$1`, `$2`, ...). Módulos principais: `agendamento.ts`, `conversa.ts`, `disponibilidade.ts`, `profissional.ts`, `servico.ts`, `atendimento.ts`, `cliente.ts`, `usuarioAdmin.ts`, `recuperacaoSenha.ts`, `configuracaoEmpresa.ts`.
+- `infra/`: infraestrutura transversal (pool/transação, erros, validação, sessão, senha, auth/autorização/visibilidade, `rateLimitLogin.ts`, `seguranca.ts`, `email.ts`, advisory locks, fuso horário, normalização de telefone, cliente WhatsApp, idempotência/assinatura de webhook, logger, `scripts/` de env/migrations/Vercel build, migrations e `compose.yaml`).
 - `components/`: componentes de UI (`components/ui/`) e layout do painel (`components/painel/`).
-- `lib/`: utilitários compartilhados com o frontend (`apiClient.ts`, `mensagensPadrao.ts`).
+- `lib/`: utilitários compartilhados com o frontend (`apiClient.ts`, `cacheApi.ts`, `mensagensPadrao.ts`).
 - `scripts/`: utilitários CLI operacionais (`admin:*`, `agendamentos:listar`).
 - `tests/`: testes Jest (`tests/**/*.test.ts`).
 
@@ -46,9 +47,12 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
   - `comLockDeAgendamento(agendamentoId, fn)` (`infra/lockAgendamento.ts`) serializa alterações concorrentes no mesmo agendamento (incluindo envio de lembrete no cron).
   - `comLockDeConversa(telefone, fn)` (`infra/lockConversa.ts`) serializa mensagens recebidas do mesmo telefone no bot.
 - **Transações**: use `withTransaction` (`infra/database.ts`) quando várias queries precisarem ser atômicas.
-- **Unicidade de horários ativos**: existe índice único parcial `agendamentos_profissional_horario_unique` em `(profissional_id, data_hora) WHERE status IN ('agendado', 'confirmado')`. Trate violações (`error.code === '23505'`) como conflito de horário (`AppError`).
-- **Snapshot histórico**: `duracao_minutos` e `preco` são copiados para `agendamentos` na criação; editar um serviço não altera agendamentos já criados.
-- **Idempotência do webhook**: toda mensagem com `message.id` passa por `reivindicarMensagem(messageId)` antes do processamento e `liberarMensagem(messageId)` em caso de falha (`infra/idempotenciaWebhook.ts`).
+- **Índices únicos e integridade**:
+  - `agendamentos_profissional_horario_unique` em `(profissional_id, data_hora) WHERE status IN ('agendado', 'confirmado')` e `agendamentos_cliente_horario_ativo_unique` em `(cliente_id, data_hora) WHERE status IN ('agendado', 'confirmado')`. Trate violações (`error.code === '23505'`) como conflito de horário (`AppError`).
+  - `conversas_atendimento_cliente_aberto_unique`: impede mais de um atendimento humano aberto simultaneamente para o mesmo cliente.
+  - `resumos_diarios_funcionarios`: restrição única em `(usuario_admin_id, data_referencia)` evita envio duplicado do resumo diário ao funcionário.
+- **Snapshot histórico**: `duracao_minutos` e `preco` são copiados para `agendamentos` na criação; editar um serviço não altera agendamentos já criados (exceto troca explícita de serviço pré-conclusão em `PATCH /api/agendamentos/[id]/servico`).
+- **Idempotência do webhook com _lease_**: toda mensagem com `message.id` passa por `reivindicarMensagem(messageId)` (`status = 'processando'`, com recuperação de _lease_ expirado após 5 min), `concluirMensagem(messageId)` (`status = 'concluida'`) ao finalizar e `liberarMensagem(messageId)` em caso de falha (`infra/idempotenciaWebhook.ts`). Registros com mais de 30 dias são removidos por `limparMensagensAntigas(30)` no cron.
 
 ### Regras de Agendamento e Serviços
 
@@ -57,7 +61,8 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
 - **Cancelamento/remarcação**: cliente precisa de pelo menos `24h` (`HORAS_MINIMAS_ALTERACAO_CLIENTE`); reagendamento administrativo (`reagendarComoAdmin`) ignora esse prazo e é restrito a `gerente`.
 - **Agendamento manual** (`criarAgendamentoManual`): ignora regras de expediente/disponibilidade e antecedência mínima do bot, mas mantém checagem de conflito, serviço ativo e vínculo `profissional_servicos`.
 - **Conclusão manual**: não existe conclusão automática; marcar `completo` ou `nao_compareceu` só é permitido após o horário do agendamento, e um pode corrigir o outro no histórico.
-- **Exclusão de serviços**: serviços com agendamentos nunca são apagados (erro `409` / FK `23503`); devem ser desativados (`ativo = false`).
+- **Lembretes de 24h e resumo diário** (`/api/cron/lembretes`): envia o template `lembrete_agendamento_24h` com botões interativos (`lembrete_confirmar_*`, `lembrete_nao_comparecer_*`, além dos atalhos `lembrete_cancelar_*` e `lembrete_remarcar_*` tratados em `models/conversa.ts`), envia o template `resumo_agendamentos_dia` para funcionários ativos com `telefone_notificacao` e agendamentos no dia, e limpa mensagens antigas de idempotência.
+- **Exclusão de serviços e limpeza**: serviços com agendamentos nunca são apagados (erro `409` / FK `23503`); devem ser desativados (`ativo = false`). Agendamentos com mais de 30 dias podem ser limpos via `DELETE /api/agendamentos/antigos`.
 
 ### Fuso Horário e Telefones
 
@@ -66,18 +71,23 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
 
 ### Segurança, Papéis e Privacidade
 
-- **Sessão e revogação**: cookie `sessao_admin` assinado com HMAC-SHA256 (`AUTH_SECRET`). `obterSessaoAtual()` valida o `versao_token` no banco. Alterações sensíveis (senha, papel, desativação, logout) devem incrementar `versao_token`.
+- **Sessão e revogação**: cookie `sessao_admin` assinado com HMAC-SHA256 (`AUTH_SECRET`), verificação em tempo constante (`timingSafeEqual`) e proteção contra maleabilidade. `obterSessaoAtual()` valida o `versao_token` no banco. Alterações sensíveis (senha, papel, desativação, logout e redefinição de senha) devem incrementar `versao_token`.
+- **Rate limit persistido** (`infra/rateLimitLogin.ts`, tabela `tentativas_login`): aplicado no login (`/api/auth/login`) e nas rotas de recuperação de senha (`/api/auth/recuperacao/solicitar` e `/api/auth/recuperacao/redefinir`), com `extrairIpRequisicao` priorizando `x-vercel-forwarded-for` e `x-real-ip` para evitar spoofing de IP.
+- **Recuperação de senha** (`models/recuperacaoSenha.ts`, tabela `tokens_recuperacao_senha`): código OTP de 6 dígitos salvo como hash HMAC-SHA256 (`AUTH_SECRET`), validade de 10 minutos, máximo de 5 tentativas, envio por e-mail via Resend (`infra/email.ts`) ou WhatsApp via template de autenticação (`WHATSAPP_TEMPLATE_RECUPERACAO_SENHA`, padrão `recuperacao_senha_codigo`), e incremento de `versao_token` ao redefinir.
+- **Comparação de segredos e headers HTTP**: use `compararSegredoSeguro` (`infra/seguranca.ts`) para comparação em tempo constante de segredos/hashes (ex.: `CRON_SECRET`, OTP). Headers HTTP de segurança (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS em produção) são configurados em `next.config.ts`.
 - **Papéis**: `gerente` (acesso total) e `funcionario` (acesso limitado ao próprio usuário e ao `profissional_id` vinculado).
   - Para recursos escopados por profissional (ex.: disponibilidade), sempre resolva com `resolverProfissionalAutorizado` (`infra/autorizacaoProfissional.ts`).
   - **Visibilidade de preço/receita**: somente `gerente` pode ver `preco` de agendamentos e `/api/agendamentos/receita`. Sempre passe agendamentos por `ocultarPrecoParaNaoGerente` / `ocultarPrecosParaNaoGerente` (`infra/visibilidade.ts`) nas respostas da API.
   - Nunca retorne `senha_hash` em respostas ou queries públicas de `usuarios_admin`.
 - **Webhook e Cron**: `POST /api/webhook` exige `WHATSAPP_APP_SECRET` e validação `x-hub-signature-256` (`verificarAssinaturaWebhook`); `/api/cron/lembretes` exige `Authorization: Bearer <CRON_SECRET>`.
-- **Logs sem dados sensíveis**: nunca logue o texto livre do cliente (`message.text.body`), senhas, cookies ou tokens.
+- **Logs sem dados sensíveis**: nunca logue o texto livre do cliente (`message.text.body`), senhas, códigos OTP, cookies ou tokens.
 
-### Limites da WhatsApp Cloud API
+### Limites da WhatsApp Cloud API e Resiliência
 
 - Mensagens interativas aceitam no máximo **3 botões** (`MAX_HORARIOS_EXIBIDOS = 3`, `MAX_AGENDAMENTOS_LISTADOS = 2` + `Voltar`).
 - Textos configuráveis respeitam `LIMITES_CONFIGURACAO` (`models/configuracaoEmpresa.ts`). No bot, leia configurações sempre via `obterConfiguracaoEmpresaSegura()` para fazer fallback seguro aos textos padrão (`lib/mensagensPadrao.ts`).
+- Templates Meta usados pelo sistema: `lembrete_agendamento_24h` (Utility, com botões rápidos), `resumo_agendamentos_dia` (Utility) e `recuperacao_senha_codigo` / `WHATSAPP_TEMPLATE_RECUPERACAO_SENHA` (Authentication).
+- Tanto `infra/whatsapp.ts` quanto `infra/email.ts` (Resend) fazem retry automático para falhas transitórias e falham imediatamente em erros permanentes.
 
 ## Convenções de Código
 
@@ -85,7 +95,7 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
 - **Erros e validação**: lance `AppError(mensagem, statusCode)` (`statusCode` padrão `400`) nos `models/` e valide entradas nas rotas com `validar(schema, dado)` (`infra/validacao.ts`). Em rotas HTTP, capture `AppError` → `statusCode` e demais erros → `logger.error` + `500` (`{ error: 'Erro interno' }`).
 - **Next.js 16**: em rotas dinâmicas, `params` é assíncrono (`{ params }: { params: Promise<{ id: string }> }`) e `cookies()` precisa de `await`.
 - **Banco e migrations**: crie novas migrations com `npm run migration:create -- <nome>`, em CommonJS (`exports.up` e `exports.down`), e lembre que valores `numeric` do `pg` (como `preco`) retornam como `string`.
-- **Frontend**: Tailwind CSS 4 com dark mode baseado na classe `.dark` (`@custom-variant dark` em `app/globals.css`). Use `apiFetch` (que envia `credentials: 'include'` e `cache: 'no-store'`).
+- **Frontend**: Tailwind CSS 4 com temas claro (Monokai Light) e escuro (Lavender Dark) baseado na classe `.dark` (`@custom-variant dark` em `app/globals.css`). Use `apiFetch` (que envia `credentials: 'include'`, `cache: 'no-store'` e invalida o cache SWR em mutações) e `lib/cacheApi.ts` (escopado por sessão, limpo em login/logout/401).
 - **Estilo**: Prettier (`.prettierrc`: `semi: true`, `singleQuote: true`, `trailingComma: 'all'`, `printWidth: 100`, `tabWidth: 2`) e ESLint (`eslint-config-next` + `eslint-config-prettier`).
 
 ## Comandos Principais
@@ -100,8 +110,12 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
 | `npm run lint:check` / `npm run lint:fix`                 | Executa ESLint + Prettier (`--check` / `--write`)                                                            |
 | `npx tsc --noEmit`                                        | Verificação de tipos TypeScript                                                                              |
 | `npm test`                                                | Sobe Postgres, roda migrations e executa `next dev` + Jest                                                   |
+| `npm run test:watch`                                      | Executa o Jest em modo watch (`--runInBand`)                                                                 |
 | `npm run build`                                           | Build de produção do Next.js                                                                                 |
+| `npm run build:vercel`                                    | Em produção na Vercel (`VERCEL_ENV === 'production'`), aplica migrations antes do `next build`               |
+| `npm run postgres`                                        | Abre o `psql` no PostgreSQL local                                                                            |
 | `npm run admin:criar -- <email> <senha> [telefone]`       | Cria usuário administrativo (outros: `admin:listar`, `admin:resetar-senha`, `admin:excluir`, `admin:numero`) |
+| `npm run agendamentos:listar`                             | Consulta o próximo horário disponível de um serviço                                                          |
 
 ## Testes e Validação
 
@@ -113,6 +127,7 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
 - **Regras para novos testes de integração**:
   - Os testes usam o banco definido em `.env.development` (com sobrescrita opcional por `.env.development.local` ou `process.env`, carregado em `jest.config.js`) e rodam em série (`--runInBand`).
   - Crie dados próprios com nomes/telefones distintos, limpe apenas seus registros em `afterEach`/`afterAll` (não faça `TRUNCATE` global em dados que não criou) e encerre com `await pool.end()` no `afterAll`.
+- **CI (GitHub Actions)**: `.github/workflows/pr-checks.yml` executa dois jobs em PRs e pushes na `main` — qualidade (`eslint --max-warnings 0`, `prettier --check .`, `next typegen`, `tsc --noEmit`) e testes automatizados (`postgres:16`, `npm run migration:up` e `npx jest --runInBand --ci`).
 - **Checklist antes de concluir uma alteração**:
   ```bash
   npm run lint:check
