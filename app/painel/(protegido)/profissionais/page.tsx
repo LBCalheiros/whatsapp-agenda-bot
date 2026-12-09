@@ -1,10 +1,12 @@
 'use client';
 
 import { useState, FormEvent } from 'react';
+import Link from 'next/link';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/Badge';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { ErrorState } from '@/components/ui/ErrorState';
 
@@ -47,28 +49,36 @@ function ListaServicosCheckbox({
   }
 
   return (
-    <div className="flex flex-col gap-1">
-      <span className="text-sm text-gray-700 dark:text-gray-300">Serviços que atende</span>
-      {servicos.length === 0 && (
-        <p className="text-xs text-gray-400 dark:text-gray-500">Nenhum serviço cadastrado ainda.</p>
+    <fieldset className="flex flex-col gap-2">
+      <legend className="text-sm font-medium text-tinta-secundaria">Serviços que atende</legend>
+      {servicos.length === 0 ? (
+        <p className="text-xs text-tinta-suave">Nenhum serviço cadastrado ainda.</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-1.5 rounded-xl border border-borda bg-subtle/50 p-2.5 sm:grid-cols-2">
+          {servicos.map((servico) => {
+            const marcado = selecionados.includes(servico.id);
+            return (
+              <label
+                key={servico.id}
+                className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-[background-color,border-color] duration-150 ${
+                  marcado
+                    ? 'border-acento/50 bg-acento-suave/70 text-tinta'
+                    : 'border-transparent bg-elevated text-tinta-secundaria hover:border-borda'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={marcado}
+                  onChange={() => alternar(servico.id)}
+                  className="h-4 w-4 accent-[var(--accent-primary)]"
+                />
+                <span className="min-w-0 truncate">{servico.nome}</span>
+              </label>
+            );
+          })}
+        </div>
       )}
-      <div className="flex flex-col gap-1 rounded-md border border-gray-200 p-2 dark:border-gray-700">
-        {servicos.map((servico) => (
-          <label
-            key={servico.id}
-            className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
-          >
-            <input
-              type="checkbox"
-              checked={selecionados.includes(servico.id)}
-              onChange={() => alternar(servico.id)}
-              className="h-4 w-4"
-            />
-            {servico.nome}
-          </label>
-        ))}
-      </div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -77,11 +87,13 @@ function FormularioProfissional({
   servicos,
   onSalvo,
   onExcluido,
+  onVoltar,
 }: {
   profissional: ProfissionalComServicos;
   servicos: Servico[];
   onSalvo: () => void;
   onExcluido: () => void;
+  onVoltar: () => void;
 }) {
   const [nome, setNome] = useState(profissional.nome);
   const [telefoneContato, setTelefoneContato] = useState(profissional.telefone_contato ?? '');
@@ -153,27 +165,43 @@ function FormularioProfissional({
   }
 
   return (
-    <Card>
-      <form onSubmit={salvar} className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-sm text-gray-700 dark:text-gray-300">
+    <Card className="animate-painel">
+      <div className="mb-3 md:hidden">
+        <Button variante="fantasma" tamanho="sm" onClick={onVoltar} className="-ml-2">
+          Voltar para profissionais
+        </Button>
+      </div>
+
+      <div className="mb-4 flex items-center justify-between gap-2 border-b border-borda pb-3">
+        <h2 className="truncate text-base font-semibold text-tinta">{profissional.nome}</h2>
+        <Badge tom={profissional.ativo ? 'sucesso' : 'neutro'}>
+          {profissional.ativo ? 'Ativo' : 'Desativado'}
+        </Badge>
+      </div>
+
+      <form onSubmit={salvar} className="flex flex-col gap-4">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
           Nome
           <input
+            name="nome"
             type="text"
             value={nome}
             onChange={(e) => setNome(e.target.value)}
             required
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+            className="campo-base w-full"
           />
         </label>
 
-        <label className="flex flex-col gap-1 text-sm text-gray-700 dark:text-gray-300">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
           Telefone de contato (opcional)
           <input
-            type="text"
+            name="telefoneContato"
+            type="tel"
+            spellCheck={false}
             value={telefoneContato}
             onChange={(e) => setTelefoneContato(e.target.value)}
-            placeholder="5511999999999"
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+            placeholder="5511999999999…"
+            className="campo-base w-full font-mono tabular-nums"
           />
         </label>
 
@@ -183,44 +211,34 @@ function FormularioProfissional({
           onMudar={setServicoIds}
         />
 
-        <p className="text-xs text-gray-400 dark:text-gray-500">
+        <p className="text-xs text-tinta-suave">
           Dias de atendimento, horários, bloqueios e antecedência mínima ficam em{' '}
-          <a href="/painel/disponibilidade" className="underline">
+          <Link href="/painel/disponibilidade" className="font-medium text-acento hover:underline">
             Disponibilidade
-          </a>
+          </Link>
           .
         </p>
 
         {!profissional.ativo && (
-          <p className="text-xs text-gray-400 dark:text-gray-500">
-            Este profissional está desativado — não aparece como opção pra novos agendamentos nem
-            pra vincular funcionários, mas agendamentos já existentes com ele continuam normais.
+          <p className="rounded-xl border border-borda bg-subtle px-3.5 py-2.5 text-xs text-tinta-suave">
+            Profissional desativado. Não aparece para novos agendamentos nem para vincular
+            funcionários, mas agendamentos já existentes seguem normais.
           </p>
         )}
 
         {erro && <ErrorState mensagem={erro} />}
 
-        <div className="mt-2 flex items-center justify-between gap-3">
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-3 border-t border-borda pt-4">
           <Button type="submit" disabled={salvando}>
-            Salvar
+            {salvando ? 'Salvando…' : 'Salvar alterações'}
           </Button>
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={alternarAtivo}
-              disabled={salvando}
-              className="text-xs text-gray-500 hover:underline disabled:opacity-50 dark:text-gray-400"
-            >
+          <div className="flex items-center gap-2">
+            <Button variante="secundario" tamanho="sm" onClick={alternarAtivo} disabled={salvando}>
               {profissional.ativo ? 'Desativar' : 'Reativar'}
-            </button>
-            <button
-              type="button"
-              onClick={excluir}
-              disabled={salvando}
-              className="text-xs text-red-600 hover:underline disabled:opacity-50 dark:text-red-400"
-            >
+            </Button>
+            <Button variante="perigo" tamanho="sm" onClick={excluir} disabled={salvando}>
               Excluir
-            </button>
+            </Button>
           </div>
         </div>
       </form>
@@ -233,11 +251,13 @@ function DetalheProfissional({
   servicos,
   onSalvo,
   onExcluido,
+  onVoltar,
 }: {
   profissionalId: number;
   servicos: Servico[];
   onSalvo: () => void;
   onExcluido: () => void;
+  onVoltar: () => void;
 }) {
   const detalheEstado = useApiPolling<ProfissionalComServicos>(
     `/api/profissionais/${profissionalId}`,
@@ -245,7 +265,7 @@ function DetalheProfissional({
   );
 
   if (detalheEstado.status === 'carregando') {
-    return <LoadingState texto="Carregando..." />;
+    return <LoadingState texto="Carregando profissional…" />;
   }
   if (detalheEstado.status === 'erro') {
     return <ErrorState mensagem={detalheEstado.mensagem} />;
@@ -258,6 +278,7 @@ function DetalheProfissional({
       servicos={servicos}
       onSalvo={onSalvo}
       onExcluido={onExcluido}
+      onVoltar={onVoltar}
     />
   );
 }
@@ -300,26 +321,37 @@ function FormularioNovoProfissional({
   }
 
   return (
-    <Card>
-      <h2 className="mb-3 text-sm font-semibold text-gray-900 dark:text-gray-100">
+    <Card className="animate-painel">
+      <h2 className="mb-4 border-b border-borda pb-3 text-base font-semibold text-tinta">
         Novo profissional
       </h2>
-      <form onSubmit={criar} className="flex flex-col gap-3">
-        <input
-          type="text"
-          value={nome}
-          onChange={(e) => setNome(e.target.value)}
-          placeholder="Nome"
-          required
-          className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-        />
-        <input
-          type="text"
-          value={telefoneContato}
-          onChange={(e) => setTelefoneContato(e.target.value)}
-          placeholder="Telefone de contato (opcional)"
-          className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-        />
+      <form onSubmit={criar} className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
+            Nome
+            <input
+              name="nome"
+              type="text"
+              value={nome}
+              onChange={(e) => setNome(e.target.value)}
+              placeholder="Ex: Ana Souza…"
+              required
+              className="campo-base w-full"
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
+            Telefone de contato (opcional)
+            <input
+              name="telefoneContato"
+              type="tel"
+              spellCheck={false}
+              value={telefoneContato}
+              onChange={(e) => setTelefoneContato(e.target.value)}
+              placeholder="5511999999999…"
+              className="campo-base w-full font-mono tabular-nums"
+            />
+          </label>
+        </div>
 
         <ListaServicosCheckbox
           servicos={servicos}
@@ -329,9 +361,11 @@ function FormularioNovoProfissional({
 
         {erro && <ErrorState mensagem={erro} />}
 
-        <Button type="submit" disabled={salvando} className="self-start">
-          Criar profissional
-        </Button>
+        <div>
+          <Button type="submit" disabled={salvando}>
+            {salvando ? 'Criando…' : 'Criar profissional'}
+          </Button>
+        </div>
       </form>
     </Card>
   );
@@ -355,7 +389,7 @@ export default function ProfissionaisPage() {
   }
 
   if (euEstado.status === 'carregando') {
-    return <LoadingState texto="Carregando..." />;
+    return <LoadingState texto="Carregando profissionais…" />;
   }
   if (euEstado.status === 'erro') {
     return <ErrorState mensagem={euEstado.mensagem} />;
@@ -366,11 +400,21 @@ export default function ProfissionaisPage() {
   const servicos = servicosEstado.status === 'sucesso' ? servicosEstado.dados : [];
 
   return (
-    <div className="flex max-w-4xl flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">Profissionais</h1>
+    <div className="animate-entrar flex max-w-5xl flex-col gap-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">
+            Profissionais
+          </h1>
+          <p className="mt-1 text-sm text-tinta-suave">
+            Profissionais cadastrados e serviços vinculados a cada um.
+          </p>
+        </div>
         {souGerente && (
-          <Button onClick={() => setMostrarFormNovo((v) => !v)}>
+          <Button
+            variante={mostrarFormNovo ? 'secundario' : 'primario'}
+            onClick={() => setMostrarFormNovo((v) => !v)}
+          >
             {mostrarFormNovo ? 'Cancelar' : 'Novo profissional'}
           </Button>
         )}
@@ -380,46 +424,59 @@ export default function ProfissionaisPage() {
         <FormularioNovoProfissional servicos={servicos} onCriado={forcarAtualizacao} />
       )}
 
-      {listaEstado.status === 'carregando' && <LoadingState texto="Carregando..." />}
+      {listaEstado.status === 'carregando' && <LoadingState texto="Carregando equipe…" />}
       {listaEstado.status === 'erro' && <ErrorState mensagem={listaEstado.mensagem} />}
 
       {listaEstado.status === 'sucesso' && (
         <div className="flex flex-col gap-6 md:flex-row">
-          <div className="w-full shrink-0 md:w-64">
-            <ul className="flex flex-col gap-1">
-              {lista.map((profissional) => (
-                <li key={profissional.id}>
-                  <button
-                    onClick={() => souGerente && setSelecionadoId(profissional.id)}
-                    disabled={!souGerente}
-                    className={`w-full rounded px-3 py-2 text-left text-sm transition-colors disabled:cursor-default ${
-                      selecionadoId === profissional.id
-                        ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900'
-                        : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'
-                    } ${!souGerente ? 'hover:bg-transparent dark:hover:bg-transparent' : ''}`}
-                  >
-                    <div className="font-medium">{profissional.nome}</div>
-                    <div className="text-xs opacity-75">
-                      {profissional.telefone_contato ?? 'Sem telefone'}
-                      {!profissional.ativo ? ' · Desativado' : ''}
-                    </div>
-                  </button>
-                </li>
-              ))}
+          <div
+            className={`w-full shrink-0 md:w-72 ${
+              souGerente && selecionadoId ? 'hidden md:block' : 'block'
+            }`}
+          >
+            <ul className="flex flex-col gap-1.5">
+              {lista.map((profissional) => {
+                const ativo = selecionadoId === profissional.id;
+                return (
+                  <li key={profissional.id}>
+                    <button
+                      type="button"
+                      onClick={() => souGerente && setSelecionadoId(profissional.id)}
+                      disabled={!souGerente}
+                      className={`foco-visivel w-full rounded-xl border px-3.5 py-3 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 disabled:cursor-default ${
+                        ativo
+                          ? 'border-acento bg-acento-suave text-acento-suave-tinta'
+                          : 'border-borda bg-elevated text-tinta hover:border-borda-forte hover:bg-subtle'
+                      } ${souGerente ? 'cursor-pointer active:scale-[0.99]' : 'hover:border-borda hover:bg-elevated'}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold">{profissional.nome}</span>
+                        {!profissional.ativo && <Badge tom="neutro">Inativo</Badge>}
+                      </div>
+                      <div className="mt-1 truncate font-mono text-xs opacity-80 tabular-nums">
+                        {profissional.telefone_contato ?? 'Sem telefone'}
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
               {lista.length === 0 && (
-                <p className="text-xs text-gray-400 dark:text-gray-500">
+                <li className="rounded-xl border border-dashed border-borda p-6 text-center text-xs text-tinta-suave">
                   Nenhum profissional cadastrado ainda.
-                </p>
+                </li>
               )}
             </ul>
           </div>
 
           {souGerente && (
-            <div className="flex-1">
+            <div className={`min-w-0 flex-1 ${selecionadoId ? 'block' : 'hidden md:block'}`}>
               {!selecionadoId && (
-                <Card className="flex items-center justify-center py-12">
-                  <p className="text-sm text-gray-500 dark:text-gray-400">
-                    Selecione um profissional à esquerda.
+                <Card className="flex min-h-[240px] flex-col items-center justify-center gap-1 text-center">
+                  <p className="text-sm font-medium text-tinta-secundaria">
+                    Nenhum profissional selecionado
+                  </p>
+                  <p className="text-xs text-tinta-suave">
+                    Selecione um profissional na lista para editar dados e serviços.
                   </p>
                 </Card>
               )}
@@ -432,6 +489,7 @@ export default function ProfissionaisPage() {
                     setSelecionadoId(null);
                     forcarAtualizacao();
                   }}
+                  onVoltar={() => setSelecionadoId(null)}
                 />
               )}
             </div>

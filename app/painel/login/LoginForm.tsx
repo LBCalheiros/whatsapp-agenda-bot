@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { Button } from '@/components/ui/Button';
 import { ErrorState } from '@/components/ui/ErrorState';
+import { ThemeToggle } from '@/components/painel/ThemeToggle';
 
 export function LoginForm() {
   const router = useRouter();
@@ -33,45 +34,98 @@ export function LoginForm() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50 dark:bg-gray-950">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-sm rounded-lg border border-gray-200 bg-white p-8 shadow-sm dark:border-gray-700 dark:bg-gray-800"
-      >
-        <h1 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Entrar</h1>
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-canvas px-4 py-10">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-32 left-1/2 h-80 w-[34rem] -translate-x-1/2 rounded-full bg-acento/15 blur-3xl"
+      />
 
-        <div className="mt-6 flex flex-col gap-4">
-          <label className="flex flex-col gap-1 text-sm text-gray-700 dark:text-gray-300">
-            Email
-            <input
-              type="email"
-              required
-              autoComplete="username"
-              value={email}
-              onChange={(evento) => setEmail(evento.target.value)}
-              className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100 dark:focus:border-gray-400"
-            />
-          </label>
+      <div className="fixed top-4 right-4 z-10">
+        <ThemeToggle compacto />
+      </div>
 
-          <label className="flex flex-col gap-1 text-sm text-gray-700 dark:text-gray-300">
-            Senha
-            <input
-              type="password"
-              required
-              autoComplete="current-password"
-              value={senha}
-              onChange={(evento) => setSenha(evento.target.value)}
-              className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100 dark:focus:border-gray-400"
-            />
-          </label>
-
-          {erro && <ErrorState mensagem={erro} />}
-
-          <Button type="submit" disabled={enviando} className="mt-2 w-full">
-            {enviando ? 'Entrando...' : 'Entrar'}
-          </Button>
+      <main className="animate-entrar relative z-10 w-full max-w-sm">
+        <div className="mb-6 flex items-center justify-center gap-3">
+          <span
+            aria-hidden="true"
+            className="flex h-11 w-11 items-center justify-center rounded-2xl bg-acento text-acento-tinta shadow-sm"
+          >
+            <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5">
+              <rect
+                x="3"
+                y="4.5"
+                width="14"
+                height="12"
+                rx="2.5"
+                stroke="currentColor"
+                strokeWidth="1.8"
+              />
+              <path
+                d="M6.5 2.75v3M13.5 2.75v3M6.75 10.75l2 2 4.5-4.5"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
+          <div>
+            <p className="text-base font-bold tracking-tight text-tinta">Agenda Bot</p>
+            <p className="text-xs text-tinta-suave">Painel administrativo</p>
+          </div>
         </div>
-      </form>
+
+        <form
+          onSubmit={handleSubmit}
+          className="overflow-hidden rounded-2xl border border-borda bg-elevated shadow-[var(--shadow-card)]"
+        >
+          <div aria-hidden="true" className="h-1 w-full bg-acento" />
+
+          <div className="p-6 sm:p-8">
+            <h1 className="text-xl font-bold tracking-tight text-tinta">Entrar na conta</h1>
+            <p className="mt-1 text-sm text-tinta-suave">
+              Informe seu e-mail e sua senha para acessar a agenda.
+            </p>
+
+            <div className="mt-6 flex flex-col gap-4">
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
+                E-mail
+                <input
+                  name="email"
+                  type="email"
+                  required
+                  spellCheck={false}
+                  autoComplete="username"
+                  placeholder="nome@empresa.com…"
+                  value={email}
+                  onChange={(evento) => setEmail(evento.target.value)}
+                  className="campo-base w-full"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
+                Senha
+                <input
+                  name="password"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  placeholder="Sua senha…"
+                  value={senha}
+                  onChange={(evento) => setSenha(evento.target.value)}
+                  className="campo-base w-full"
+                />
+              </label>
+
+              {erro && <ErrorState mensagem={erro} />}
+
+              <Button type="submit" disabled={enviando} className="mt-2 w-full">
+                {enviando ? 'Entrando…' : 'Entrar'}
+              </Button>
+            </div>
+          </div>
+        </form>
+      </main>
     </div>
   );
 }

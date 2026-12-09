@@ -5,6 +5,7 @@ import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/Badge';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { ErrorState } from '@/components/ui/ErrorState';
 
@@ -23,11 +24,19 @@ type EuMesmo = {
 };
 
 function formatarPreco(preco: string | null): string {
-  if (preco === null) return '—';
+  if (preco === null) return 'Sem preço';
   return Number(preco).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-function FormularioServico({ servico, onSalvo }: { servico: Servico; onSalvo: () => void }) {
+function FormularioServico({
+  servico,
+  onSalvo,
+  onVoltar,
+}: {
+  servico: Servico;
+  onSalvo: () => void;
+  onVoltar: () => void;
+}) {
   const [nome, setNome] = useState(servico.nome);
   const [duracaoMinutos, setDuracaoMinutos] = useState(servico.duracao_minutos);
   const [preco, setPreco] = useState(servico.preco ?? '');
@@ -96,75 +105,83 @@ function FormularioServico({ servico, onSalvo }: { servico: Servico; onSalvo: ()
   }
 
   return (
-    <Card>
-      <form onSubmit={salvar} className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-sm text-gray-700 dark:text-gray-300">
+    <Card className="animate-painel">
+      <div className="mb-3 md:hidden">
+        <Button variante="fantasma" tamanho="sm" onClick={onVoltar} className="-ml-2">
+          Voltar para serviços
+        </Button>
+      </div>
+
+      <div className="mb-4 flex items-center justify-between gap-2 border-b border-borda pb-3">
+        <h2 className="truncate text-base font-semibold text-tinta">{servico.nome}</h2>
+        <Badge tom={servico.ativo ? 'sucesso' : 'neutro'}>
+          {servico.ativo ? 'Ativo' : 'Desativado'}
+        </Badge>
+      </div>
+
+      <form onSubmit={salvar} className="flex flex-col gap-4">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
           Nome
           <input
+            name="nome"
             type="text"
             value={nome}
             onChange={(e) => setNome(e.target.value)}
             required
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+            className="campo-base w-full"
           />
         </label>
 
-        <label className="flex flex-col gap-1 text-sm text-gray-700 dark:text-gray-300">
-          Duração (minutos)
-          <input
-            type="number"
-            min={5}
-            step={5}
-            value={duracaoMinutos}
-            onChange={(e) => setDuracaoMinutos(Number(e.target.value))}
-            required
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-          />
-        </label>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
+            Duração (minutos)
+            <input
+              name="duracaoMinutos"
+              type="number"
+              min={5}
+              step={5}
+              value={duracaoMinutos}
+              onChange={(e) => setDuracaoMinutos(Number(e.target.value))}
+              required
+              className="campo-base w-full font-mono tabular-nums"
+            />
+          </label>
 
-        <label className="flex flex-col gap-1 text-sm text-gray-700 dark:text-gray-300">
-          Preço (opcional)
-          <input
-            type="number"
-            min={0}
-            step={0.01}
-            value={preco}
-            onChange={(e) => setPreco(e.target.value)}
-            placeholder="Sem preço definido"
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-          />
-        </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
+            Preço (opcional)
+            <input
+              name="preco"
+              type="number"
+              min={0}
+              step={0.01}
+              value={preco}
+              onChange={(e) => setPreco(e.target.value)}
+              placeholder="Sem preço definido…"
+              className="campo-base w-full font-mono tabular-nums"
+            />
+          </label>
+        </div>
 
         {!servico.ativo && (
-          <p className="text-xs text-gray-400 dark:text-gray-500">
-            Este serviço está desativado — não aparece como opção pra novos agendamentos, mas
-            agendamentos já existentes com ele continuam normais.
+          <p className="rounded-xl border border-borda bg-subtle px-3.5 py-2.5 text-xs text-tinta-suave">
+            Serviço desativado. Ele não aparece para novos agendamentos, mas agendamentos já criados
+            continuam intactos.
           </p>
         )}
 
         {erro && <ErrorState mensagem={erro} />}
 
-        <div className="mt-2 flex items-center justify-between">
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-3 border-t border-borda pt-4">
           <Button type="submit" disabled={salvando}>
-            Salvar
+            {salvando ? 'Salvando…' : 'Salvar alterações'}
           </Button>
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={alternarAtivo}
-              disabled={salvando}
-              className="text-xs text-gray-500 hover:underline disabled:opacity-50 dark:text-gray-400"
-            >
+          <div className="flex items-center gap-2">
+            <Button variante="secundario" tamanho="sm" onClick={alternarAtivo} disabled={salvando}>
               {servico.ativo ? 'Desativar' : 'Reativar'}
-            </button>
-            <button
-              type="button"
-              onClick={excluir}
-              disabled={salvando}
-              className="text-xs text-red-600 hover:underline disabled:opacity-50 dark:text-red-400"
-            >
+            </Button>
+            <Button variante="perigo" tamanho="sm" onClick={excluir} disabled={salvando}>
               Excluir
-            </button>
+            </Button>
           </div>
         </div>
       </form>
@@ -204,42 +221,61 @@ function FormularioNovoServico({ onCriado }: { onCriado: () => void }) {
   }
 
   return (
-    <Card>
-      <h2 className="mb-3 text-sm font-semibold text-gray-900 dark:text-gray-100">Novo serviço</h2>
-      <form onSubmit={criar} className="flex flex-col gap-3">
-        <input
-          type="text"
-          value={nome}
-          onChange={(e) => setNome(e.target.value)}
-          placeholder="Nome do serviço"
-          required
-          className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-        />
-        <input
-          type="number"
-          min={5}
-          step={5}
-          value={duracaoMinutos}
-          onChange={(e) => setDuracaoMinutos(Number(e.target.value))}
-          placeholder="Duração (minutos)"
-          required
-          className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-        />
-        <input
-          type="number"
-          min={0}
-          step={0.01}
-          value={preco}
-          onChange={(e) => setPreco(e.target.value)}
-          placeholder="Preço (opcional)"
-          className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-        />
+    <Card className="animate-painel">
+      <h2 className="mb-4 border-b border-borda pb-3 text-base font-semibold text-tinta">
+        Novo serviço
+      </h2>
+      <form onSubmit={criar} className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria sm:col-span-3">
+          Nome do serviço
+          <input
+            name="nome"
+            type="text"
+            value={nome}
+            onChange={(e) => setNome(e.target.value)}
+            placeholder="Ex: Corte de cabelo…"
+            required
+            className="campo-base w-full"
+          />
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
+          Duração (minutos)
+          <input
+            name="duracaoMinutos"
+            type="number"
+            min={5}
+            step={5}
+            value={duracaoMinutos}
+            onChange={(e) => setDuracaoMinutos(Number(e.target.value))}
+            required
+            className="campo-base w-full font-mono tabular-nums"
+          />
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria sm:col-span-2">
+          Preço (opcional)
+          <input
+            name="preco"
+            type="number"
+            min={0}
+            step={0.01}
+            value={preco}
+            onChange={(e) => setPreco(e.target.value)}
+            placeholder="Ex: 60.00…"
+            className="campo-base w-full font-mono tabular-nums"
+          />
+        </label>
 
-        {erro && <ErrorState mensagem={erro} />}
+        {erro && (
+          <div className="sm:col-span-3">
+            <ErrorState mensagem={erro} />
+          </div>
+        )}
 
-        <Button type="submit" disabled={salvando} className="self-start">
-          Criar serviço
-        </Button>
+        <div className="sm:col-span-3">
+          <Button type="submit" disabled={salvando}>
+            {salvando ? 'Criando…' : 'Criar serviço'}
+          </Button>
+        </div>
       </form>
     </Card>
   );
@@ -262,7 +298,7 @@ export default function ServicosPage() {
   }
 
   if (euEstado.status === 'carregando') {
-    return <LoadingState texto="Carregando..." />;
+    return <LoadingState texto="Carregando serviços…" />;
   }
   if (euEstado.status === 'erro') {
     return <ErrorState mensagem={euEstado.mensagem} />;
@@ -273,11 +309,19 @@ export default function ServicosPage() {
   const selecionado = lista.find((s) => s.id === selecionadoId) ?? null;
 
   return (
-    <div className="flex max-w-4xl flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">Serviços</h1>
+    <div className="animate-entrar flex max-w-5xl flex-col gap-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">Serviços</h1>
+          <p className="mt-1 text-sm text-tinta-suave">
+            Catálogo de atendimentos, durações e valores.
+          </p>
+        </div>
         {souGerente && (
-          <Button onClick={() => setMostrarFormNovo((v) => !v)}>
+          <Button
+            variante={mostrarFormNovo ? 'secundario' : 'primario'}
+            onClick={() => setMostrarFormNovo((v) => !v)}
+          >
             {mostrarFormNovo ? 'Cancelar' : 'Novo serviço'}
           </Button>
         )}
@@ -285,46 +329,60 @@ export default function ServicosPage() {
 
       {mostrarFormNovo && <FormularioNovoServico onCriado={forcarAtualizacao} />}
 
-      {listaEstado.status === 'carregando' && <LoadingState texto="Carregando..." />}
+      {listaEstado.status === 'carregando' && <LoadingState texto="Carregando catálogo…" />}
       {listaEstado.status === 'erro' && <ErrorState mensagem={listaEstado.mensagem} />}
 
       {listaEstado.status === 'sucesso' && (
         <div className="flex flex-col gap-6 md:flex-row">
-          <div className="w-full shrink-0 md:w-64">
-            <ul className="flex flex-col gap-1">
-              {lista.map((servico) => (
-                <li key={servico.id}>
-                  <button
-                    onClick={() => souGerente && setSelecionadoId(servico.id)}
-                    disabled={!souGerente}
-                    className={`w-full rounded px-3 py-2 text-left text-sm transition-colors disabled:cursor-default ${
-                      selecionadoId === servico.id
-                        ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900'
-                        : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'
-                    } ${!souGerente ? 'hover:bg-transparent dark:hover:bg-transparent' : ''}`}
-                  >
-                    <div className="font-medium">{servico.nome}</div>
-                    <div className="text-xs opacity-75">
-                      {servico.duracao_minutos}min · {formatarPreco(servico.preco)}
-                      {!servico.ativo ? ' · Desativado' : ''}
-                    </div>
-                  </button>
-                </li>
-              ))}
+          <div
+            className={`w-full shrink-0 md:w-72 ${
+              souGerente && selecionado ? 'hidden md:block' : 'block'
+            }`}
+          >
+            <ul className="flex flex-col gap-1.5">
+              {lista.map((servico) => {
+                const ativo = selecionadoId === servico.id;
+                return (
+                  <li key={servico.id}>
+                    <button
+                      type="button"
+                      onClick={() => souGerente && setSelecionadoId(servico.id)}
+                      disabled={!souGerente}
+                      className={`foco-visivel w-full rounded-xl border px-3.5 py-3 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 disabled:cursor-default ${
+                        ativo
+                          ? 'border-acento bg-acento-suave text-acento-suave-tinta'
+                          : 'border-borda bg-elevated text-tinta hover:border-borda-forte hover:bg-subtle'
+                      } ${souGerente ? 'cursor-pointer active:scale-[0.99]' : 'hover:border-borda hover:bg-elevated'}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold">{servico.nome}</span>
+                        {!servico.ativo && <Badge tom="neutro">Inativo</Badge>}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between font-mono text-xs opacity-80 tabular-nums">
+                        <span>{servico.duracao_minutos} min</span>
+                        <span>{formatarPreco(servico.preco)}</span>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
               {lista.length === 0 && (
-                <p className="text-xs text-gray-400 dark:text-gray-500">
+                <li className="rounded-xl border border-dashed border-borda p-6 text-center text-xs text-tinta-suave">
                   Nenhum serviço cadastrado ainda.
-                </p>
+                </li>
               )}
             </ul>
           </div>
 
           {souGerente && (
-            <div className="flex-1">
+            <div className={`min-w-0 flex-1 ${selecionado ? 'block' : 'hidden md:block'}`}>
               {!selecionado && (
-                <Card className="flex items-center justify-center py-12">
-                  <p className="text-sm text-gray-500 dark:text-gray-400">
-                    Selecione um serviço à esquerda.
+                <Card className="flex min-h-[240px] flex-col items-center justify-center gap-1 text-center">
+                  <p className="text-sm font-medium text-tinta-secundaria">
+                    Nenhum serviço selecionado
+                  </p>
+                  <p className="text-xs text-tinta-suave">
+                    Escolha um item da lista para editar duração, preço ou status.
                   </p>
                 </Card>
               )}
@@ -333,6 +391,7 @@ export default function ServicosPage() {
                   key={selecionado.id}
                   servico={selecionado}
                   onSalvo={forcarAtualizacao}
+                  onVoltar={() => setSelecionadoId(null)}
                 />
               )}
             </div>
