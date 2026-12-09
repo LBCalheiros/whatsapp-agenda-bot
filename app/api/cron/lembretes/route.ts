@@ -12,6 +12,9 @@ import { comLockDeAgendamento } from '@/infra/lockAgendamento';
 import { comLockDeProfissional } from '@/infra/lockProfissional';
 import { compararSegredoSeguro } from '@/infra/seguranca';
 import { limparMensagensAntigas } from '@/infra/idempotenciaWebhook';
+import { limparTentativasLoginExpiradas } from '@/infra/rateLimitLogin';
+
+export const maxDuration = 60;
 
 const NOME_TEMPLATE_LEMBRETE = 'lembrete_agendamento_24h';
 const NOME_TEMPLATE_RESUMO_DIARIO = 'resumo_agendamentos_dia';
@@ -24,7 +27,7 @@ export async function GET(request: Request) {
     ? authHeader.slice('Bearer '.length)
     : null;
   if (!compararSegredoSeguro(tokenRecebido, cronSecret)) {
-    return new Response('Forbidden', { status: 401 });
+    return Response.json({ error: 'Não autorizado' }, { status: 401 });
   }
 
   const amanha = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -140,6 +143,12 @@ export async function GET(request: Request) {
     }
   } catch (error) {
     logger.error({ error }, 'Falha ao limpar mensagens antigas de idempotência do webhook');
+  }
+
+  try {
+    await limparTentativasLoginExpiradas();
+  } catch (error) {
+    logger.error({ error }, 'Falha ao limpar tentativas de login expiradas');
   }
 
   logger.info(

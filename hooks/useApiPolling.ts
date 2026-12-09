@@ -20,14 +20,17 @@ export function useApiPolling<T>(caminho: string | null, intervaloMs: number): E
   const [estado, setEstado] = useState<Estado<T>>(() => estadoInicial<T>(caminho));
 
   useEffect(() => {
-    if (!caminho) return;
+    if (!caminho) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- limpa estado obsoleto quando o polling é desativado (caminho=null)
+      setEstado({ status: 'carregando' });
+      return;
+    }
 
     const caminhoSeguro = caminho;
     let ativo = true;
 
     const emCache = obterDoCache<T>(caminhoSeguro);
     if (emCache) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- exibe imediatamente o dado em cache de memória ao trocar de aba/filtro
       setEstado({ status: 'sucesso', dados: emCache.dados });
     } else {
       setEstado({ status: 'carregando' });

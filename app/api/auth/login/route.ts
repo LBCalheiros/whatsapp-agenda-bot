@@ -7,10 +7,10 @@ import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import {
   chaveEmailRateLimit,
   chavesRateLimitLogin,
+  consumirRateLimit,
+  devolverTentativaRateLimit,
   extrairIpRequisicao,
   limparTentativasLogin,
-  registrarFalhaLogin,
-  verificarRateLimitLogin,
 } from '@/infra/rateLimitLogin';
 import { z } from 'zod';
 
@@ -25,9 +25,10 @@ export async function POST(request: Request) {
     const { email, senha } = validar(schemaLogin, body);
 
     const ip = extrairIpRequisicao(request);
+    const chaveIp = `ip:${ip}`;
     const chaves = chavesRateLimitLogin(ip, email);
 
-    const limite = await verificarRateLimitLogin(chaves);
+    const limite = await consumirRateLimit(chaves);
     if (limite.bloqueado) {
       logger.warn({ ip }, 'Login bloqueado por excesso de tentativas');
       return NextResponse.json(
@@ -41,13 +42,13 @@ export async function POST(request: Request) {
 
     const usuario = await autenticar(email, senha);
     if (!usuario) {
-      await registrarFalhaLogin(chaves);
       return NextResponse.json({ error: 'Credenciais inválidas' }, { status: 401 });
     }
 
-    // limpa apenas o contador do e-mail autenticado (não do IP), evitando que uma conta
-    // válida de funcionário resete o limite do próprio IP durante password spraying
+    // limpa apenas o contador do e-mail autenticado e devolve apenas a tentativa desta
+    // requisição ao IP (sem resetar falhas prévias de password spraying do mesmo IP)
     await limparTentativasLogin([chaveEmailRateLimit(email)]);
+    await devolverTentativaRateLimit([chaveIp]);
 
     const token = criarTokenSessao(usuario.id, usuario.role, usuario.versao_token);
 

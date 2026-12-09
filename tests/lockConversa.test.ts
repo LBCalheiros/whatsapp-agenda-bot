@@ -79,4 +79,26 @@ describe('infra/lockConversa', () => {
 
     expect(executou).toBe(true);
   });
+
+  it('serializa variantes com e sem 9º dígito no mesmo advisory lock', async () => {
+    const eventos: string[] = [];
+
+    await Promise.all([
+      comLockDeConversa('5511999990014', async () => {
+        eventos.push('A:inicio');
+        await esperar(50);
+        eventos.push('A:fim');
+      }),
+      comLockDeConversa('551199990014', async () => {
+        eventos.push('B:inicio');
+        await esperar(10);
+        eventos.push('B:fim');
+      }),
+    ]);
+
+    const primeiraTerminouAntes =
+      eventos.indexOf('A:fim') < eventos.indexOf('B:inicio') ||
+      eventos.indexOf('B:fim') < eventos.indexOf('A:inicio');
+    expect(primeiraTerminouAntes).toBe(true);
+  });
 });

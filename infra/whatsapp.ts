@@ -1,15 +1,18 @@
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 
-const WHATSAPP_API_VERSION = 'v21.0';
 const TIMEOUT_REQUISICAO_MS = 5_000;
+
+function obterVersaoApi(): string {
+  return process.env.WHATSAPP_API_VERSION?.trim() || 'v21.0';
+}
 
 function montarUrl(): string {
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
-  if (!phoneNumberId) {
-    throw new AppError('WHATSAPP_PHONE_NUMBER_ID não configurado', 500);
+  if (!phoneNumberId || !/^[a-zA-Z0-9_-]+$/.test(phoneNumberId)) {
+    throw new AppError('WHATSAPP_PHONE_NUMBER_ID não configurado ou inválido', 500);
   }
-  return `https://graph.facebook.com/${WHATSAPP_API_VERSION}/${phoneNumberId}/messages`;
+  return `https://graph.facebook.com/${obterVersaoApi()}/${phoneNumberId}/messages`;
 }
 
 function obterToken(): string {
@@ -24,7 +27,35 @@ function ehAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
-async function chamarApiComRetry(body: Record<string, unknown>, tentativas = 3): Promise<Response> {
+function calcularEsperaRetryMs(tentativa: number, response?: Response): number {
+  const retryAfter = response?.headers?.get?.('retry-after');
+  if (retryAfter) {
+    const segundos = Number(retryAfter);
+    if (Number.isFinite(segundos) && segundos > 0) {
+      return Math.min(segundos * 1000, 10_000);
+    }
+  }
+  const base = 500 * 2 ** (tentativa - 1);
+  const jitter = Math.floor(Math.random() * 100);
+  return base + jitter;
+}
+
+type RespostaWhatsapp = {
+  messages?: Array<{ id?: string }>;
+  error?: { code?: number; message?: string };
+};
+
+type ResultadoBruto = {
+  ok: boolean;
+  status: number;
+  data: RespostaWhatsapp | null;
+  jsonValido: boolean;
+};
+
+async function chamarApiComRetry(
+  body: Record<string, unknown>,
+  tentativas = 3,
+): Promise<ResultadoBruto> {
   const url = montarUrl();
   const token = obterToken();
   let ultimoErro: unknown;
@@ -45,10 +76,24 @@ async function chamarApiComRetry(body: Record<string, unknown>, tentativas = 3):
       });
 
       if (response.status >= 500 || response.status === 429) {
-        throw new Error(`Erro temporário da API (status ${response.status})`);
+        await response.body?.cancel?.().catch(() => {});
+        const esperaHeader = calcularEsperaRetryMs(tentativa, response);
+        const err = new Error(`Erro temporário da API (status ${response.status})`) as Error & {
+          esperaMs?: number;
+        };
+        err.esperaMs = esperaHeader;
+        throw err;
       }
 
-      return response;
+      let data: RespostaWhatsapp | null = null;
+      let jsonValido = true;
+      try {
+        data = await response.json();
+      } catch {
+        jsonValido = false;
+      }
+
+      return { ok: response.ok, status: response.status, data, jsonValido };
     } catch (error) {
       if (ehAbortError(error)) {
         logger.error(
@@ -60,7 +105,8 @@ async function chamarApiComRetry(body: Record<string, unknown>, tentativas = 3):
 
       ultimoErro = error;
       if (tentativa < tentativas) {
-        const esperaMs = 500 * 2 ** (tentativa - 1);
+        const esperaMs =
+          (error as { esperaMs?: number })?.esperaMs ?? calcularEsperaRetryMs(tentativa);
         logger.warn(
           { tentativa, esperaMs, error },
           'Falha temporária ao chamar API do WhatsApp, tentando de novo',
@@ -75,25 +121,20 @@ async function chamarApiComRetry(body: Record<string, unknown>, tentativas = 3):
   throw ultimoErro;
 }
 
-type RespostaWhatsapp = {
-  messages?: Array<{ id?: string }>;
-  error?: { code?: number; message?: string };
-};
-
-async function processarResposta(response: Response): Promise<RespostaWhatsapp | null> {
-  let data: RespostaWhatsapp | null = null;
-  try {
-    data = await response.json();
-  } catch {
-    if (!response.ok) {
-      logger.error({ status: response.status }, 'Resposta não-JSON retornada pela API do WhatsApp');
+function processarResposta(resultado: ResultadoBruto): RespostaWhatsapp | null {
+  if (!resultado.jsonValido) {
+    if (!resultado.ok) {
+      logger.error(
+        { status: resultado.status },
+        'Resposta não-JSON retornada pela API do WhatsApp',
+      );
       throw new AppError('Erro ao enviar mensagem pelo WhatsApp', 502);
     }
     return null;
   }
 
-  if (!response.ok) {
-    const erro = data?.error;
+  if (!resultado.ok) {
+    const erro = resultado.data?.error;
     const codigo = erro?.code;
 
     if (codigo === 130497) {
@@ -109,14 +150,15 @@ async function processarResposta(response: Response): Promise<RespostaWhatsapp |
       );
     }
     if (codigo === 190) {
-      throw new AppError('Token de acesso do WhatsApp expirado ou inválido', 401);
+      logger.error({ codigo }, 'Token de acesso do WhatsApp expirado ou inválido');
+      throw new AppError('Token de acesso do WhatsApp expirado ou inválido', 502);
     }
 
     logger.error({ erro }, 'Erro retornado pela API do WhatsApp');
     throw new AppError(erro?.message ?? 'Erro ao enviar mensagem pelo WhatsApp', 502);
   }
 
-  return data;
+  return resultado.data;
 }
 
 export async function enviarMensagemTexto(telefone: string, texto: string) {

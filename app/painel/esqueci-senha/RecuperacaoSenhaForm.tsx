@@ -129,7 +129,7 @@ export function RecuperacaoSenhaForm() {
                 <div
                   role="group"
                   aria-label="Canal de recuperação"
-                  className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl border border-borda bg-superficie p-1"
+                  className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl border border-borda bg-subtle p-1"
                 >
                   <button
                     type="button"
@@ -201,7 +201,7 @@ export function RecuperacaoSenhaForm() {
               <form onSubmit={redefinirSenha}>
                 <h1 className="text-xl font-bold tracking-tight text-tinta">Definir nova senha</h1>
                 {aviso && (
-                  <p className="mt-2 rounded-xl border border-borda bg-superficie px-3 py-2 text-xs text-tinta-secundaria">
+                  <p className="mt-2 rounded-xl border border-borda bg-subtle px-3 py-2 text-xs text-tinta-secundaria">
                     {aviso}
                   </p>
                 )}

@@ -8,7 +8,11 @@ const COR_TEMA_ESCURO = '#12101c';
 
 function aplicarTema(escuro: boolean) {
   document.documentElement.classList.toggle('dark', escuro);
-  localStorage.setItem(CHAVE_TEMA, escuro ? 'escuro' : 'claro');
+  try {
+    localStorage.setItem(CHAVE_TEMA, escuro ? 'escuro' : 'claro');
+  } catch {
+    // storage indisponível (ex.: aba privada restrita)
+  }
 
   const metaTema = document.querySelector('meta[name="theme-color"]');
   if (metaTema) {

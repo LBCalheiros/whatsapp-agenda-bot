@@ -12,8 +12,10 @@ type PayloadSessao = {
   exp: number;
 };
 
+const MAX_TAMANHO_TOKEN = 2048;
+
 function segredo(): string {
-  const valor = process.env.AUTH_SECRET;
+  const valor = process.env.AUTH_SECRET?.trim();
   if (!valor) {
     throw new Error('AUTH_SECRET não configurado');
   }
@@ -36,7 +38,7 @@ export function criarTokenSessao(usuarioId: number, role: string, versaoToken: n
 }
 
 export function verificarTokenSessao(token: string | undefined | null): PayloadSessao | null {
-  if (!token) return null;
+  if (!token || token.length > MAX_TAMANHO_TOKEN) return null;
 
   const partes = token.split('.');
   if (partes.length !== 2) return null;
@@ -57,8 +59,12 @@ export function verificarTokenSessao(token: string | undefined | null): PayloadS
   }
 
   if (
-    typeof payload?.usuarioId !== 'number' ||
-    typeof payload?.versaoToken !== 'number' ||
+    !Number.isInteger(payload?.usuarioId) ||
+    payload.usuarioId <= 0 ||
+    typeof payload?.role !== 'string' ||
+    payload.role.length === 0 ||
+    !Number.isInteger(payload?.versaoToken) ||
+    payload.versaoToken < 0 ||
     typeof payload?.exp !== 'number' ||
     payload.exp < Date.now()
   ) {

@@ -261,7 +261,7 @@ describe('infra/whatsapp', () => {
     });
   });
 
-  it('mapeia erro 190 (token expirado) pra AppError 401', async () => {
+  it('mapeia erro 190 (token expirado) pra AppError 502 (erro upstream, não sessão local)', async () => {
     const fetchMock = jest
       .fn()
       .mockResolvedValue(mockResponse(401, { error: { code: 190, message: 'Invalid OAuth' } }));
@@ -269,7 +269,7 @@ describe('infra/whatsapp', () => {
 
     await expect(enviarMensagemTexto('5511999999999', 'oi')).rejects.toMatchObject({
       name: 'AppError',
-      statusCode: 401,
+      statusCode: 502,
       message: expect.stringMatching(/expirado ou inválido/i),
     });
   });

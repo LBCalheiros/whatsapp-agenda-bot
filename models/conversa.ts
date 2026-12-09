@@ -3,6 +3,7 @@ import { enviarMensagemTexto, enviarMensagemBotoes } from '@/infra/whatsapp';
 import { AppError } from '@/infra/errors';
 import { comLockDeConversa } from '@/infra/lockConversa';
 import { formatarDataHora, paraHorarioLocal } from '@/infra/data';
+import { variantesDoTelefone } from '@/infra/telefone';
 import { buscarOuCriarClientePorTelefone } from '@/models/cliente';
 import {
   consultarHorariosDisponiveisParaServico,
@@ -53,20 +54,45 @@ type EstadoConversa = {
 
 type Entrada = { tipo: 'texto'; valor: string } | { tipo: 'botao'; id: string };
 
+const MAX_CHARS_TITULO_BOTAO = 20;
+
+function truncarTituloBotao(titulo: string): string {
+  const limpo = titulo.trim();
+  if (limpo.length <= MAX_CHARS_TITULO_BOTAO) return limpo;
+  return `${limpo.slice(0, MAX_CHARS_TITULO_BOTAO - 1).trimEnd()}…`;
+}
+
 async function buscarOuCriarConversa(
   telefone: string,
 ): Promise<{ conversa: EstadoConversa; novaConversa: boolean }> {
-  const { rows } = await pool.query(`SELECT * FROM conversas WHERE telefone = $1`, [telefone]);
+  const variantes = variantesDoTelefone(telefone);
+  const { rows } = await pool.query(
+    `SELECT * FROM conversas
+     WHERE telefone = ANY($1::text[])
+     ORDER BY CASE WHEN telefone = $2 THEN 0 ELSE 1 END
+     LIMIT 1`,
+    [variantes, telefone],
+  );
 
   if (rows.length > 0) {
     return { conversa: rows[0], novaConversa: false };
   }
 
   const { rows: criadas } = await pool.query(
-    `INSERT INTO conversas (telefone, estado) VALUES ($1, 'menu') RETURNING *`,
+    `INSERT INTO conversas (telefone, estado)
+     VALUES ($1, 'menu')
+     ON CONFLICT (telefone) DO NOTHING
+     RETURNING *`,
     [telefone],
   );
-  return { conversa: criadas[0], novaConversa: true };
+  if (criadas.length > 0) {
+    return { conversa: criadas[0], novaConversa: true };
+  }
+
+  const { rows: existente } = await pool.query(`SELECT * FROM conversas WHERE telefone = $1`, [
+    telefone,
+  ]);
+  return { conversa: existente[0], novaConversa: false };
 }
 
 async function atualizarEstado(
@@ -74,9 +100,11 @@ async function atualizarEstado(
   novoEstado: string,
   contexto: Record<string, unknown> | null = null,
 ) {
+  const variantes = variantesDoTelefone(telefone);
   await pool.query(
-    `UPDATE conversas SET estado = $1, contexto = $2, atualizado_em = now() WHERE telefone = $3`,
-    [novoEstado, contexto ? JSON.stringify(contexto) : null, telefone],
+    `UPDATE conversas SET estado = $1, contexto = $2, atualizado_em = now()
+     WHERE telefone = ANY($3::text[])`,
+    [novoEstado, contexto ? JSON.stringify(contexto) : null, variantes],
   );
 }
 
@@ -304,13 +332,22 @@ async function listarServicosAtivos(): Promise<
 // Horários livres pro serviço, agregando TODOS os profissionais que atendem
 // ele (não um profissional fixo) — o cliente escolhe o horário, o sistema
 // decide quem atende na hora de confirmar.
-async function buscarProximosHorarios(servicoId: number, duracaoMinutos: number): Promise<Date[]> {
+async function buscarProximosHorarios(
+  servicoId: number,
+  duracaoMinutos: number,
+  agendamentoIdIgnorado?: number,
+): Promise<Date[]> {
   const agora = Date.now();
   const encontrados: Date[] = [];
 
   for (let i = 0; i < DIAS_BUSCA_HORARIOS && encontrados.length < MAX_HORARIOS_EXIBIDOS; i++) {
     const dia = new Date(agora + i * 24 * 60 * 60 * 1000);
-    const horarios = await consultarHorariosDisponiveisParaServico(servicoId, dia, duracaoMinutos);
+    const horarios = await consultarHorariosDisponiveisParaServico(
+      servicoId,
+      dia,
+      duracaoMinutos,
+      agendamentoIdIgnorado,
+    );
 
     for (const horario of horarios) {
       if (encontrados.length >= MAX_HORARIOS_EXIBIDOS) break;
@@ -347,7 +384,7 @@ async function iniciarFluxoAgendamento(telefone: string) {
     corpo: 'Qual serviço você quer agendar?',
     botoes: servicos.slice(0, MAX_HORARIOS_EXIBIDOS).map((s) => ({
       id: `servico_${s.id}`,
-      titulo: s.nome,
+      titulo: truncarTituloBotao(s.nome),
     })),
   });
   await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_servico');
@@ -539,9 +576,14 @@ async function processarConfirmacao(
 // --- Fluxo: ver agendamentos (escolher um, depois cancelar ou remarcar) ---
 
 async function iniciarFluxoVerAgendamentos(telefone: string) {
-  const { rows: clientes } = await pool.query(`SELECT id FROM clientes WHERE telefone = $1`, [
-    telefone,
-  ]);
+  const variantes = variantesDoTelefone(telefone);
+  const { rows: clientes } = await pool.query(
+    `SELECT id FROM clientes
+     WHERE telefone = ANY($1::text[])
+     ORDER BY CASE WHEN telefone = $2 THEN 0 ELSE 1 END
+     LIMIT 1`,
+    [variantes, telefone],
+  );
 
   if (clientes.length === 0) {
     await enviarMensagemBotoes({
@@ -622,7 +664,18 @@ async function processarEscolhaAgendamento(
     return;
   }
 
-  const agendamento = await buscarPorId(agendamentoId);
+  let agendamento;
+  try {
+    agendamento = await buscarPorId(agendamentoId);
+  } catch (error) {
+    if (error instanceof AppError && error.statusCode === 404) {
+      await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');
+      await atualizarEstado(telefone, 'menu');
+      await enviarMenu(telefone);
+      return;
+    }
+    throw error;
+  }
 
   await enviarMensagemBotoes({
     telefone,
@@ -644,7 +697,18 @@ async function processarAcaoAgendamento(
   const agendamentoId = contexto?.agendamentoId as number;
 
   if (entrada.tipo === 'botao' && entrada.id === 'acao_cancelar') {
-    const agendamento = await buscarPorId(agendamentoId);
+    let agendamento;
+    try {
+      agendamento = await buscarPorId(agendamentoId);
+    } catch (error) {
+      if (error instanceof AppError && error.statusCode === 404) {
+        await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');
+        await atualizarEstado(telefone, 'menu');
+        await enviarMenu(telefone);
+        return;
+      }
+      throw error;
+    }
     await abrirConfirmacaoCancelamento(telefone, agendamentoId, new Date(agendamento.data_hora));
     return;
   }
@@ -715,7 +779,18 @@ async function processarConfirmacaoCancelamento(
 // se ele não estiver livre no novo horário).
 
 async function iniciarFluxoRemarcar(telefone: string, agendamentoId: number) {
-  const agendamento = await buscarPorId(agendamentoId);
+  let agendamento;
+  try {
+    agendamento = await buscarPorId(agendamentoId);
+  } catch (error) {
+    if (error instanceof AppError && error.statusCode === 404) {
+      await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');
+      await atualizarEstado(telefone, 'menu');
+      await enviarMenu(telefone);
+      return;
+    }
+    throw error;
+  }
 
   if (!dentroDoPrazoDeAlteracaoDoCliente(new Date(agendamento.data_hora))) {
     await enviarMensagemBotoes({
@@ -728,11 +803,8 @@ async function iniciarFluxoRemarcar(telefone: string, agendamentoId: number) {
     return;
   }
 
-  const { rows: servicos } = await pool.query(
-    `SELECT duracao_minutos FROM servicos WHERE id = $1`,
-    [agendamento.servico_id],
-  );
-  const duracaoMinutos = servicos[0]?.duracao_minutos;
+  // Usa o snapshot histórico de duração do agendamento para ficar consistente com reagendarAgendamento
+  const duracaoMinutos = agendamento.duracao_minutos;
 
   if (!duracaoMinutos) {
     await enviarMensagemBotoes({
@@ -753,7 +825,7 @@ async function exibirHorariosParaRemarcar(
   servicoId: number,
   duracaoMinutos: number,
 ) {
-  const horarios = await buscarProximosHorarios(servicoId, duracaoMinutos);
+  const horarios = await buscarProximosHorarios(servicoId, duracaoMinutos, agendamentoId);
 
   if (horarios.length === 0) {
     await enviarMensagemBotoes({
@@ -895,10 +967,12 @@ async function processarGatilhoLembrete(
   );
   const agendamento = rows[0];
 
+  const variantes = variantesDoTelefone(telefone);
   const valido =
     agendamento &&
-    agendamento.cliente_telefone === telefone &&
-    ['agendado', 'confirmado'].includes(agendamento.status);
+    variantes.includes(agendamento.cliente_telefone) &&
+    ['agendado', 'confirmado'].includes(agendamento.status) &&
+    new Date(agendamento.data_hora).getTime() > Date.now();
 
   if (!valido) {
     await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');

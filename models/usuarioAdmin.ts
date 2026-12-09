@@ -1,7 +1,21 @@
-import { pool } from '@/infra/database';
-import { gerarHashSenha, verificarSenha } from '@/infra/senha';
+import { PoolClient } from 'pg';
+import { pool, withTransaction } from '@/infra/database';
+import { gerarHashSenha, gerarHashSenhaAsync, verificarSenhaAsync } from '@/infra/senha';
 import { AppError } from '@/infra/errors';
 import { normalizarTelefone } from '@/infra/telefone';
+
+const NAMESPACE_LOCK_GERENTES = 4;
+
+function normalizarEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function obterCodigoErroPg(error: unknown): string | null {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    return String((error as { code: unknown }).code);
+  }
+  return null;
+}
 
 function normalizarTelefoneNotificacaoOpcional(telefone: string | null): string | null {
   if (telefone === null) return null;
@@ -44,38 +58,42 @@ export async function criarUsuarioAdmin(
   role: 'gerente' | 'funcionario' = 'gerente',
   profissionalId: number | null = null,
 ) {
-  const senhaHash = gerarHashSenha(senhaPlana);
+  const emailNormalizado = normalizarEmail(email);
+  const senhaHash = await gerarHashSenhaAsync(senhaPlana);
   const telefoneNormalizado = normalizarTelefoneNotificacaoOpcional(telefoneNotificacao);
-
-  function ehViolacaoDeConstraintUnica(error: unknown): error is { code: string } {
-    return typeof error === 'object' && error !== null && 'code' in error;
-  }
 
   try {
     const { rows } = await pool.query(
       `INSERT INTO usuarios_admin (email, senha_hash, role, telefone_notificacao, profissional_id)
        VALUES ($1, $2, $3, $4, $5)
        RETURNING ${COLUNAS_SEGURAS}`,
-      [email, senhaHash, role, telefoneNormalizado, profissionalId],
+      [emailNormalizado, senhaHash, role, telefoneNormalizado, profissionalId],
     );
     return rows[0];
   } catch (error) {
-    if (ehViolacaoDeConstraintUnica(error) && error.code === '23505') {
+    const codigo = obterCodigoErroPg(error);
+    if (codigo === '23505') {
       throw new AppError('Já existe um funcionário com esse e-mail');
+    }
+    if (codigo === '23503') {
+      throw new AppError('Profissional não encontrado', 404);
     }
     throw error;
   }
 }
 
 export async function autenticar(email: string, senhaPlana: string): Promise<UsuarioAdmin | null> {
-  const { rows } = await pool.query(`SELECT * FROM usuarios_admin WHERE email = $1`, [email]);
+  const emailNormalizado = normalizarEmail(email);
+  const { rows } = await pool.query(`SELECT * FROM usuarios_admin WHERE LOWER(email) = $1`, [
+    emailNormalizado,
+  ]);
   const usuario = rows[0];
   if (!usuario || !usuario.ativo) {
-    verificarSenha(senhaPlana, HASH_DUMMY_TIMING);
+    await verificarSenhaAsync(senhaPlana, HASH_DUMMY_TIMING);
     return null;
   }
 
-  if (!verificarSenha(senhaPlana, usuario.senha_hash)) return null;
+  if (!(await verificarSenhaAsync(senhaPlana, usuario.senha_hash))) return null;
 
   return usuario;
 }
@@ -92,13 +110,14 @@ export async function invalidarSessoes(usuarioId: number): Promise<number> {
 // troca a senha e invalida qualquer sessão existente na mesma operação (se alguém
 // tinha acesso com a senha antiga, a troca não deveria deixar a sessão dele valendo)
 export async function redefinirSenha(email: string, novaSenha: string): Promise<UsuarioAdmin> {
-  const senhaHash = gerarHashSenha(novaSenha);
+  const emailNormalizado = normalizarEmail(email);
+  const senhaHash = await gerarHashSenhaAsync(novaSenha);
   const { rows } = await pool.query(
     `UPDATE usuarios_admin
      SET senha_hash = $1, versao_token = versao_token + 1
-     WHERE email = $2
+     WHERE LOWER(email) = $2
      RETURNING ${COLUNAS_SEGURAS}`,
-    [senhaHash, email],
+    [senhaHash, emailNormalizado],
   );
   if (rows.length === 0) {
     throw new AppError('Usuário não encontrado', 404);
@@ -106,11 +125,34 @@ export async function redefinirSenha(email: string, novaSenha: string): Promise<
   return rows[0];
 }
 
+async function contarGerentesAtivos(client: PoolClient, excluindoId?: number): Promise<number> {
+  const { rows } = await client.query(
+    `SELECT COUNT(*)::int AS total FROM usuarios_admin
+     WHERE role = 'gerente' AND ativo = true AND id != COALESCE($1, -1)`,
+    [excluindoId ?? null],
+  );
+  return rows[0].total;
+}
+
 export async function excluirUsuarioAdmin(email: string): Promise<void> {
-  const { rowCount } = await pool.query(`DELETE FROM usuarios_admin WHERE email = $1`, [email]);
-  if (!rowCount) {
-    throw new AppError('Usuário não encontrado', 404);
-  }
+  const emailNormalizado = normalizarEmail(email);
+  await withTransaction(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock($1, 1)', [NAMESPACE_LOCK_GERENTES]);
+    const { rows: alvo } = await client.query(
+      `SELECT id, role, ativo FROM usuarios_admin WHERE LOWER(email) = $1`,
+      [emailNormalizado],
+    );
+    if (alvo.length === 0) {
+      throw new AppError('Usuário não encontrado', 404);
+    }
+    if (alvo[0].role === 'gerente' && alvo[0].ativo) {
+      const restantes = await contarGerentesAtivos(client, alvo[0].id);
+      if (restantes === 0) {
+        throw new AppError('Precisa existir pelo menos um gerente ativo');
+      }
+    }
+    await client.query(`DELETE FROM usuarios_admin WHERE id = $1`, [alvo[0].id]);
+  });
 }
 
 // --- A partir daqui: funções novas pro CRUD de funcionários pelo painel (#24/#25) ---
@@ -130,15 +172,6 @@ export async function buscarFuncionarioPorId(id: number) {
   return rows[0];
 }
 
-async function contarGerentesAtivos(excluindoId?: number): Promise<number> {
-  const { rows } = await pool.query(
-    `SELECT COUNT(*)::int AS total FROM usuarios_admin
-     WHERE role = 'gerente' AND ativo = true AND id != COALESCE($1, -1)`,
-    [excluindoId ?? null],
-  );
-  return rows[0].total;
-}
-
 // Edição dos próprios dados — email, telefone de notificação e senha.
 // Nunca mexe em role, profissional_id ou ativo: isso é privilégio de gerente,
 // e nem um gerente editando a si mesmo passa por aqui (ver updateProprioRole).
@@ -150,7 +183,7 @@ export async function atualizarPerfilProprio(
   const valores: unknown[] = [];
 
   if (dados.email !== undefined) {
-    valores.push(dados.email);
+    valores.push(normalizarEmail(dados.email));
     campos.push(`email = $${valores.length}`);
   }
   if (dados.telefoneNotificacao !== undefined) {
@@ -158,7 +191,7 @@ export async function atualizarPerfilProprio(
     campos.push(`telefone_notificacao = $${valores.length}`);
   }
   if (dados.novaSenha !== undefined) {
-    valores.push(gerarHashSenha(dados.novaSenha));
+    valores.push(await gerarHashSenhaAsync(dados.novaSenha));
     campos.push(`senha_hash = $${valores.length}`);
     campos.push(`versao_token = versao_token + 1`);
   }
@@ -180,7 +213,7 @@ export async function atualizarPerfilProprio(
     return rows[0];
   } catch (error) {
     if (error instanceof AppError) throw error;
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+    if (obterCodigoErroPg(error) === '23505') {
       throw new AppError('Já existe um funcionário com esse e-mail');
     }
     throw error;
@@ -196,17 +229,14 @@ export async function atualizarFuncionarioComoGerente(
     novaSenha?: string;
     role?: 'gerente' | 'funcionario';
     profissionalId?: number | null;
+    ativo?: boolean;
   },
 ) {
   if (dados.role === 'funcionario' && id === idDoGerenteLogado) {
     throw new AppError('Você não pode rebaixar a si mesmo');
   }
-
-  if (dados.role === 'funcionario') {
-    const restantes = await contarGerentesAtivos(id);
-    if (restantes === 0) {
-      throw new AppError('Precisa existir pelo menos um gerente ativo');
-    }
+  if (dados.ativo === false && id === idDoGerenteLogado) {
+    throw new AppError('Você não pode desativar a si mesmo');
   }
 
   const campos: string[] = [];
@@ -214,20 +244,18 @@ export async function atualizarFuncionarioComoGerente(
   let precisaInvalidarToken = false;
 
   if (dados.email !== undefined) {
-    valores.push(dados.email);
+    valores.push(normalizarEmail(dados.email));
     campos.push(`email = $${valores.length}`);
   }
   if (dados.telefoneNotificacao !== undefined) {
     valores.push(normalizarTelefoneNotificacaoOpcional(dados.telefoneNotificacao));
     campos.push(`telefone_notificacao = $${valores.length}`);
   }
-
   if (dados.novaSenha !== undefined) {
-    valores.push(gerarHashSenha(dados.novaSenha));
+    valores.push(await gerarHashSenhaAsync(dados.novaSenha));
     campos.push(`senha_hash = $${valores.length}`);
     precisaInvalidarToken = true;
   }
-
   if (dados.role !== undefined) {
     valores.push(dados.role);
     campos.push(`role = $${valores.length}`);
@@ -236,6 +264,11 @@ export async function atualizarFuncionarioComoGerente(
   if (dados.profissionalId !== undefined) {
     valores.push(dados.profissionalId);
     campos.push(`profissional_id = $${valores.length}`);
+  }
+  if (dados.ativo !== undefined) {
+    valores.push(dados.ativo);
+    campos.push(`ativo = $${valores.length}`);
+    precisaInvalidarToken = true;
   }
 
   if (precisaInvalidarToken) {
@@ -246,48 +279,53 @@ export async function atualizarFuncionarioComoGerente(
     return buscarFuncionarioPorId(id);
   }
 
-  valores.push(id);
-  try {
-    const { rows } = await pool.query(
-      `UPDATE usuarios_admin SET ${campos.join(', ')} WHERE id = $${valores.length}
-       RETURNING ${COLUNAS_SEGURAS}`,
-      valores,
-    );
-    if (rows.length === 0) {
-      throw new AppError('Funcionário não encontrado', 404);
+  const precisaValidarUltimoGerente = dados.role === 'funcionario' || dados.ativo === false;
+
+  return withTransaction(async (client) => {
+    if (precisaValidarUltimoGerente) {
+      await client.query('SELECT pg_advisory_xact_lock($1, 1)', [NAMESPACE_LOCK_GERENTES]);
+      const { rows: alvo } = await client.query(
+        `SELECT role, ativo FROM usuarios_admin WHERE id = $1`,
+        [id],
+      );
+      if (alvo.length === 0) {
+        throw new AppError('Funcionário não encontrado', 404);
+      }
+      if (alvo[0].role === 'gerente' && alvo[0].ativo) {
+        const restantes = await contarGerentesAtivos(client, id);
+        if (restantes === 0) {
+          throw new AppError('Precisa existir pelo menos um gerente ativo');
+        }
+      }
     }
-    return rows[0];
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
-      throw new AppError('Já existe um funcionário com esse e-mail');
+
+    const params = [...valores, id];
+    try {
+      const { rows } = await client.query(
+        `UPDATE usuarios_admin SET ${campos.join(', ')} WHERE id = $${params.length}
+         RETURNING ${COLUNAS_SEGURAS}`,
+        params,
+      );
+      if (rows.length === 0) {
+        throw new AppError('Funcionário não encontrado', 404);
+      }
+      return rows[0];
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      const codigo = obterCodigoErroPg(error);
+      if (codigo === '23505') {
+        throw new AppError('Já existe um funcionário com esse e-mail');
+      }
+      if (codigo === '23503') {
+        throw new AppError('Profissional não encontrado', 404);
+      }
+      throw error;
     }
-    throw error;
-  }
+  });
 }
 
 export async function definirAtivo(id: number, idDoGerenteLogado: number, ativo: boolean) {
-  if (!ativo && id === idDoGerenteLogado) {
-    throw new AppError('Você não pode desativar a si mesmo');
-  }
-
-  if (!ativo) {
-    const restantes = await contarGerentesAtivos(id);
-    const { rows: alvo } = await pool.query(`SELECT role FROM usuarios_admin WHERE id = $1`, [id]);
-    if (alvo[0]?.role === 'gerente' && restantes === 0) {
-      throw new AppError('Precisa existir pelo menos um gerente ativo');
-    }
-  }
-
-  const { rows } = await pool.query(
-    `UPDATE usuarios_admin SET ativo = $1, versao_token = versao_token + 1 WHERE id = $2
-     RETURNING ${COLUNAS_SEGURAS}`,
-    [ativo, id],
-  );
-  if (rows.length === 0) {
-    throw new AppError('Funcionário não encontrado', 404);
-  }
-  return rows[0];
+  return atualizarFuncionarioComoGerente(id, idDoGerenteLogado, { ativo });
 }
 
 export async function excluirFuncionarioPorId(id: number, idDoGerenteLogado: number) {
@@ -295,32 +333,39 @@ export async function excluirFuncionarioPorId(id: number, idDoGerenteLogado: num
     throw new AppError('Você não pode excluir a si mesmo');
   }
 
-  const { rows: alvo } = await pool.query(`SELECT role FROM usuarios_admin WHERE id = $1`, [id]);
-  if (alvo.length === 0) {
-    throw new AppError('Funcionário não encontrado', 404);
-  }
-
-  if (alvo[0].role === 'gerente') {
-    const restantes = await contarGerentesAtivos(id);
-    if (restantes === 0) {
-      throw new AppError('Precisa existir pelo menos um gerente ativo');
+  await withTransaction(async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock($1, 1)', [NAMESPACE_LOCK_GERENTES]);
+    const { rows: alvo } = await client.query(
+      `SELECT role, ativo FROM usuarios_admin WHERE id = $1`,
+      [id],
+    );
+    if (alvo.length === 0) {
+      throw new AppError('Funcionário não encontrado', 404);
     }
-  }
 
-  await pool.query(`DELETE FROM usuarios_admin WHERE id = $1`, [id]);
+    if (alvo[0].role === 'gerente' && alvo[0].ativo) {
+      const restantes = await contarGerentesAtivos(client, id);
+      if (restantes === 0) {
+        throw new AppError('Precisa existir pelo menos um gerente ativo');
+      }
+    }
+
+    await client.query(`DELETE FROM usuarios_admin WHERE id = $1`, [id]);
+  });
 }
 
 export async function atualizarTelefoneNotificacao(
   email: string,
   telefoneNotificacao: string | null,
 ): Promise<UsuarioAdmin> {
+  const emailNormalizado = normalizarEmail(email);
   const telefoneNormalizado = normalizarTelefoneNotificacaoOpcional(telefoneNotificacao);
   const { rows } = await pool.query(
     `UPDATE usuarios_admin
      SET telefone_notificacao = $1
-     WHERE email = $2
+     WHERE LOWER(email) = $2
      RETURNING id, email, role, telefone_notificacao, criado_em`,
-    [telefoneNormalizado, email],
+    [telefoneNormalizado, emailNormalizado],
   );
 
   if (rows.length === 0) {

@@ -88,4 +88,21 @@ describe('cacheApi em memória (segurança e SWR)', () => {
     expect(obterDoCache('/api/dashboard')).toBeUndefined();
     expect(obterDoCache('/api/servicos')).toBeUndefined();
   });
+
+  test('impede que GET iniciado antes de uma mutação sobrescreva o cache ao resolver depois', async () => {
+    let resolverGetAntigo!: (v: unknown) => void;
+    const getAntigo = executarGetDeduplicado(
+      '/api/agendamentos',
+      () =>
+        new Promise((resolve) => {
+          resolverGetAntigo = resolve;
+        }),
+    );
+
+    invalidarCachePorMutacao('/api/agendamentos/1/confirmar');
+    resolverGetAntigo([{ id: 1, status: 'agendado' }]);
+    await getAntigo;
+
+    expect(obterDoCache('/api/agendamentos')).toBeUndefined();
+  });
 });

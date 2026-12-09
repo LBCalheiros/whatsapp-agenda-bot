@@ -9,6 +9,8 @@ import {
 import { verificarAssinaturaWebhook } from '@/infra/assinaturaWebhook';
 import { compararSegredoSeguro } from '@/infra/seguranca';
 
+export const maxDuration = 60;
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const mode = searchParams.get('hub.mode');
@@ -98,10 +100,20 @@ export async function POST(request: Request) {
   };
 
   try {
-    body = JSON.parse(payload);
+    const parsed = JSON.parse(payload);
+    if (!parsed || typeof parsed !== 'object') {
+      logger.warn('Webhook recebeu JSON não-objeto');
+      return Response.json({ ok: false }, { status: 400 });
+    }
+    body = parsed;
   } catch (error) {
     logger.warn({ error }, 'Webhook recebeu JSON inválido');
     return Response.json({ ok: false }, { status: 400 });
+  }
+
+  function mascararTelefone(telefone: string): string {
+    if (telefone.length <= 4) return '****';
+    return `${'*'.repeat(telefone.length - 4)}${telefone.slice(-4)}`;
   }
 
   let quantidadeMensagens = 0;
@@ -121,18 +133,27 @@ export async function POST(request: Request) {
       const falhas = statuses.filter((status) => status.status === 'failed');
 
       if (falhas.length > 0) {
-        logger.error({ falhas }, 'Falha de entrega reportada pela Meta');
+        logger.error(
+          {
+            falhas: falhas.map((f) => ({
+              ...f,
+              recipient_id: f.recipient_id ? mascararTelefone(f.recipient_id) : undefined,
+            })),
+          },
+          'Falha de entrega reportada pela Meta',
+        );
       }
 
       for (const message of value.messages ?? []) {
         quantidadeMensagens++;
 
         const numeroCliente = message.from;
+        const numeroMascarado = mascararTelefone(numeroCliente);
         const messageId = message.id;
 
         logger.info(
           {
-            numeroCliente,
+            numeroCliente: numeroMascarado,
             ...resumirMensagem(message),
           },
           'Mensagem recebida do WhatsApp',
@@ -140,7 +161,7 @@ export async function POST(request: Request) {
 
         if (!messageId) {
           logger.warn(
-            { numeroCliente },
+            { numeroCliente: numeroMascarado },
             'Mensagem sem message.id — processando sem checagem de duplicidade',
           );
 
@@ -148,7 +169,7 @@ export async function POST(request: Request) {
             await processarConteudo(numeroCliente, message);
           } catch (error) {
             logger.error(
-              { error, numeroCliente },
+              { error, numeroCliente: numeroMascarado },
               'Erro ao processar webhook do WhatsApp (sem message.id)',
             );
 

@@ -339,6 +339,9 @@ export default function DisponibilidadePage() {
       : null;
 
   const query = profissionalSelecionadoId ? `&profissionalId=${profissionalSelecionadoId}` : '';
+  const queryIsolada = profissionalSelecionadoId
+    ? `?profissionalId=${profissionalSelecionadoId}`
+    : '';
 
   const regrasEstado = useApiPolling<Regra[]>(
     `/api/disponibilidade/regras?_r=${refreshKey}${query}`,
@@ -359,19 +362,32 @@ export default function DisponibilidadePage() {
     horarioFim: string;
     intervaloMinutos: number;
   }) {
-    await apiFetch('/api/disponibilidade/regras', {
-      method: 'PUT',
-      body: JSON.stringify({
-        ...dados,
-        ...(profissionalSelecionadoId ? { profissionalId: profissionalSelecionadoId } : {}),
-      }),
-    });
-    forcarAtualizacao();
+    setErroBloqueio(null);
+    try {
+      await apiFetch('/api/disponibilidade/regras', {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...dados,
+          ...(profissionalSelecionadoId ? { profissionalId: profissionalSelecionadoId } : {}),
+        }),
+      });
+      forcarAtualizacao();
+    } catch (error) {
+      setErroBloqueio(error instanceof ApiError ? error.message : 'Erro ao salvar expediente');
+      throw error;
+    }
   }
 
   async function removerRegra(diaSemana: number) {
-    await apiFetch(`/api/disponibilidade/regras/${diaSemana}${query}`, { method: 'DELETE' });
-    forcarAtualizacao();
+    setErroBloqueio(null);
+    try {
+      await apiFetch(`/api/disponibilidade/regras/${diaSemana}${queryIsolada}`, {
+        method: 'DELETE',
+      });
+      forcarAtualizacao();
+    } catch (error) {
+      setErroBloqueio(error instanceof ApiError ? error.message : 'Erro ao fechar dia');
+    }
   }
 
   async function criarBloqueio(evento: FormEvent) {
@@ -399,8 +415,15 @@ export default function DisponibilidadePage() {
 
   async function removerBloqueio(id: number) {
     if (!confirm('Remover este bloqueio?')) return;
-    await apiFetch(`/api/disponibilidade/bloqueios/${id}`, { method: 'DELETE' });
-    forcarAtualizacao();
+    setErroBloqueio(null);
+    try {
+      await apiFetch(`/api/disponibilidade/bloqueios/${id}${queryIsolada}`, {
+        method: 'DELETE',
+      });
+      forcarAtualizacao();
+    } catch (error) {
+      setErroBloqueio(error instanceof ApiError ? error.message : 'Erro ao remover bloqueio');
+    }
   }
 
   return (

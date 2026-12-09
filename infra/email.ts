@@ -4,6 +4,17 @@ import { logger } from '@/infra/logger';
 
 export const REMETENTE_PADRAO = 'Agenda Bot <onboarding@resend.dev>';
 const TENTATIVAS_PADRAO = 3;
+const TIMEOUT_EMAIL_MS = 10_000;
+
+let clienteResendCache: { apiKey: string; instancia: Resend } | null = null;
+
+function obterClienteResend(): Resend {
+  const apiKey = obterApiKey();
+  if (!clienteResendCache || clienteResendCache.apiKey !== apiKey) {
+    clienteResendCache = { apiKey, instancia: new Resend(apiKey) };
+  }
+  return clienteResendCache.instancia;
+}
 
 function obterApiKey(): string {
   const apiKey = process.env.RESEND_API_KEY?.trim();
@@ -14,7 +25,12 @@ function obterApiKey(): string {
 }
 
 export function obterRemetenteEmail(): string {
-  return process.env.EMAIL_FROM?.trim() || REMETENTE_PADRAO;
+  const configurado = process.env.EMAIL_FROM?.trim();
+  if (configurado) return configurado;
+  if (process.env.NODE_ENV === 'production') {
+    throw new AppError('EMAIL_FROM não configurado em produção', 500);
+  }
+  return REMETENTE_PADRAO;
 }
 
 function ehErroTransitorioResend(error: { statusCode?: number | null; name?: string }): boolean {
@@ -55,24 +71,34 @@ export async function enviarEmail(
   input: InputEnviarEmail,
   tentativas = TENTATIVAS_PADRAO,
 ): Promise<{ id: string }> {
-  const resend = new Resend(obterApiKey());
+  const resend = obterClienteResend();
   const from = obterRemetenteEmail();
 
   let ultimoErro: unknown;
 
   for (let tentativa = 1; tentativa <= tentativas; tentativa++) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const { data, error, headers } = await resend.emails.send(
-        {
-          from,
-          to: input.para,
-          subject: input.assunto,
-          html: input.html,
-          ...(input.texto ? { text: input.texto } : {}),
-          ...(input.replyTo ? { replyTo: input.replyTo } : {}),
-        },
-        input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : undefined,
-      );
+      const resposta = await Promise.race([
+        resend.emails.send(
+          {
+            from,
+            to: input.para,
+            subject: input.assunto,
+            html: input.html,
+            ...(input.texto ? { text: input.texto } : {}),
+            ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+          },
+          input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : undefined,
+        ),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new AppError('Tempo esgotado ao enviar e-mail via Resend', 504)),
+            TIMEOUT_EMAIL_MS,
+          );
+        }),
+      ]);
+      const { data, error, headers } = resposta;
 
       if (!error && data?.id) {
         logger.info({ emailId: data.id }, 'E-mail enviado via Resend');
@@ -90,9 +116,7 @@ export async function enviarEmail(
           { erro: erroResend.name, statusCode: erroResend.statusCode },
           'Erro permanente retornado pelo Resend ao enviar e-mail',
         );
-        const statusHttp =
-          erroResend.statusCode === 401 || erroResend.statusCode === 403 ? 401 : 502;
-        throw new AppError(erroResend.message || 'Erro ao enviar e-mail', statusHttp);
+        throw new AppError(erroResend.message || 'Erro ao enviar e-mail', 502);
       }
 
       ultimoErro = erroResend;
@@ -118,6 +142,8 @@ export async function enviarEmail(
         );
         await new Promise((resolve) => setTimeout(resolve, esperaMs));
       }
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

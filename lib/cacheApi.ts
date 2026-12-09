@@ -121,6 +121,16 @@ export function invalidarCachePorMutacao(caminhoMutado: string) {
   const prefixos = prefixosRelacionados(base);
   const chavesAfetadas = new Set<string>();
 
+  // Avança a geração e descarta requisições em andamento dos prefixos afetados
+  // para impedir que um GET iniciado antes da mutação sobrescreva o estado novo.
+  geracaoCache += 1;
+
+  for (const chave of requisicoesEmAndamento.keys()) {
+    if (prefixos.some((prefixo) => chave.startsWith(prefixo))) {
+      requisicoesEmAndamento.delete(chave);
+    }
+  }
+
   for (const chave of entradas.keys()) {
     if (prefixos.some((prefixo) => chave.startsWith(prefixo))) {
       entradas.delete(chave);

@@ -56,6 +56,12 @@ export async function criarAgendamento(input: {
   const { clienteId, profissionalId, servicoId, dataHora } = input;
 
   return comLockDeProfissional(profissionalId, async () => {
+    const profissional = await buscarProfissionalPorId(profissionalId);
+
+    if (!profissional.ativo) {
+      throw new AppError('Esse profissional está desativado');
+    }
+
     const atende = await profissionalAtendeServico(profissionalId, servicoId);
 
     if (!atende) {
@@ -87,6 +93,7 @@ export async function criarAgendamento(input: {
     const preco = servicos[0].preco;
 
     await validarHorarioDisponivel(profissionalId, dataHora, duracaoMinutos);
+    await validarConflitoDeHorarioCliente(clienteId, 0, dataHora, duracaoMinutos, true);
 
     try {
       const { rows } = await pool.query(
@@ -134,27 +141,29 @@ export async function criarAgendamentoManual(input: {
     throw new AppError('O horário do agendamento precisa estar no futuro');
   }
 
-  const servico = await buscarServicoPorId(servicoId);
-
-  if (!servico.ativo) {
-    throw new AppError('Esse serviço está desativado');
-  }
-
-  const profissional = await buscarProfissionalPorId(profissionalId);
-
-  if (!profissional.ativo) {
-    throw new AppError('Esse profissional está desativado');
-  }
-
-  if (!(await profissionalAtendeServico(profissionalId, servicoId))) {
-    throw new AppError('Esse profissional não atende esse serviço');
-  }
-
   return comLockDeProfissional(profissionalId, async () => {
+    const servico = await buscarServicoPorId(servicoId);
+
+    if (!servico.ativo) {
+      throw new AppError('Esse serviço está desativado');
+    }
+
+    const profissional = await buscarProfissionalPorId(profissionalId);
+
+    if (!profissional.ativo) {
+      throw new AppError('Esse profissional está desativado');
+    }
+
+    if (!(await profissionalAtendeServico(profissionalId, servicoId))) {
+      throw new AppError('Esse profissional não atende esse serviço');
+    }
+
     await validarConflitoDeHorario(profissionalId, 0, dataHora, servico.duracao_minutos);
 
     // só aqui, com tudo validado, para não deixar cliente órfão por causa de erro de regra
     const cliente = await buscarOuCriarClienteManual(telefone, nomeCliente);
+
+    await validarConflitoDeHorarioCliente(cliente.id, 0, dataHora, servico.duracao_minutos, false);
 
     try {
       const { rows } = await pool.query(
@@ -218,8 +227,11 @@ export async function listarAgendamentos(filtros: {
   }
 
   if (filtros.buscaCliente) {
-    valores.push(`%${filtros.buscaCliente}%`);
-    condicoes.push(`(c.nome ILIKE $${valores.length} OR c.telefone ILIKE $${valores.length})`);
+    const buscaEscapada = filtros.buscaCliente.replace(/[%_\\]/g, '\\$&');
+    valores.push(`%${buscaEscapada}%`);
+    condicoes.push(
+      `(c.nome ILIKE $${valores.length} ESCAPE '\\' OR c.telefone ILIKE $${valores.length} ESCAPE '\\')`,
+    );
   }
 
   if (filtros.status) {
@@ -503,17 +515,17 @@ export async function alterarServicoDoAgendamento(
       return agendamento;
     }
 
-    const servico = await buscarServicoPorId(novoServicoId);
-
-    if (!servico.ativo) {
-      throw new AppError('Esse serviço está desativado');
-    }
-
-    if (!(await profissionalAtendeServico(agendamento.profissional_id, novoServicoId))) {
-      throw new AppError('Esse profissional não atende esse serviço');
-    }
-
     return comLockDeProfissional(agendamento.profissional_id, async () => {
+      const servico = await buscarServicoPorId(novoServicoId);
+
+      if (!servico.ativo) {
+        throw new AppError('Esse serviço está desativado');
+      }
+
+      if (!(await profissionalAtendeServico(agendamento.profissional_id, novoServicoId))) {
+        throw new AppError('Esse profissional não atende esse serviço');
+      }
+
       try {
         await validarConflitoDeHorario(
           agendamento.profissional_id,
@@ -530,19 +542,28 @@ export async function alterarServicoDoAgendamento(
         throw error;
       }
 
-      const { rows } = await pool.query(
-        `UPDATE agendamentos
-         SET servico_id = $1, duracao_minutos = $2, preco = $3
-         WHERE id = $4 AND status = 'agendado'
-         RETURNING *`,
-        [servico.id, servico.duracao_minutos, servico.preco, agendamentoId],
-      );
+      return withTransaction(async (client) => {
+        const { rows } = await client.query(
+          `UPDATE agendamentos
+           SET servico_id = $1, duracao_minutos = $2, preco = $3
+           WHERE id = $4 AND status = 'agendado'
+           RETURNING *`,
+          [servico.id, servico.duracao_minutos, servico.preco, agendamentoId],
+        );
 
-      if (rows.length === 0) {
-        throw new AppError('Agendamento foi alterado por outra operação');
-      }
+        if (rows.length === 0) {
+          throw new AppError('Agendamento foi alterado por outra operação');
+        }
 
-      return rows[0] as Agendamento;
+        await registrarHistoricoNaTransacao(
+          client,
+          agendamentoId,
+          agendamento.status,
+          agendamento.status,
+        );
+
+        return rows[0] as Agendamento;
+      });
     });
   });
 }
@@ -702,7 +723,46 @@ async function validarConflitoDeHorario(
   }
 }
 
+async function validarConflitoDeHorarioCliente(
+  clienteId: number,
+  agendamentoId: number,
+  novaDataHora: Date,
+  duracaoMinutos: number,
+  ehCliente: boolean,
+) {
+  const { rows } = await pool.query(
+    `SELECT 1
+     FROM agendamentos a
+     WHERE a.cliente_id = $1
+       AND a.id <> $2
+       AND a.status IN ('agendado', 'confirmado')
+       AND a.data_hora <
+           $3::timestamptz + make_interval(mins => $4::integer)
+       AND a.data_hora +
+           make_interval(mins => a.duracao_minutos) > $3::timestamptz
+     LIMIT 1`,
+    [clienteId, agendamentoId, novaDataHora, duracaoMinutos],
+  );
+
+  if (rows.length > 0) {
+    throw new AppError(
+      ehCliente
+        ? 'Você já possui um agendamento nesse horário'
+        : 'Esse cliente já possui um agendamento nesse horário',
+      409,
+    );
+  }
+}
+
 export async function reagendarComoAdmin(agendamentoId: number, novaDataHora: Date) {
+  if (Number.isNaN(novaDataHora.getTime())) {
+    throw new AppError('Data e hora inválidas');
+  }
+
+  if (novaDataHora.getTime() <= Date.now()) {
+    throw new AppError('O horário do agendamento precisa estar no futuro');
+  }
+
   return comLockDeAgendamento(agendamentoId, async () => {
     const agendamento = await buscarPorId(agendamentoId);
 
@@ -716,6 +776,13 @@ export async function reagendarComoAdmin(agendamentoId: number, novaDataHora: Da
         agendamentoId,
         novaDataHora,
         agendamento.duracao_minutos,
+      );
+      await validarConflitoDeHorarioCliente(
+        agendamento.cliente_id,
+        agendamentoId,
+        novaDataHora,
+        agendamento.duracao_minutos,
+        false,
       );
 
       return withTransaction(async (client) => {
@@ -734,7 +801,7 @@ export async function reagendarComoAdmin(agendamentoId: number, novaDataHora: Da
           }
         } catch (error) {
           if (ehViolacaoDeUnicidade(error, INDICE_CLIENTE_HORARIO)) {
-            throw new AppError('Você já possui outro agendamento nesse horário', 409);
+            throw new AppError('Esse cliente já possui outro agendamento nesse horário', 409);
           }
           if (ehViolacaoDeUnicidade(error)) {
             throw new AppError(
