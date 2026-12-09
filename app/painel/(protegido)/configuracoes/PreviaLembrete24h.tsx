@@ -34,8 +34,10 @@ function IconeResposta() {
 }
 
 export function PreviaLembrete24h({ nomeRemetente }: { nomeRemetente: string }) {
+  const [tipoServico, setTipoServico] = useState('');
   const [opcaoSelecionada, setOpcaoSelecionada] = useState<OpcaoSimulada>(null);
   const remetenteExibido = nomeRemetente.trim() || 'Sua empresa';
+  const servicoExibido = tipoServico.trim();
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -62,6 +64,21 @@ export function PreviaLembrete24h({ nomeRemetente }: { nomeRemetente: string }) 
             Limpar simulação
           </button>
         )}
+      </div>
+
+      <div className="flex flex-col gap-1.5 sm:max-w-sm">
+        <label htmlFor="previa_tipo_servico" className="text-xs font-medium text-tinta-secundaria">
+          Tipo de serviço (prévia)
+        </label>
+        <input
+          id="previa_tipo_servico"
+          type="text"
+          value={tipoServico}
+          onChange={(evento) => setTipoServico(evento.target.value)}
+          maxLength={80}
+          placeholder="Ex: Corte de cabelo, Consulta, Manicure…"
+          className="campo-base w-full"
+        />
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-borda">
@@ -100,7 +117,15 @@ export function PreviaLembrete24h({ nomeRemetente }: { nomeRemetente: string }) 
             <div className="overflow-hidden rounded-2xl rounded-tl-xs border border-[var(--wa-bubble-border)] bg-[var(--wa-bubble-bg)] shadow-[var(--wa-bubble-shadow)]">
               <div className="px-3.5 pt-3 pb-2.5">
                 <p className="whitespace-pre-wrap text-[14.5px] leading-[1.48] text-[var(--wa-bubble-ink)]">
-                  Lembrete: você tem Corte agendado para 15/12 às 14:00.
+                  Lembrete: você tem{' '}
+                  {servicoExibido ? (
+                    <span className="font-medium">{servicoExibido}</span>
+                  ) : (
+                    <span className="rounded bg-[var(--wa-editable-bg)] px-1 py-0.5 text-[var(--wa-accent)]">
+                      [tipo de serviço]
+                    </span>
+                  )}{' '}
+                  agendado para 15/12 às 14:00.
                 </p>
                 <div className="mt-1.5 flex items-center justify-end">
                   <span className="font-mono text-[11px] text-[var(--wa-bubble-meta)] tabular-nums">
