@@ -2,6 +2,8 @@ import { Pool, PoolClient } from 'pg';
 
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
+  max: Number(process.env.PG_POOL_MAX ?? 20),
+  connectionTimeoutMillis: Number(process.env.PG_CONNECTION_TIMEOUT_MS ?? 10_000),
 });
 
 // Roda várias queries como uma unidade atômica: se `fn` lançar em qualquer

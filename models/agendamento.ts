@@ -37,8 +37,14 @@ export function dentroDoPrazoDeAlteracaoDoCliente(dataHora: Date): boolean {
 
 export const DIAS_HISTORICO = 30;
 
-function ehViolacaoDeUnicidade(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
+const INDICE_CLIENTE_HORARIO = 'agendamentos_cliente_horario_ativo_unique';
+
+function ehViolacaoDeUnicidade(error: unknown, constraint?: string): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== '23505') {
+    return false;
+  }
+  if (!constraint) return true;
+  return 'constraint' in error && error.constraint === constraint;
 }
 
 export async function criarAgendamento(input: {
@@ -93,6 +99,9 @@ export async function criarAgendamento(input: {
 
       return rows[0] as Agendamento;
     } catch (error) {
+      if (ehViolacaoDeUnicidade(error, INDICE_CLIENTE_HORARIO)) {
+        throw new AppError('Você já possui um agendamento nesse horário', 409);
+      }
       if (ehViolacaoDeUnicidade(error)) {
         throw new AppError('Esse horário acabou de ser ocupado, escolha outro');
       }
@@ -166,6 +175,9 @@ export async function criarAgendamentoManual(input: {
 
       return rows[0] as Agendamento;
     } catch (error) {
+      if (ehViolacaoDeUnicidade(error, INDICE_CLIENTE_HORARIO)) {
+        throw new AppError('Esse cliente já possui um agendamento nesse horário', 409);
+      }
       if (ehViolacaoDeUnicidade(error)) {
         throw new AppError('Já existe um agendamento nesse exato horário para esse profissional');
       }
@@ -640,6 +652,9 @@ export async function reagendarAgendamento(agendamentoId: number, novaDataHora: 
             throw new AppError('Agendamento foi alterado por outra operação');
           }
         } catch (error) {
+          if (ehViolacaoDeUnicidade(error, INDICE_CLIENTE_HORARIO)) {
+            throw new AppError('Você já possui outro agendamento nesse horário', 409);
+          }
           if (ehViolacaoDeUnicidade(error)) {
             throw new AppError(
               'Já existe um agendamento nesse exato horário para esse profissional',
@@ -718,6 +733,9 @@ export async function reagendarComoAdmin(agendamentoId: number, novaDataHora: Da
             throw new AppError('Agendamento foi alterado por outra operação');
           }
         } catch (error) {
+          if (ehViolacaoDeUnicidade(error, INDICE_CLIENTE_HORARIO)) {
+            throw new AppError('Você já possui outro agendamento nesse horário', 409);
+          }
           if (ehViolacaoDeUnicidade(error)) {
             throw new AppError(
               'Já existe um agendamento nesse exato horário para esse profissional',

@@ -4,6 +4,7 @@ import { enviarMensagemTemplateComBotoes } from '@/infra/whatsapp';
 import { formatarDataHora, inicioDoDiaBRT, fimDoDiaBRT } from '@/infra/data';
 import { comLockDeAgendamento } from '@/infra/lockAgendamento';
 import { compararSegredoSeguro } from '@/infra/seguranca';
+import { limparMensagensAntigas } from '@/infra/idempotenciaWebhook';
 
 const NOME_TEMPLATE_LEMBRETE = 'lembrete_agendamento_24h';
 const IDIOMA_TEMPLATE = 'pt_BR';
@@ -23,16 +24,29 @@ export async function GET(request: Request) {
   const inicioDia = inicioDoDiaBRT(amanha);
   const fimDia = fimDoDiaBRT(amanha);
 
-  const { rows: agendamentos } = await pool.query(
-    `SELECT a.id, a.data_hora, c.telefone, s.nome AS servico_nome
-     FROM agendamentos a
-     JOIN clientes c ON c.id = a.cliente_id
-     JOIN servicos s ON s.id = a.servico_id
-     WHERE a.status IN ('agendado', 'confirmado')
-       AND a.lembrete_enviado = false
-       AND a.data_hora BETWEEN $1 AND $2`,
-    [inicioDia, fimDia],
-  );
+  let agendamentos: Array<{
+    id: number;
+    data_hora: string;
+    telefone: string;
+    servico_nome: string;
+  }>;
+  try {
+    const resultado = await pool.query(
+      `SELECT a.id, a.data_hora, c.telefone, s.nome AS servico_nome
+       FROM agendamentos a
+       JOIN clientes c ON c.id = a.cliente_id
+       JOIN servicos s ON s.id = a.servico_id
+       WHERE a.status IN ('agendado', 'confirmado')
+         AND a.lembrete_enviado = false
+         AND a.data_hora BETWEEN $1 AND $2
+       ORDER BY a.data_hora ASC, a.id ASC`,
+      [inicioDia, fimDia],
+    );
+    agendamentos = resultado.rows;
+  } catch (error) {
+    logger.error({ error }, 'Falha ao consultar agendamentos elegíveis no cron de lembretes');
+    return Response.json({ ok: false, error: 'Erro interno' }, { status: 500 });
+  }
 
   let enviados = 0;
   let falhas = 0;
@@ -44,6 +58,7 @@ export async function GET(request: Request) {
           `SELECT
            a.id,
            a.data_hora,
+           a.status,
            a.lembrete_enviado,
            c.telefone,
            s.nome AS servico_nome
@@ -55,12 +70,20 @@ export async function GET(request: Request) {
         );
 
         const atual = rows[0];
+        const dataHoraAtual = atual ? new Date(atual.data_hora) : null;
+        const elegivel =
+          atual &&
+          !atual.lembrete_enviado &&
+          (atual.status === 'agendado' || atual.status === 'confirmado') &&
+          dataHoraAtual !== null &&
+          dataHoraAtual >= inicioDia &&
+          dataHoraAtual <= fimDia;
 
-        if (!atual || atual.lembrete_enviado) {
+        if (!elegivel) {
           return;
         }
 
-        await enviarMensagemTemplateComBotoes({
+        const respostaMeta = await enviarMensagemTemplateComBotoes({
           telefone: atual.telefone,
           nomeTemplate: NOME_TEMPLATE_LEMBRETE,
           idiomaCodigo: IDIOMA_TEMPLATE,
@@ -68,14 +91,25 @@ export async function GET(request: Request) {
           payloadsBotoes: [`lembrete_remarcar_${atual.id}`, `lembrete_cancelar_${atual.id}`],
         });
 
-        await pool.query(
-          `UPDATE agendamentos
-         SET lembrete_enviado = true
-         WHERE id = $1
-           AND lembrete_enviado = false`,
-          [atual.id],
-        );
+        const wamid = respostaMeta?.messages?.[0]?.id;
 
+        try {
+          await pool.query(
+            `UPDATE agendamentos
+           SET lembrete_enviado = true
+           WHERE id = $1
+             AND lembrete_enviado = false`,
+            [atual.id],
+          );
+        } catch (erroUpdate) {
+          logger.error(
+            { agendamentoId: atual.id, wamid, error: erroUpdate },
+            'Lembrete enviado pela Meta, mas falhou ao marcar lembrete_enviado no banco',
+          );
+          throw erroUpdate;
+        }
+
+        logger.info({ agendamentoId: atual.id, wamid }, 'Lembrete de 24h enviado');
         enviados++;
       });
     } catch (error) {
@@ -85,8 +119,21 @@ export async function GET(request: Request) {
     }
   }
 
+  let mensagensAntigasRemovidas = 0;
+  try {
+    mensagensAntigasRemovidas = await limparMensagensAntigas(30);
+    if (mensagensAntigasRemovidas > 0) {
+      logger.info(
+        { mensagensAntigasRemovidas },
+        'Limpeza de mensagens antigas de idempotência concluída',
+      );
+    }
+  } catch (error) {
+    logger.error({ error }, 'Falha ao limpar mensagens antigas de idempotência do webhook');
+  }
+
   logger.info(
-    { total: agendamentos.length, enviados, falhas },
+    { total: agendamentos.length, enviados, falhas, mensagensAntigasRemovidas },
     'Cron de lembretes de 24h concluído',
   );
 
