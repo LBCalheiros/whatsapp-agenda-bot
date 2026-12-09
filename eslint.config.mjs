@@ -9,6 +9,7 @@ const eslintConfig = defineConfig([
   prettierConfig,
   globalIgnores([
     '.next/**',
+    '.agents/**',
     'out/**',
     'build/**',
     'next-env.d.ts',
