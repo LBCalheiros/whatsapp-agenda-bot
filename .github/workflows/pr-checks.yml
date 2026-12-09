@@ -1,0 +1,44 @@
+name: Proteção de PR (ESLint, Prettier e TypeScript)
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  qualidade:
+    name: ESLint, Prettier e TypeScript
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Verificar ESLint
+        run: npx eslint
+
+      - name: Verificar Prettier
+        run: npx prettier --check .
+
+      - name: Gerar tipos do Next.js
+        run: npx next typegen
+
+      - name: Verificar tipos TypeScript
+        run: npx tsc --noEmit
