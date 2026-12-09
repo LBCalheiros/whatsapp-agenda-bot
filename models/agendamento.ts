@@ -579,6 +579,25 @@ export async function reagendarAgendamento(agendamentoId: number, novaDataHora: 
 
     const duracaoMinutos = agendamento.duracao_minutos;
 
+    const { rows: limites } = await pool.query(
+      `SELECT MIN(p.antecedencia_minima_horas)::int AS minima
+       FROM profissionais p
+       JOIN profissional_servicos ps ON ps.profissional_id = p.id
+       WHERE ps.servico_id = $1 AND p.ativo = true`,
+      [agendamento.servico_id],
+    );
+    const menorAntecedencia = limites[0]?.minima;
+
+    if (menorAntecedencia !== null && menorAntecedencia !== undefined) {
+      const horasAteNovoAgendamento = (novaDataHora.getTime() - Date.now()) / (1000 * 60 * 60);
+
+      if (horasAteNovoAgendamento < menorAntecedencia) {
+        throw new AppError(
+          `Reagendamentos precisam ser feitos com pelo menos ${menorAntecedencia}h de antecedência`,
+        );
+      }
+    }
+
     const profissionalId = await obterProfissionalDisponivel(
       agendamento.servico_id,
       novaDataHora,
@@ -593,8 +612,6 @@ export async function reagendarAgendamento(agendamentoId: number, novaDataHora: 
         throw new AppError('Esse profissional não atende esse serviço');
       }
 
-      await validarHorarioDisponivel(profissionalId, novaDataHora, duracaoMinutos, agendamentoId);
-
       const antecedenciaMinimaHoras = await buscarAntecedenciaMinima(profissionalId);
 
       const horasAteNovoAgendamento = (novaDataHora.getTime() - Date.now()) / (1000 * 60 * 60);
@@ -604,6 +621,8 @@ export async function reagendarAgendamento(agendamentoId: number, novaDataHora: 
           `Reagendamentos precisam ser feitos com pelo menos ${antecedenciaMinimaHoras}h de antecedência`,
         );
       }
+
+      await validarHorarioDisponivel(profissionalId, novaDataHora, duracaoMinutos, agendamentoId);
 
       return withTransaction(async (client) => {
         try {
