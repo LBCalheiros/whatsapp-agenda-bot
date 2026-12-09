@@ -8,18 +8,19 @@ import {
   registrarFalhaLogin,
   verificarRateLimitLogin,
 } from '@/infra/rateLimitLogin';
-import { solicitarRecuperacaoPorWhatsapp } from '@/models/recuperacaoSenha';
+import { solicitarRecuperacaoSenha } from '@/models/recuperacaoSenha';
 
 const LIMITE_SOLICITACOES_RECUPERACAO = 5;
 
 const schemaSolicitar = z.object({
   email: z.string().trim().email('Informe um e-mail válido').max(254),
+  canal: z.enum(['email', 'whatsapp']).default('email'),
 });
 
 export async function POST(request: Request) {
   try {
     const body = await lerJsonRequisicao(request);
-    const { email } = validar(schemaSolicitar, body);
+    const { email, canal } = validar(schemaSolicitar, body);
 
     const ip = extrairIpRequisicao(request);
     const chaves = [
@@ -40,12 +41,16 @@ export async function POST(request: Request) {
     }
 
     await registrarFalhaLogin(chaves);
-    await solicitarRecuperacaoPorWhatsapp(email);
+    await solicitarRecuperacaoSenha(email, canal);
+
+    const mensagem =
+      canal === 'email'
+        ? 'Se o e-mail estiver cadastrado, você receberá um código de verificação.'
+        : 'Se o e-mail estiver cadastrado com um WhatsApp ativo, você receberá um código de verificação.';
 
     return NextResponse.json({
       ok: true,
-      mensagem:
-        'Se o e-mail estiver cadastrado com um WhatsApp ativo, você receberá um código de verificação.',
+      mensagem,
     });
   } catch (error) {
     if (error instanceof AppError) {

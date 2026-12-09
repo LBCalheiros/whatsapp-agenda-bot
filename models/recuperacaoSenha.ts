@@ -6,6 +6,9 @@ import { compararSegredoSeguro } from '@/infra/seguranca';
 import { gerarHashSenha } from '@/infra/senha';
 import { normalizarTelefone } from '@/infra/telefone';
 import { enviarMensagemTemplateAutenticacao } from '@/infra/whatsapp';
+import { enviarEmailRecuperacaoSenha } from '@/infra/email';
+
+export type CanalRecuperacao = 'email' | 'whatsapp';
 
 export const VALIDADE_CODIGO_MINUTOS = 10;
 export const MAX_TENTATIVAS_CODIGO = 5;
@@ -26,28 +29,38 @@ function gerarHashCodigo(usuarioId: number, codigo: string): string {
     .digest('hex');
 }
 
-export async function solicitarRecuperacaoPorWhatsapp(email: string): Promise<void> {
+export async function solicitarRecuperacaoSenha(
+  email: string,
+  canal: CanalRecuperacao = 'email',
+): Promise<void> {
   const emailNormalizado = email.trim().toLowerCase();
 
   const { rows } = await pool.query(
-    `SELECT id, telefone_notificacao, ativo
+    `SELECT id, email, telefone_notificacao, ativo
      FROM usuarios_admin
      WHERE LOWER(email) = $1`,
     [emailNormalizado],
   );
 
   const usuario = rows[0];
-  if (!usuario || !usuario.ativo || !usuario.telefone_notificacao) {
+  if (!usuario || !usuario.ativo) {
     return;
   }
 
-  const telefone = normalizarTelefone(usuario.telefone_notificacao);
-  if (!telefone) {
-    logger.warn(
-      { usuarioId: usuario.id },
-      'Recuperação ignorada: telefone_notificacao do funcionário em formato inválido',
-    );
-    return;
+  let telefoneNormalizado: string | null = null;
+  if (canal === 'whatsapp') {
+    if (!usuario.telefone_notificacao) {
+      return;
+    }
+
+    telefoneNormalizado = normalizarTelefone(usuario.telefone_notificacao);
+    if (!telefoneNormalizado) {
+      logger.warn(
+        { usuarioId: usuario.id },
+        'Recuperação ignorada: telefone_notificacao do funcionário em formato inválido',
+      );
+      return;
+    }
   }
 
   const codigo = String(randomInt(100_000, 1_000_000));
@@ -68,34 +81,45 @@ export async function solicitarRecuperacaoPorWhatsapp(email: string): Promise<vo
 
     const inserido = await client.query(
       `INSERT INTO tokens_recuperacao_senha (usuario_id, canal, token_hash, expira_em)
-       VALUES ($1, 'whatsapp', $2, now() + make_interval(mins => $3))
+       VALUES ($1, $2, $3, now() + make_interval(mins => $4))
        RETURNING id`,
-      [usuario.id, tokenHash, VALIDADE_CODIGO_MINUTOS],
+      [usuario.id, canal, tokenHash, VALIDADE_CODIGO_MINUTOS],
     );
 
     return inserido.rows[0].id as number;
   });
 
-  const nomeTemplate =
-    process.env.WHATSAPP_TEMPLATE_RECUPERACAO_SENHA?.trim() || TEMPLATE_PADRAO_RECUPERACAO;
-
   try {
-    await enviarMensagemTemplateAutenticacao({
-      telefone,
-      nomeTemplate,
-      idiomaCodigo: IDIOMA_TEMPLATE_RECUPERACAO,
-      codigo,
-    });
-    logger.info({ usuarioId: usuario.id, canal: 'whatsapp' }, 'Código de recuperação enviado');
+    if (canal === 'email') {
+      await enviarEmailRecuperacaoSenha({
+        para: usuario.email,
+        codigo,
+        validadeMinutos: VALIDADE_CODIGO_MINUTOS,
+        idempotencyKey: `recuperacao-senha/${tokenId}`,
+      });
+    } else {
+      const nomeTemplate =
+        process.env.WHATSAPP_TEMPLATE_RECUPERACAO_SENHA?.trim() || TEMPLATE_PADRAO_RECUPERACAO;
+
+      await enviarMensagemTemplateAutenticacao({
+        telefone: telefoneNormalizado!,
+        nomeTemplate,
+        idiomaCodigo: IDIOMA_TEMPLATE_RECUPERACAO,
+        codigo,
+      });
+    }
+
+    logger.info({ usuarioId: usuario.id, canal }, 'Código de recuperação enviado');
   } catch (error) {
     await pool.query(`UPDATE tokens_recuperacao_senha SET usado_em = now() WHERE id = $1`, [
       tokenId,
     ]);
-    logger.error(
-      { error, usuarioId: usuario.id, canal: 'whatsapp' },
-      'Falha ao enviar código de recuperação pelo WhatsApp',
-    );
+    logger.error({ error, usuarioId: usuario.id, canal }, 'Falha ao enviar código de recuperação');
   }
+}
+
+export async function solicitarRecuperacaoPorWhatsapp(email: string): Promise<void> {
+  return solicitarRecuperacaoSenha(email, 'whatsapp');
 }
 
 export async function redefinirSenhaComCodigo(input: {
@@ -121,10 +145,9 @@ export async function redefinirSenhaComCodigo(input: {
     }
 
     const { rows: tokens } = await client.query(
-      `SELECT id, token_hash, tentativas
+      `SELECT id, canal, token_hash, tentativas
        FROM tokens_recuperacao_senha
        WHERE usuario_id = $1
-         AND canal = 'whatsapp'
          AND usado_em IS NULL
          AND expira_em > now()
        ORDER BY criado_em DESC
@@ -174,7 +197,11 @@ export async function redefinirSenhaComCodigo(input: {
       [usuario.id],
     );
 
-    return { ok: true as const, usuarioId: usuario.id as number };
+    return {
+      ok: true as const,
+      usuarioId: usuario.id as number,
+      canal: token.canal as CanalRecuperacao,
+    };
   });
 
   if (!resultado.ok) {
@@ -182,7 +209,7 @@ export async function redefinirSenhaComCodigo(input: {
   }
 
   logger.info(
-    { usuarioId: resultado.usuarioId, canal: 'whatsapp' },
+    { usuarioId: resultado.usuarioId, canal: resultado.canal },
     'Senha redefinida por código de recuperação',
   );
 }
