@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import {
   LIMITES_CONFIGURACAO,
   atualizarConfiguracaoEmpresa,
@@ -46,7 +46,7 @@ export async function PUT(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaAtualizarConfiguracao, body);
 
     return Response.json(await atualizarConfiguracaoEmpresa(dados));

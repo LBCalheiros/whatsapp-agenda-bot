@@ -3,6 +3,7 @@ import { pool } from '@/infra/database';
 import { enviarMensagemTemplateComBotoes } from '@/infra/whatsapp';
 import { formatarDataHora, inicioDoDiaBRT, fimDoDiaBRT } from '@/infra/data';
 import { comLockDeAgendamento } from '@/infra/lockAgendamento';
+import { compararSegredoSeguro } from '@/infra/seguranca';
 
 const NOME_TEMPLATE_LEMBRETE = 'lembrete_agendamento_24h';
 const IDIOMA_TEMPLATE = 'pt_BR';
@@ -10,7 +11,10 @@ const IDIOMA_TEMPLATE = 'pt_BR';
 export async function GET(request: Request) {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = request.headers.get('authorization');
-  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+  const tokenRecebido = authHeader?.startsWith('Bearer ')
+    ? authHeader.slice('Bearer '.length)
+    : null;
+  if (!compararSegredoSeguro(tokenRecebido, cronSecret)) {
     return new Response('Forbidden', { status: 401 });
   }
 

@@ -8,9 +8,10 @@ export async function GET() {
     return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
   }
 
-  const { rows } = await pool.query(`SELECT id, email, role FROM usuarios_admin WHERE id = $1`, [
-    sessao.usuarioId,
-  ]);
+  const { rows } = await pool.query(
+    `SELECT id, email, role FROM usuarios_admin WHERE id = $1 AND ativo = true`,
+    [sessao.usuarioId],
+  );
 
   if (rows.length === 0) {
     return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });

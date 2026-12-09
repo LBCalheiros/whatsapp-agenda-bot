@@ -2,7 +2,7 @@ import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
 import { resolverProfissionalAutorizado } from '@/infra/autorizacaoProfissional';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar, validarIdOpcional } from '@/infra/validacao';
 import {
   listarRegras,
   obterProfissionalPadrao,
@@ -30,7 +30,7 @@ export async function GET(request: Request) {
 
     const profissionalId = resolverProfissionalAutorizado(
       sessao,
-      profissionalIdParam ? Number(profissionalIdParam) : undefined,
+      validarIdOpcional(profissionalIdParam, 'profissionalId'),
       await obterProfissionalPadrao(),
     );
 
@@ -53,7 +53,7 @@ export async function PUT(request: Request) {
   }
 
   try {
-    const body = await request.json();
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaUpsertRegra, body);
 
     const profissionalId = resolverProfissionalAutorizado(

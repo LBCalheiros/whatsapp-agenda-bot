@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { AppError } from '@/infra/errors';
-import { validar } from '@/infra/validacao';
+import {
+  lerJsonRequisicao,
+  validar,
+  validarDiaSemanaParam,
+  validarIdInteiro,
+  validarIdOpcional,
+} from '@/infra/validacao';
 
 describe('infra/validacao', () => {
   const schemaUsuario = z.object({
@@ -47,6 +53,41 @@ describe('infra/validacao', () => {
     expect(erroCapturado).toMatchObject({
       statusCode: 400,
       message: 'corpo: Muito curto',
+    });
+  });
+
+  it('valida IDs inteiros positivos, opcionais e dia da semana rejeitando entradas malformadas com 400', () => {
+    expect(validarIdInteiro('42')).toBe(42);
+    expect(validarIdInteiro(7)).toBe(7);
+    expect(validarIdOpcional(null)).toBeUndefined();
+    expect(validarIdOpcional('')).toBeUndefined();
+    expect(validarIdOpcional('15')).toBe(15);
+    expect(validarDiaSemanaParam('0')).toBe(0);
+    expect(validarDiaSemanaParam('6')).toBe(6);
+
+    for (const invalido of ['0', '-1', 'abc', '12abc', '1.5', '', '9999999999']) {
+      expect(() => validarIdInteiro(invalido)).toThrow(AppError);
+    }
+    expect(() => validarIdOpcional('abc', 'profissionalId')).toThrow(AppError);
+    expect(() => validarDiaSemanaParam('7')).toThrow(AppError);
+    expect(() => validarDiaSemanaParam('seg')).toThrow(AppError);
+  });
+
+  it('lerJsonRequisicao lê JSON válido e lança AppError 400 para JSON malformado', async () => {
+    const ok = new Request('http://localhost/test', {
+      method: 'POST',
+      body: JSON.stringify({ ok: true }),
+    });
+    expect(await lerJsonRequisicao(ok)).toEqual({ ok: true });
+
+    const invalido = new Request('http://localhost/test', {
+      method: 'POST',
+      body: '{json-quebrado',
+    });
+    await expect(lerJsonRequisicao(invalido)).rejects.toMatchObject({
+      name: 'AppError',
+      statusCode: 400,
+      message: expect.stringContaining('JSON válido'),
     });
   });
 });

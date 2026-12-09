@@ -50,12 +50,14 @@ describe('sessao', () => {
     expect(verificarTokenSessao(`${payloadFalso}.${assinatura}`)).toBeNull();
   });
 
-  it('rejeita assinatura com caracteres não-hexadecimais ou tamanho inválido', () => {
+  it('rejeita assinatura com caracteres não-hexadecimais, sufixo extra ou partes extras', () => {
     const token = criarTokenSessao(1, 'gerente', 0);
     const [payloadBase64, assinatura] = token.split('.');
 
     expect(verificarTokenSessao(`${payloadBase64}.${assinatura.slice(0, -2)}zz`)).toBeNull();
     expect(verificarTokenSessao(`${payloadBase64}.abcd`)).toBeNull();
+    expect(verificarTokenSessao(`${token}zzzz`)).toBeNull();
+    expect(verificarTokenSessao(`${token}.extra`)).toBeNull();
   });
 
   it('rejeita token assinado com outro AUTH_SECRET', () => {

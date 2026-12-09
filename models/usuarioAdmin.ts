@@ -17,6 +17,10 @@ export type UsuarioAdmin = {
 // Colunas seguras pra devolver em qualquer resposta de API — nunca senha_hash.
 const COLUNAS_SEGURAS = `id, email, role, telefone_notificacao, profissional_id, ativo, criado_em`;
 
+// Hash usado apenas para equalizar o tempo de resposta quando o e-mail não existe
+// ou o usuário está inativo, dificultando enumeração de contas via timing.
+const HASH_DUMMY_TIMING = gerarHashSenha('equalizacao-de-tempo-autenticacao');
+
 export async function criarUsuarioAdmin(
   email: string,
   senhaPlana: string,
@@ -49,8 +53,10 @@ export async function criarUsuarioAdmin(
 export async function autenticar(email: string, senhaPlana: string): Promise<UsuarioAdmin | null> {
   const { rows } = await pool.query(`SELECT * FROM usuarios_admin WHERE email = $1`, [email]);
   const usuario = rows[0];
-  if (!usuario) return null;
-  if (!usuario.ativo) return null;
+  if (!usuario || !usuario.ativo) {
+    verificarSenha(senhaPlana, HASH_DUMMY_TIMING);
+    return null;
+  }
 
   if (!verificarSenha(senhaPlana, usuario.senha_hash)) return null;
 

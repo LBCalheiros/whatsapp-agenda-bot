@@ -32,7 +32,7 @@ jobs:
         run: npm ci
 
       - name: Verificar ESLint
-        run: npx eslint
+        run: npx eslint --max-warnings 0
 
       - name: Verificar Prettier
         run: npx prettier --check .

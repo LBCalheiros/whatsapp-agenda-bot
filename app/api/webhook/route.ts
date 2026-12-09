@@ -2,6 +2,7 @@ import { logger } from '@/infra/logger';
 import { processarMensagem } from '@/models/conversa';
 import { reivindicarMensagem, liberarMensagem } from '@/infra/idempotenciaWebhook';
 import { verificarAssinaturaWebhook } from '@/infra/assinaturaWebhook';
+import { compararSegredoSeguro } from '@/infra/seguranca';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -9,7 +10,7 @@ export async function GET(request: Request) {
   const token = searchParams.get('hub.verify_token');
   const challenge = searchParams.get('hub.challenge');
 
-  if (mode === 'subscribe' && token === process.env.WHATSAPP_VERIFY_TOKEN) {
+  if (mode === 'subscribe' && compararSegredoSeguro(token, process.env.WHATSAPP_VERIFY_TOKEN)) {
     return new Response(challenge, { status: 200 });
   }
 
@@ -48,12 +49,16 @@ async function processarConteudo(numeroCliente: string, message: MensagemWhatsap
 
   if (tipoMensagem === 'text' && message.text) {
     await processarMensagem(numeroCliente, { tipo: 'texto', valor: message.text.body });
-  } else if (tipoMensagem === 'interactive' && message.interactive?.type === 'button_reply') {
+  } else if (
+    tipoMensagem === 'interactive' &&
+    message.interactive?.type === 'button_reply' &&
+    message.interactive.button_reply?.id
+  ) {
     await processarMensagem(numeroCliente, {
       tipo: 'botao',
-      id: message.interactive.button_reply!.id,
+      id: message.interactive.button_reply.id,
     });
-  } else if (tipoMensagem === 'button' && message.button) {
+  } else if (tipoMensagem === 'button' && message.button?.payload) {
     await processarMensagem(numeroCliente, {
       tipo: 'botao',
       id: message.button.payload,

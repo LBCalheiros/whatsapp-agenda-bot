@@ -11,7 +11,7 @@
     "services:down": "docker compose -f infra/compose.yaml down",
     "build": "next build",
     "start": "next start",
-    "lint:check": "eslint && prettier --check .",
+    "lint:check": "eslint --max-warnings 0 && prettier --check .",
     "lint:fix": "eslint --fix && prettier --write .",
     "test": "npm run services:up && npm run wait-for-postgres && npm run migration:up && concurrently -n next,jest --hide next -k -s command-jest 'next dev' 'jest --runInBand --verbose --colors'",
     "test:watch": "jest --watchAll --runInBand",

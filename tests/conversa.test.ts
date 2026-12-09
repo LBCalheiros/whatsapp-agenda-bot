@@ -426,4 +426,34 @@ describe('models/conversa (integração)', () => {
     ]);
     expect(rows[0].estado).toBe('menu');
   });
+
+  it('trata payloads de botão malformados (NaN, INT4 overflow e data inválida) sem quebrar o bot', async () => {
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'lembrete_cancelar_abc' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'lembrete_remarcar_9999999999' });
+
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      expect.stringContaining('não está mais disponível'),
+    );
+
+    // serviço inválido no estado de escolha de serviço
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'servico_nao-numero' });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      expect.stringContaining('não está mais disponível'),
+    );
+
+    // slot com data inválida no estado de escolha de horário
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'slot_data-invalida' });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      expect.stringContaining('escolha um dos horários'),
+    );
+  });
 });

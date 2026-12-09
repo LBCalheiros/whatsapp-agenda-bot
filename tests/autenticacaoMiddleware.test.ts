@@ -80,5 +80,9 @@ describe('infra/autenticacaoMiddleware (integração)', () => {
     const novaSessao = await obterSessaoAtual();
     expect(novaSessao?.usuarioId).toBe(usuarioId);
     expect(novaSessao?.versaoToken).toBe(1);
+
+    // mesmo sem alterar versao_token, usuário desativado diretamente no banco tem sessão rejeitada
+    await pool.query(`UPDATE usuarios_admin SET ativo = false WHERE id = $1`, [usuarioId]);
+    expect(await obterSessaoAtual()).toBeNull();
   });
 });

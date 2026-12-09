@@ -6,6 +6,8 @@ import { encerrarAtendimento } from '@/models/atendimento';
 import { obterConfiguracaoEmpresaSegura } from '@/models/configuracaoEmpresa';
 import { ENCERRAMENTO_PADRAO } from '@/lib/mensagensPadrao';
 import { AppError } from '@/infra/errors';
+import { logger } from '@/infra/logger';
+import { validarIdInteiro } from '@/infra/validacao';
 
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const sessao = await obterSessaoAtual();
@@ -13,10 +15,9 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
   }
 
-  const { id } = await params;
-
   try {
-    const atendimento = await encerrarAtendimento(Number(id));
+    const { id } = await params;
+    const atendimento = await encerrarAtendimento(validarIdInteiro(id));
 
     const { rows } = await pool.query(`SELECT telefone FROM clientes WHERE id = $1`, [
       atendimento.cliente_id,
@@ -37,6 +38,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     if (error instanceof AppError) {
       return NextResponse.json({ error: error.message }, { status: error.statusCode });
     }
-    throw error;
+    logger.error({ error }, 'Erro inesperado');
+    return NextResponse.json({ error: 'Erro interno' }, { status: 500 });
   }
 }

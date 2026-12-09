@@ -4,11 +4,12 @@ import { pool } from '@/infra/database';
 import { enviarMensagemTexto } from '@/infra/whatsapp';
 import { listarMensagens, registrarMensagem, buscarAtendimentoPorId } from '@/models/atendimento';
 import { AppError } from '@/infra/errors';
-import { validar } from '@/infra/validacao';
+import { logger } from '@/infra/logger';
+import { lerJsonRequisicao, validar, validarIdInteiro } from '@/infra/validacao';
 import { z } from 'zod';
 
 const schemaEnviarMensagem = z.object({
-  texto: z.string().trim().min(1),
+  texto: z.string().trim().min(1).max(4096),
 });
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -17,9 +18,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
   }
 
-  const { id } = await params;
-  const mensagens = await listarMensagens(Number(id));
-  return NextResponse.json(mensagens);
+  try {
+    const { id } = await params;
+    const mensagens = await listarMensagens(validarIdInteiro(id));
+    return NextResponse.json(mensagens);
+  } catch (error) {
+    if (error instanceof AppError) {
+      return NextResponse.json({ error: error.message }, { status: error.statusCode });
+    }
+    logger.error({ error }, 'Erro inesperado');
+    return NextResponse.json({ error: 'Erro interno' }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -28,11 +37,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
   }
 
-  const { id } = await params;
-  const atendimentoId = Number(id);
-  const body = await request.json();
-
   try {
+    const { id } = await params;
+    const atendimentoId = validarIdInteiro(id);
+    const body = await lerJsonRequisicao(request);
     const { texto } = validar(schemaEnviarMensagem, body);
     const atendimento = await buscarAtendimentoPorId(atendimentoId);
 
@@ -57,6 +65,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (error instanceof AppError) {
       return NextResponse.json({ error: error.message }, { status: error.statusCode });
     }
-    throw error;
+    logger.error({ error }, 'Erro inesperado');
+    return NextResponse.json({ error: 'Erro interno' }, { status: 500 });
   }
 }

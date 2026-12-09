@@ -38,8 +38,11 @@ export function criarTokenSessao(usuarioId: number, role: string, versaoToken: n
 export function verificarTokenSessao(token: string | undefined | null): PayloadSessao | null {
   if (!token) return null;
 
-  const [payloadBase64, assinatura] = token.split('.');
-  if (!payloadBase64 || !assinatura) return null;
+  const partes = token.split('.');
+  if (partes.length !== 2) return null;
+
+  const [payloadBase64, assinatura] = partes;
+  if (!payloadBase64 || !assinatura || !/^[0-9a-f]{64}$/i.test(assinatura)) return null;
 
   const bufferRecebido = Buffer.from(assinatura, 'hex');
   const bufferEsperado = Buffer.from(assinar(payloadBase64), 'hex');
@@ -53,7 +56,14 @@ export function verificarTokenSessao(token: string | undefined | null): PayloadS
     return null;
   }
 
-  if (payload.exp < Date.now()) return null;
+  if (
+    typeof payload?.usuarioId !== 'number' ||
+    typeof payload?.versaoToken !== 'number' ||
+    typeof payload?.exp !== 'number' ||
+    payload.exp < Date.now()
+  ) {
+    return null;
+  }
 
   return payload;
 }

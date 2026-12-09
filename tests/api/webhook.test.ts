@@ -73,6 +73,14 @@ describe('app/api/webhook (integração)', () => {
       ),
     );
     expect(recusado.status).toBe(403);
+
+    delete process.env.WHATSAPP_VERIFY_TOKEN;
+    const semTokenEnv = await GET(
+      new Request(
+        'http://localhost/api/webhook?hub.mode=subscribe&hub.verify_token=undefined&hub.challenge=abc123',
+      ),
+    );
+    expect(semTokenEnv.status).toBe(403);
   });
 
   it('POST retorna 500 se WHATSAPP_APP_SECRET estiver ausente, 403 para assinatura inválida e 400 para JSON inválido', async () => {
@@ -175,5 +183,18 @@ describe('app/api/webhook (integração)', () => {
     const segunda = await POST(criarPost(payload, assinar(payload)));
     expect(segunda.status).toBe(200);
     expect(mockProcessarMensagem).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignora mensagem interactive button_reply sem payload button_reply sem retornar 500', async () => {
+    const payload = payloadComMensagem({
+      id: `wamid.webhook-jest-malformed-${Date.now()}`,
+      from: '5511900000306',
+      type: 'interactive',
+      interactive: { type: 'button_reply' },
+    });
+
+    const res = await POST(criarPost(payload, assinar(payload)));
+    expect(res.status).toBe(200);
+    expect(mockProcessarMensagem).not.toHaveBeenCalled();
   });
 });

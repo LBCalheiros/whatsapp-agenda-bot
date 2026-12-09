@@ -1,7 +1,7 @@
 import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { validar } from '@/infra/validacao';
+import { lerJsonRequisicao, validar, validarIdInteiro } from '@/infra/validacao';
 import { atualizarServico, definirAtivoServico, excluirServico } from '@/models/servico';
 import { z } from 'zod';
 
@@ -23,8 +23,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params;
-    const idNumero = Number(id);
-    const body = await request.json();
+    const idNumero = validarIdInteiro(id);
+    const body = await lerJsonRequisicao(request);
     const dados = validar(schemaPatchServico, body);
 
     let servico = await atualizarServico(idNumero, {
@@ -58,7 +58,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
   try {
     const { id } = await params;
-    await excluirServico(Number(id));
+    await excluirServico(validarIdInteiro(id));
     return Response.json({ ok: true });
   } catch (error) {
     if (error instanceof AppError) {
