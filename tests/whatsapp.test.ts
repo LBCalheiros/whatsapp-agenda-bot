@@ -1,6 +1,7 @@
 import { AppError } from '@/infra/errors';
 import {
   enviarMensagemBotoes,
+  enviarMensagemTemplate,
   enviarMensagemTemplateComBotoes,
   enviarMensagemTexto,
 } from '@/infra/whatsapp';
@@ -97,6 +98,39 @@ describe('infra/whatsapp', () => {
             { type: 'reply', reply: { id: 'op_2', title: 'Opção 2' } },
           ],
         },
+      },
+    });
+  });
+
+  it('monta corretamente o payload de template sem botões', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(mockResponse(200, { messages: [{ id: '2' }] }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    await enviarMensagemTemplate({
+      telefone: '5511999999999',
+      nomeTemplate: 'resumo_agendamentos_dia',
+      idiomaCodigo: 'pt_BR',
+      parametrosCorpo: ['Maria', '09/12/2026', '5'],
+    });
+
+    const bodyEnviado = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(bodyEnviado).toEqual({
+      messaging_product: 'whatsapp',
+      to: '5511999999999',
+      type: 'template',
+      template: {
+        name: 'resumo_agendamentos_dia',
+        language: { code: 'pt_BR' },
+        components: [
+          {
+            type: 'body',
+            parameters: [
+              { type: 'text', text: 'Maria' },
+              { type: 'text', text: '09/12/2026' },
+              { type: 'text', text: '5' },
+            ],
+          },
+        ],
       },
     });
   });

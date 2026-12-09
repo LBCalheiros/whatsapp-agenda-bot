@@ -1,12 +1,14 @@
 jest.mock('@/infra/whatsapp', () => ({
+  enviarMensagemTemplate: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-tpl-resumo' }] }),
   enviarMensagemTemplateComBotoes: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-tpl' }] }),
 }));
 
 import { pool } from '@/infra/database';
-import { enviarMensagemTemplateComBotoes } from '@/infra/whatsapp';
-import { inicioDoDiaBRT } from '@/infra/data';
+import { enviarMensagemTemplate, enviarMensagemTemplateComBotoes } from '@/infra/whatsapp';
+import { formatarDataDDMMYYYY, inicioDoDiaBRT } from '@/infra/data';
 import { GET } from '@/app/api/cron/lembretes/route';
 
+const mockEnviarTemplateSimples = enviarMensagemTemplate as jest.Mock;
 const mockEnviarTemplate = enviarMensagemTemplateComBotoes as jest.Mock;
 
 describe('app/api/cron/lembretes (integração)', () => {
@@ -21,6 +23,11 @@ describe('app/api/cron/lembretes (integração)', () => {
     const headers: Record<string, string> = {};
     if (authHeader !== undefined) headers.authorization = authHeader;
     return new Request('http://localhost/api/cron/lembretes', { headers });
+  }
+
+  function hojeAs(horasDesdeInicioDoDia: number): Date {
+    const inicio = inicioDoDiaBRT(new Date());
+    return new Date(inicio.getTime() + horasDesdeInicioDoDia * 60 * 60 * 1000);
   }
 
   function amanhaAs(horasDesdeInicioDoDia: number): Date {
@@ -54,10 +61,20 @@ describe('app/api/cron/lembretes (integração)', () => {
   beforeEach(async () => {
     process.env.CRON_SECRET = CRON_SECRET;
     mockEnviarTemplate.mockReset().mockResolvedValue({ messages: [{ id: 'mock-tpl' }] });
+    mockEnviarTemplateSimples
+      .mockReset()
+      .mockResolvedValue({ messages: [{ id: 'mock-tpl-resumo' }] });
+    await pool.query(`DELETE FROM resumos_diarios_funcionarios WHERE profissional_id = $1`, [
+      profissionalId,
+    ]);
     await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profissionalId]);
   });
 
   afterAll(async () => {
+    await pool.query(`DELETE FROM resumos_diarios_funcionarios WHERE profissional_id = $1`, [
+      profissionalId,
+    ]);
+    await pool.query(`DELETE FROM usuarios_admin WHERE email LIKE '%@cron-lembretes-jest.local'`);
     await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profissionalId]);
     await pool.query(`DELETE FROM clientes WHERE id = $1`, [clienteId]);
     await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoId]);
@@ -109,17 +126,17 @@ describe('app/api/cron/lembretes (integração)', () => {
       (c) => c[0].payloadsBotoes as string[],
     );
     expect(payloadsChamados).toContainEqual([
-      `lembrete_remarcar_${elegivelAgendado}`,
-      `lembrete_cancelar_${elegivelAgendado}`,
+      `lembrete_confirmar_${elegivelAgendado}`,
+      `lembrete_nao_comparecer_${elegivelAgendado}`,
     ]);
     expect(payloadsChamados).toContainEqual([
-      `lembrete_remarcar_${elegivelConfirmado}`,
-      `lembrete_cancelar_${elegivelConfirmado}`,
+      `lembrete_confirmar_${elegivelConfirmado}`,
+      `lembrete_nao_comparecer_${elegivelConfirmado}`,
     ]);
     for (const ignorado of [jaEnviado, cancelado, depoisDeAmanha]) {
       expect(payloadsChamados).not.toContainEqual([
-        `lembrete_remarcar_${ignorado}`,
-        `lembrete_cancelar_${ignorado}`,
+        `lembrete_confirmar_${ignorado}`,
+        `lembrete_nao_comparecer_${ignorado}`,
       ]);
     }
 
@@ -137,8 +154,8 @@ describe('app/api/cron/lembretes (integração)', () => {
       (c) => c[0].payloadsBotoes as string[],
     );
     expect(payloadsSegunda).not.toContainEqual([
-      `lembrete_remarcar_${elegivelAgendado}`,
-      `lembrete_cancelar_${elegivelAgendado}`,
+      `lembrete_confirmar_${elegivelAgendado}`,
+      `lembrete_nao_comparecer_${elegivelAgendado}`,
     ]);
   });
 
@@ -161,7 +178,7 @@ describe('app/api/cron/lembretes (integração)', () => {
     );
 
     mockEnviarTemplate.mockImplementation(async (input: { payloadsBotoes: string[] }) => {
-      if (input.payloadsBotoes.includes(`lembrete_cancelar_${primeiro.id}`)) {
+      if (input.payloadsBotoes.includes(`lembrete_confirmar_${primeiro.id}`)) {
         throw new Error('erro simulado Meta');
       }
       return { messages: [{ id: 'ok' }] };
@@ -182,5 +199,182 @@ describe('app/api/cron/lembretes (integração)', () => {
       { id: primeiro.id, lembrete_enviado: false },
       { id: segundo.id, lembrete_enviado: true },
     ]);
+  });
+
+  it('envia resumo diário de agendamentos de hoje para funcionários ativos vinculados com >= 1 agendamento e não reenvia no mesmo dia', async () => {
+    const profSemAgendamentosId = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo) VALUES ('Prof Sem Agendamento Jest', true) RETURNING id`,
+      )
+    ).rows[0].id as number;
+
+    const telElegivel = '5511900000491';
+    const telInativo = '5511900000492';
+    const telSemProf = '5511900000493';
+    const telSemAgendamentos = '5511900000494';
+
+    try {
+      await pool.query(
+        `INSERT INTO usuarios_admin (email, senha_hash, role, telefone_notificacao, profissional_id, ativo)
+         VALUES
+           ('elegivel@cron-lembretes-jest.local', 'hash', 'funcionario', $1, $2, true),
+           ('inativo@cron-lembretes-jest.local', 'hash', 'funcionario', $3, $2, false),
+           ('gerente-sem-prof@cron-lembretes-jest.local', 'hash', 'gerente', $4, NULL, true),
+           ('sem-telefone@cron-lembretes-jest.local', 'hash', 'funcionario', NULL, $2, true),
+           ('sem-agendamentos@cron-lembretes-jest.local', 'hash', 'funcionario', $5, $6, true)`,
+        [
+          telElegivel,
+          profissionalId,
+          telInativo,
+          telSemProf,
+          telSemAgendamentos,
+          profSemAgendamentosId,
+        ],
+      );
+
+      // 2 ativos hoje + 1 cancelado hoje + 1 ativo amanhã -> deve contar apenas 2
+      await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, lembrete_enviado, duracao_minutos, preco)
+         VALUES
+           ($1, $2, $3, $4, 'agendado', false, 30, 50),
+           ($1, $2, $3, $5, 'confirmado', false, 30, 50),
+           ($1, $2, $3, $6, 'cancelado', false, 30, 50),
+           ($1, $2, $3, $7, 'agendado', true, 30, 50)`,
+        [clienteId, profissionalId, servicoId, hojeAs(9), hojeAs(11), hojeAs(14), amanhaAs(10)],
+      );
+
+      const resposta1 = await GET(criarRequest(`Bearer ${CRON_SECRET}`));
+      expect(resposta1.status).toBe(200);
+      const body1 = await resposta1.json();
+      expect(body1.resumoFuncionarios.enviados).toBeGreaterThanOrEqual(1);
+      expect(body1.resumoFuncionarios.falhas).toBe(0);
+
+      expect(mockEnviarTemplateSimples).toHaveBeenCalledWith({
+        telefone: telElegivel,
+        nomeTemplate: 'resumo_agendamentos_dia',
+        idiomaCodigo: 'pt_BR',
+        parametrosCorpo: ['Prof Cron Jest', formatarDataDDMMYYYY(new Date()), '2'],
+      });
+
+      const telefonesChamados = mockEnviarTemplateSimples.mock.calls.map((c) => c[0].telefone);
+      expect(telefonesChamados).not.toContain(telInativo);
+      expect(telefonesChamados).not.toContain(telSemProf);
+      expect(telefonesChamados).not.toContain(telSemAgendamentos);
+
+      // segunda execução no mesmo dia não reenvia
+      mockEnviarTemplateSimples.mockClear();
+      const resposta2 = await GET(criarRequest(`Bearer ${CRON_SECRET}`));
+      expect(resposta2.status).toBe(200);
+      const telefonesSegunda = mockEnviarTemplateSimples.mock.calls.map((c) => c[0].telefone);
+      expect(telefonesSegunda).not.toContain(telElegivel);
+    } finally {
+      await pool.query(`DELETE FROM usuarios_admin WHERE email LIKE '%@cron-lembretes-jest.local'`);
+      await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profSemAgendamentosId]);
+    }
+  });
+
+  it('duas execuções simultâneas do cron enviam exatamente 1 resumo diário por funcionário', async () => {
+    const telConcorrente = '5511900000495';
+
+    try {
+      await pool.query(
+        `INSERT INTO usuarios_admin (email, senha_hash, role, telefone_notificacao, profissional_id, ativo)
+         VALUES ('concorrente@cron-lembretes-jest.local', 'hash', 'funcionario', $1, $2, true)`,
+        [telConcorrente, profissionalId],
+      );
+
+      await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, lembrete_enviado, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', false, 30, 50)`,
+        [clienteId, profissionalId, servicoId, hojeAs(10)],
+      );
+
+      mockEnviarTemplateSimples.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return { messages: [{ id: 'wamid-resumo-concorrente' }] };
+      });
+
+      const [r1, r2] = await Promise.all([
+        GET(criarRequest(`Bearer ${CRON_SECRET}`)),
+        GET(criarRequest(`Bearer ${CRON_SECRET}`)),
+      ]);
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+
+      const chamadasParaNosso = mockEnviarTemplateSimples.mock.calls.filter(
+        (c) => c[0].telefone === telConcorrente,
+      );
+      expect(chamadasParaNosso).toHaveLength(1);
+    } finally {
+      await pool.query(
+        `DELETE FROM usuarios_admin WHERE email = 'concorrente@cron-lembretes-jest.local'`,
+      );
+    }
+  });
+
+  it('contabiliza falha individual no resumo diário sem bloquear outros funcionários e permite retry', async () => {
+    const outroProfId = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo) VALUES ('Prof Resumo Falha Jest', true) RETURNING id`,
+      )
+    ).rows[0].id as number;
+
+    const telFalha = '5511900000496';
+    const telOk = '5511900000497';
+
+    try {
+      await pool.query(
+        `INSERT INTO usuarios_admin (email, senha_hash, role, telefone_notificacao, profissional_id, ativo)
+         VALUES
+           ('falha@cron-lembretes-jest.local', 'hash', 'funcionario', $1, $2, true),
+           ('ok@cron-lembretes-jest.local', 'hash', 'funcionario', $3, $4, true)`,
+        [telFalha, profissionalId, telOk, outroProfId],
+      );
+
+      await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, lembrete_enviado, duracao_minutos, preco)
+         VALUES
+           ($1, $2, $3, $4, 'agendado', false, 30, 50),
+           ($1, $5, $3, $6, 'agendado', false, 30, 50)`,
+        [clienteId, profissionalId, servicoId, hojeAs(9), outroProfId, hojeAs(10)],
+      );
+
+      mockEnviarTemplateSimples.mockImplementation(async (input: { telefone: string }) => {
+        if (input.telefone === telFalha) {
+          throw new Error('erro simulado Meta resumo');
+        }
+        return { messages: [{ id: 'wamid-resumo-ok' }] };
+      });
+
+      const r1 = await GET(criarRequest(`Bearer ${CRON_SECRET}`));
+      expect(r1.status).toBe(200);
+      const body1 = await r1.json();
+      expect(body1.resumoFuncionarios.falhas).toBeGreaterThanOrEqual(1);
+      expect(body1.resumoFuncionarios.enviados).toBeGreaterThanOrEqual(1);
+
+      // retry: agora funciona para telFalha, mas não reenvia para telOk
+      mockEnviarTemplateSimples
+        .mockReset()
+        .mockResolvedValue({ messages: [{ id: 'wamid-resumo-retry' }] });
+
+      const r2 = await GET(criarRequest(`Bearer ${CRON_SECRET}`));
+      expect(r2.status).toBe(200);
+      const telefonesRetry = mockEnviarTemplateSimples.mock.calls.map((c) => c[0].telefone);
+      expect(telefonesRetry).toContain(telFalha);
+      expect(telefonesRetry).not.toContain(telOk);
+    } finally {
+      await pool.query(
+        `DELETE FROM resumos_diarios_funcionarios WHERE profissional_id = ANY($1::int[])`,
+        [[profissionalId, outroProfId]],
+      );
+      await pool.query(
+        `DELETE FROM usuarios_admin WHERE email IN ('falha@cron-lembretes-jest.local', 'ok@cron-lembretes-jest.local')`,
+      );
+      await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [outroProfId]);
+      await pool.query(`DELETE FROM profissionais WHERE id = $1`, [outroProfId]);
+    }
   });
 });

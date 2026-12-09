@@ -130,6 +130,33 @@ export async function enviarMensagemTexto(telefone: string, texto: string) {
   return processarResposta(response);
 }
 
+export async function enviarMensagemTemplate(input: {
+  telefone: string;
+  nomeTemplate: string;
+  idiomaCodigo: string;
+  parametrosCorpo: string[];
+}) {
+  const { telefone, nomeTemplate, idiomaCodigo, parametrosCorpo } = input;
+
+  const response = await chamarApiComRetry({
+    messaging_product: 'whatsapp',
+    to: telefone,
+    type: 'template',
+    template: {
+      name: nomeTemplate,
+      language: { code: idiomaCodigo },
+      components: [
+        {
+          type: 'body',
+          parameters: parametrosCorpo.map((texto) => ({ type: 'text', text: texto })),
+        },
+      ],
+    },
+  });
+
+  return processarResposta(response);
+}
+
 export async function enviarMensagemTemplateComBotoes(input: {
   telefone: string;
   nomeTemplate: string;

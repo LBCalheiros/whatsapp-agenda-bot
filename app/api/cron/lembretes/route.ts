@@ -1,12 +1,20 @@
 import { logger } from '@/infra/logger';
 import { pool } from '@/infra/database';
-import { enviarMensagemTemplateComBotoes } from '@/infra/whatsapp';
-import { formatarDataHora, inicioDoDiaBRT, fimDoDiaBRT } from '@/infra/data';
+import { enviarMensagemTemplate, enviarMensagemTemplateComBotoes } from '@/infra/whatsapp';
+import {
+  formatarDataDDMMYYYY,
+  formatarDataHora,
+  formatarDataYYYYMMDD,
+  inicioDoDiaBRT,
+  fimDoDiaBRT,
+} from '@/infra/data';
 import { comLockDeAgendamento } from '@/infra/lockAgendamento';
+import { comLockDeProfissional } from '@/infra/lockProfissional';
 import { compararSegredoSeguro } from '@/infra/seguranca';
 import { limparMensagensAntigas } from '@/infra/idempotenciaWebhook';
 
 const NOME_TEMPLATE_LEMBRETE = 'lembrete_agendamento_24h';
+const NOME_TEMPLATE_RESUMO_DIARIO = 'resumo_agendamentos_dia';
 const IDIOMA_TEMPLATE = 'pt_BR';
 
 export async function GET(request: Request) {
@@ -88,7 +96,7 @@ export async function GET(request: Request) {
           nomeTemplate: NOME_TEMPLATE_LEMBRETE,
           idiomaCodigo: IDIOMA_TEMPLATE,
           parametrosCorpo: [formatarDataHora(new Date(atual.data_hora)), atual.servico_nome],
-          payloadsBotoes: [`lembrete_remarcar_${atual.id}`, `lembrete_cancelar_${atual.id}`],
+          payloadsBotoes: [`lembrete_confirmar_${atual.id}`, `lembrete_nao_comparecer_${atual.id}`],
         });
 
         const wamid = respostaMeta?.messages?.[0]?.id;
@@ -119,6 +127,8 @@ export async function GET(request: Request) {
     }
   }
 
+  const resumoFuncionarios = await enviarResumosDiariosFuncionarios();
+
   let mensagensAntigasRemovidas = 0;
   try {
     mensagensAntigasRemovidas = await limparMensagensAntigas(30);
@@ -133,9 +143,170 @@ export async function GET(request: Request) {
   }
 
   logger.info(
-    { total: agendamentos.length, enviados, falhas, mensagensAntigasRemovidas },
+    {
+      total: agendamentos.length,
+      enviados,
+      falhas,
+      resumoFuncionarios,
+      mensagensAntigasRemovidas,
+    },
     'Cron de lembretes de 24h concluído',
   );
 
-  return Response.json({ ok: true, total: agendamentos.length, enviados, falhas });
+  return Response.json({
+    ok: true,
+    total: agendamentos.length,
+    enviados,
+    falhas,
+    resumoFuncionarios,
+  });
+}
+
+async function enviarResumosDiariosFuncionarios(): Promise<{
+  total: number;
+  enviados: number;
+  falhas: number;
+}> {
+  const hoje = new Date();
+  const inicioHoje = inicioDoDiaBRT(hoje);
+  const fimHoje = fimDoDiaBRT(hoje);
+  const dataReferenciaHoje = formatarDataYYYYMMDD(hoje);
+  const dataFormatadaHoje = formatarDataDDMMYYYY(hoje);
+
+  let funcionarios: Array<{
+    usuario_admin_id: number;
+    profissional_id: number;
+  }>;
+
+  try {
+    const resultado = await pool.query(
+      `SELECT
+         u.id AS usuario_admin_id,
+         u.profissional_id
+       FROM usuarios_admin u
+       JOIN profissionais p ON p.id = u.profissional_id
+       JOIN agendamentos a
+         ON a.profissional_id = u.profissional_id
+        AND a.status IN ('agendado', 'confirmado')
+        AND a.data_hora BETWEEN $1 AND $2
+       LEFT JOIN resumos_diarios_funcionarios r
+         ON r.usuario_admin_id = u.id
+        AND r.data_referencia = $3
+       WHERE u.ativo = true
+         AND p.ativo = true
+         AND u.profissional_id IS NOT NULL
+         AND u.telefone_notificacao IS NOT NULL
+         AND r.id IS NULL
+       GROUP BY u.id, u.profissional_id
+       HAVING COUNT(a.id) > 0
+       ORDER BY u.id ASC`,
+      [inicioHoje, fimHoje, dataReferenciaHoje],
+    );
+    funcionarios = resultado.rows;
+  } catch (error) {
+    logger.error({ error }, 'Falha ao consultar funcionários elegíveis para o resumo diário');
+    return { total: 0, enviados: 0, falhas: 0 };
+  }
+
+  let enviados = 0;
+  let falhas = 0;
+
+  for (const funcionario of funcionarios) {
+    try {
+      await comLockDeProfissional(funcionario.profissional_id, async () => {
+        const { rows } = await pool.query(
+          `SELECT
+             u.id AS usuario_admin_id,
+             u.profissional_id,
+             u.telefone_notificacao,
+             p.nome AS profissional_nome,
+             COUNT(a.id)::int AS total_agendamentos
+           FROM usuarios_admin u
+           JOIN profissionais p ON p.id = u.profissional_id
+           LEFT JOIN agendamentos a
+             ON a.profissional_id = u.profissional_id
+            AND a.status IN ('agendado', 'confirmado')
+            AND a.data_hora BETWEEN $1 AND $2
+           LEFT JOIN resumos_diarios_funcionarios r
+             ON r.usuario_admin_id = u.id
+            AND r.data_referencia = $3
+           WHERE u.id = $4
+             AND u.ativo = true
+             AND p.ativo = true
+             AND u.profissional_id IS NOT NULL
+             AND u.telefone_notificacao IS NOT NULL
+             AND r.id IS NULL
+           GROUP BY u.id, u.profissional_id, u.telefone_notificacao, p.nome`,
+          [inicioHoje, fimHoje, dataReferenciaHoje, funcionario.usuario_admin_id],
+        );
+
+        const atual = rows[0];
+        if (!atual || atual.total_agendamentos <= 0) {
+          return;
+        }
+
+        const respostaMeta = await enviarMensagemTemplate({
+          telefone: atual.telefone_notificacao,
+          nomeTemplate: NOME_TEMPLATE_RESUMO_DIARIO,
+          idiomaCodigo: IDIOMA_TEMPLATE,
+          parametrosCorpo: [
+            atual.profissional_nome,
+            dataFormatadaHoje,
+            String(atual.total_agendamentos),
+          ],
+        });
+
+        const wamid = respostaMeta?.messages?.[0]?.id;
+
+        try {
+          await pool.query(
+            `INSERT INTO resumos_diarios_funcionarios
+               (usuario_admin_id, profissional_id, data_referencia, total_agendamentos)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (usuario_admin_id, data_referencia) DO NOTHING`,
+            [
+              atual.usuario_admin_id,
+              atual.profissional_id,
+              dataReferenciaHoje,
+              atual.total_agendamentos,
+            ],
+          );
+        } catch (erroInsert) {
+          logger.error(
+            {
+              usuarioAdminId: atual.usuario_admin_id,
+              profissionalId: atual.profissional_id,
+              wamid,
+              error: erroInsert,
+            },
+            'Resumo diário enviado pela Meta, mas falhou ao registrar no banco',
+          );
+          throw erroInsert;
+        }
+
+        logger.info(
+          {
+            usuarioAdminId: atual.usuario_admin_id,
+            profissionalId: atual.profissional_id,
+            totalAgendamentos: atual.total_agendamentos,
+            wamid,
+          },
+          'Resumo diário de agendamentos enviado ao funcionário',
+        );
+        enviados++;
+      });
+    } catch (error) {
+      logger.error(
+        {
+          usuarioAdminId: funcionario.usuario_admin_id,
+          profissionalId: funcionario.profissional_id,
+          error,
+        },
+        'Falha ao enviar resumo diário de agendamentos ao funcionário',
+      );
+      falhas++;
+    }
+  }
+
+  return { total: funcionarios.length, enviados, falhas };
 }

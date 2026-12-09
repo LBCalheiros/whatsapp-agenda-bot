@@ -54,6 +54,15 @@ export function formatarDataHora(data: Date): string {
   });
 }
 
+export function formatarDataDDMMYYYY(data: Date): string {
+  return data.toLocaleDateString('pt-BR', {
+    timeZone: FUSO_HORARIO,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
 export function formatarDataYYYYMMDD(data: Date): string {
   return new Intl.DateTimeFormat('sv-SE', {
     timeZone: FUSO_HORARIO,

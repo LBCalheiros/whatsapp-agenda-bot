@@ -1,6 +1,7 @@
 jest.mock('@/infra/whatsapp', () => ({
   enviarMensagemTexto: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-txt' }] }),
   enviarMensagemBotoes: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-btn' }] }),
+  enviarMensagemTemplate: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-tpl-simples' }] }),
   enviarMensagemTemplateComBotoes: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-tpl' }] }),
 }));
 
@@ -537,7 +538,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     expect(r2.status).toBe(200);
 
     const chamadasDoNosso = mockEnviarTemplate.mock.calls.filter((c) =>
-      (c[0].payloadsBotoes as string[]).includes(`lembrete_cancelar_${agendamentoId}`),
+      (c[0].payloadsBotoes as string[]).includes(`lembrete_confirmar_${agendamentoId}`),
     );
     expect(chamadasDoNosso).toHaveLength(1);
   });
@@ -610,7 +611,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
 
     // Quando o cron estiver enviando o lembrete do ag1, cancelamos o ag2 no banco!
     mockEnviarTemplate.mockImplementation(async (input: { payloadsBotoes: string[] }) => {
-      if (input.payloadsBotoes.includes(`lembrete_cancelar_${ag1}`)) {
+      if (input.payloadsBotoes.includes(`lembrete_confirmar_${ag1}`)) {
         await pool.query(`UPDATE agendamentos SET status = 'cancelado' WHERE id = $1`, [ag2]);
       }
       return { messages: [{ id: 'wamid-ataque-cron' }] };
@@ -622,7 +623,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     await getCronLembretes(req);
 
     const chamadasParaAg2Cancelado = mockEnviarTemplate.mock.calls.filter((c) =>
-      (c[0].payloadsBotoes as string[]).includes(`lembrete_cancelar_${ag2}`),
+      (c[0].payloadsBotoes as string[]).includes(`lembrete_confirmar_${ag2}`),
     );
     // Esse teste DEVE FALHAR se o cron não re-verificar status IN ('agendado', 'confirmado') dentro do lock!
     expect(chamadasParaAg2Cancelado).toHaveLength(0);
