@@ -2,7 +2,7 @@
 
 Sistema de agendamento de serviços integrado à WhatsApp Cloud API, com atendimento conversacional pelo WhatsApp e painel administrativo para gestão da agenda.
 
-O projeto foi desenvolvido como estudo prático de backend, banco de dados, integração com API externa, concorrência e construção de uma interface administrativa.
+O projeto foi desenvolvido como estudo prático de backend, banco de dados, integração com API externa, concorrência, segurança e construção de uma interface administrativa.
 
 > **Licença:** uso livre para qualquer pessoa, **venda proibida**. Veja o arquivo [LICENSE](LICENSE).
 
@@ -10,7 +10,7 @@ O projeto foi desenvolvido como estudo prático de backend, banco de dados, inte
 
 ### Atendimento pelo WhatsApp
 
-- Recebimento e validação de webhooks da WhatsApp Cloud API.
+- Recebimento e validação de webhooks da WhatsApp Cloud API (`x-hub-signature-256`).
 - Menu conversacional com estado persistido no PostgreSQL.
 - Agendamento de serviços com escolha de horário.
 - Confirmação de agendamento por mensagem interativa.
@@ -18,67 +18,78 @@ O projeto foi desenvolvido como estudo prático de backend, banco de dados, inte
 - Fluxo para falar com um atendente, com o agendamento associado quando o pedido parte de uma tela de agendamento.
 - Mensagem inicial, confirmação e encerramento personalizáveis pela empresa.
 - Mensagens de texto, botões interativos e templates.
-- Proteção contra processamento duplicado de mensagens da Meta.
-- Retry automático para falhas temporárias da API do WhatsApp.
+- Idempotência endurecida com _lease_ (`processando` / `concluida`) para evitar processamento duplicado ou travado de mensagens da Meta.
+- Retry automático com tratamento diferenciado para falhas temporárias e permanentes da API do WhatsApp.
 
 ### Painel administrativo
 
 O painel protegido permite gerenciar:
 
-- Agenda e agendamentos.
-- Profissionais.
+- Agenda, agendamentos e criação de agendamentos manuais.
+- Edição de serviço pré-conclusão e observações dos agendamentos.
+- Profissionais e vínculo com serviços.
 - Serviços.
 - Funcionários e permissões.
-- Regras de disponibilidade.
-- Bloqueios de horários.
+- Regras de disponibilidade e bloqueios de horários.
+- Configurações de antecedência mínima por profissional.
 - Atendimentos humanos.
-- Observações dos agendamentos.
-- Receita por período.
-- Configurações de antecedência mínima.
+- Receita por período e visualização de preços (restritas a `gerente`).
 - Dados da empresa e mensagens do WhatsApp.
 - Limpeza de agendamentos com mais de 30 dias.
+
+A interface do painel conta com:
+
+- Temas claro (**Monokai Light**) e escuro (**Lavender Dark**) com contraste acessível (WCAG AA).
+- Navegação estilo aplicativo: dock flutuante no desktop, barra de abas inferior e _bottom sheet_ no mobile, transições de rota e _skeletons_ com _shimmer_.
+- Cache em memória no padrão **SWR** com escopo isolado por sessão (`usuário:papel:versão_token`), deduplicação de requisições `GET`, prefetch de rotas/dados, invalidação automática em mutações, limpeza em login/logout/401 e polling inteligente que pausa com a aba oculta e revalida ao retornar.
 
 O sistema suporta múltiplos profissionais e permite definir quais serviços cada profissional atende.
 
 ### Regras de agendamento
 
-- Antecedência mínima configurável por profissional.
+- Antecedência mínima configurável por profissional (padrão de 2 horas).
 - Controle de expediente e intervalos entre horários.
 - Bloqueios de disponibilidade.
+- Agendamento manual pelo painel: ignora expediente/disponibilidade e antecedência mínima do bot, mas mantém checagem de conflito, serviço ativo e vínculo `profissional_servicos`.
 - Prevenção de conflitos por sobreposição de horários.
 - Apenas agendamentos `agendado` e `confirmado` ocupam horários.
 - Agendamentos `completo`, `cancelado` e `nao_compareceu` liberam o horário.
 - Cancelamento e remarcação pelo cliente com antecedência mínima de 24 horas.
-- Reagendamento administrativo sem aplicar a antecedência mínima do cliente.
+- Reagendamento administrativo (restrito a `gerente`) sem aplicar a antecedência mínima do cliente.
+- Edição do serviço vinculado a um agendamento antes da conclusão.
 - Conclusão manual: concluir e marcar não comparecimento só ficam disponíveis depois do horário do atendimento, e um status pode ser corrigido pelo outro no histórico.
 - Serviços só podem ser excluídos se nunca foram agendados; caso contrário, são desativados.
 - Histórico das alterações de status e reagendamentos.
 
-### Consistência e concorrência
+### Consistência, concorrência e resiliência
 
-O projeto utiliza recursos do PostgreSQL para lidar com concorrência de forma segura:
+O projeto utiliza recursos do PostgreSQL para lidar com concorrência e falhas externas de forma segura:
 
 - Advisory locks por profissional para serializar operações de agenda.
-- Advisory locks por agendamento para operações concorrentes sobre o mesmo registro.
+- Advisory locks por agendamento para operações concorrentes sobre o mesmo registro (incluindo envio de lembretes no cron).
 - Advisory locks por conversa para evitar processamento simultâneo de mensagens do mesmo telefone.
-- Constraint e índice único para impedir duplicidade de horário entre agendamentos ativos.
-- Idempotência para mensagens recebidas da Meta.
+- Índices únicos parciais para impedir:
+  - duplicidade de horário ativo para o mesmo profissional (`agendamentos_profissional_horario_unique`);
+  - duplicidade de horário ativo para o mesmo cliente (`agendamentos_cliente_horario_ativo_unique`);
+  - mais de um atendimento humano aberto simultaneamente para o mesmo cliente (`conversas_atendimento_cliente_aberto_unique`).
+- Idempotência com _lease_ (`processando` / `concluida`) e recuperação de _leases_ expirados para mensagens recebidas da Meta.
 - Snapshot de duração e preço no momento da criação do agendamento, evitando que alterações posteriores no serviço modifiquem o histórico.
 
 ## Stack
 
 - Next.js 16 com App Router
-- TypeScript
-- React
+- React 19
+- TypeScript 5 (`strict: true`)
+- Tailwind CSS 4
 - PostgreSQL 16
 - `pg`
 - `node-pg-migrate`
 - WhatsApp Cloud API
-- Zod
+- Zod 4
 - Pino
-- Jest e `ts-jest`
+- Jest 30 e `ts-jest`
 - Docker Compose
-- Tailwind CSS
+- GitHub Actions e Vercel
 
 ## Arquitetura
 
@@ -90,28 +101,30 @@ WhatsApp / Painel
    Camada HTTP
        |
        v
-    models/
+     models/
   Regras de domínio
        |
        v
-    infra/
+     infra/
 Banco, autenticação,
 locks, integração WhatsApp
        |
        v
-  PostgreSQL
+   PostgreSQL
 ```
 
-Principais responsabilidades:
+Principais diretórios e responsabilidades:
 
 ```text
-app/api/       Rotas HTTP, autenticação e adaptação das requisições
-app/painel/    Interface administrativa
-models/        Regras de negócio e acesso aos dados do domínio
-infra/         Banco, migrations, sessões, locks, logs e WhatsApp
-lib/           Utilitários usados pelo frontend
-hooks/         Hooks para consumo e atualização das APIs
-tests/         Testes automatizados
+app/api/       Rotas HTTP, autenticação, validação e adaptação das requisições
+app/painel/    Interface administrativa (Client Components e layout protegido)
+components/    Componentes de UI reutilizáveis e shell do painel
+models/        Regras de negócio e queries SQL parametrizadas do domínio
+infra/         Banco, migrations, sessões, rate limit, locks, logs e WhatsApp
+lib/           Utilitários compartilhados com o frontend (API client, cache SWR, mensagens)
+hooks/         Hooks para consumo, cache e polling das APIs
+scripts/       Utilitários CLI operacionais (gestão de admins e agenda)
+tests/         Testes unitários e de integração automatizados
 ```
 
 O webhook recebe o evento da Meta e delega o processamento para a camada de domínio. O estado da conversa é persistido no PostgreSQL, evitando dependência da memória de uma instância específica do Next.js.
@@ -160,42 +173,55 @@ O PostgreSQL armazena, entre outros dados:
 - configurações da empresa
 - mensagens de atendimento
 - usuários administrativos
-- mensagens do WhatsApp já processadas
+- tentativas de login (rate limit)
+- mensagens do WhatsApp já processadas (com _lease_ de idempotência)
 
 A relação `profissional_servicos` permite que um serviço seja oferecido por vários profissionais e que cada profissional tenha seu próprio conjunto de serviços.
 
-## Autenticação e autorização
+## Segurança, autenticação e autorização
 
-O painel utiliza sessão assinada por HMAC armazenada em cookie.
+- **Sessão assinada**: cookie `HttpOnly` assinado com HMAC-SHA256 (`AUTH_SECRET`), verificação em tempo constante (`timingSafeEqual`) e proteção contra maleabilidade de sessão.
+- **Revogação imediata**: a sessão carrega a `versao_token` do usuário; alterações sensíveis (senha, papel, desativação ou logout) incrementam essa versão e invalidam sessões anteriores.
+- **Rate limit no login**: controle de tentativas persistido no PostgreSQL (`tentativas_login`), com proteção contra spoofing de IP.
+- **Headers HTTP de segurança**: configurados no `next.config.ts` (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` e `Strict-Transport-Security` em produção).
+- **Validação de entrada**: validação estrita com Zod nas rotas HTTP, incluindo limites contra overflow de `INT4` e payloads malformados do bot.
+- **Controle de acesso por papel**:
+  - `gerente`: acesso administrativo completo, incluindo preços de agendamentos, receita e reagendamento administrativo.
+  - `funcionario`: acesso limitado ao próprio perfil e ao profissional ao qual está vinculado, com ocultação de preços e receita nas respostas da API.
+- **Proteção de integrações**: webhook validado com `WHATSAPP_APP_SECRET` (`x-hub-signature-256`) e cron protegido por `CRON_SECRET` com comparação em tempo constante.
 
-A sessão contém a versão do token do usuário. Alterações sensíveis, como senha ou papel, podem invalidar sessões anteriores por meio dessa versão.
+## Jobs automáticos, CI/CD e deploy
 
-Existem dois papéis:
+### Cron de lembretes
 
-- `gerente`: acesso administrativo completo.
-- `funcionario`: acesso limitado ao próprio perfil e ao profissional ao qual está vinculado.
-
-As rotas administrativas verificam a sessão e, quando aplicável, o profissional autorizado antes de acessar ou alterar dados.
-
-## Jobs automáticos
-
-Existem rotas protegidas por `CRON_SECRET` para tarefas automáticas:
+A rota protegida por `CRON_SECRET` executa o envio programado de lembretes:
 
 ```text
 /api/cron/lembretes
 ```
 
-O cron de lembretes procura agendamentos que precisam receber o lembrete e evita envio duplicado.
+O cron procura agendamentos elegíveis, usa advisory lock por agendamento e evita envio duplicado. Em produção, está configurado no `vercel.json` via Vercel Cron (`0 11 * * *`).
 
 Não há conclusão automática: agendamentos ativos cujo horário passou continuam na aba Próximos até serem marcados manualmente como concluídos ou como não compareceu.
 
-Em produção, essas rotas podem ser executadas por um scheduler externo, como o Vercel Cron configurado no projeto.
+### Proteção de PR (GitHub Actions)
+
+O workflow `.github/workflows/pr-checks.yml` executa automaticamente em pull requests e pushes na branch `main`:
+
+- `npx eslint --max-warnings 0`
+- `npx prettier --check .`
+- `npx next typegen`
+- `npx tsc --noEmit`
+
+### Build e migrations automáticas (Vercel)
+
+O `vercel.json` usa `npm run build:vercel` (`infra/scripts/vercel-build.js`), que em ambiente de produção (`VERCEL_ENV === 'production'`) aplica automaticamente as migrations pendentes antes do `next build` (priorizando `DATABASE_URL_UNPOOLED`, depois `POSTGRES_URL_NON_POOLING` e `DATABASE_URL`). Em ambientes de preview ou locais, as migrations automáticas são puladas para não alterar o banco de produção.
 
 ## Configuração local
 
 ### Pré-requisitos
 
-- Node.js
+- Node.js (v22 recomendada)
 - Docker
 - Conta/configuração da WhatsApp Cloud API para uso da integração real
 
@@ -250,43 +276,41 @@ Para receber requisições externas durante testes de webhook, a porta `3000` pr
 | ---------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `npm run dev`                                        | Sobe o PostgreSQL, espera ficar pronto, roda as migrations e inicia a aplicação |
 | `npm run services:up`                                | Sobe os serviços locais                                                         |
+| `npm run services:stop`                              | Para os serviços locais sem remover os containers                               |
 | `npm run services:down`                              | Para e remove os serviços locais                                                |
 | `npm run wait-for-postgres`                          | Espera o PostgreSQL aceitar conexões                                            |
 | `npm run migration:up`                               | Executa migrations pendentes                                                    |
 | `npm run migration:create -- <nome>`                 | Cria uma nova migration                                                         |
 | `npm test`                                           | Sobe o banco, roda as migrations e executa a suíte junto com `next dev`         |
-| `npm run lint:check`                                 | Executa ESLint e verifica formatação                                            |
+| `npm run test:watch`                                 | Executa o Jest em modo watch (`--runInBand`)                                    |
+| `npm run lint:check`                                 | Executa ESLint (`--max-warnings 0`) e verifica formatação com Prettier          |
 | `npm run lint:fix`                                   | Corrige lint e formatação                                                       |
 | `npx tsc --noEmit`                                   | Verifica os tipos TypeScript                                                    |
 | `npm run build`                                      | Gera o build de produção                                                        |
+| `npm run build:vercel`                               | Executa migrations em produção (Vercel) e gera o build                          |
 | `npm run postgres`                                   | Abre o `psql` no PostgreSQL local                                               |
 | `npm run admin:criar -- <email> <senha> [telefone]`  | Cria um usuário administrativo                                                  |
 | `npm run admin:resetar-senha -- <email> <novaSenha>` | Redefine a senha de um usuário                                                  |
 | `npm run admin:listar`                               | Lista usuários administrativos                                                  |
-| `admin:excluir -- <email>`                           | Apaga um usuário                                                                |
-| `admin:numero -- <email> [telefone]`                 | Edita ou adiciona um número de telefone ao usuário                              |
+| `npm run admin:excluir -- <email>`                   | Apaga um usuário                                                                |
+| `npm run admin:numero -- <email> [telefone]`         | Edita ou adiciona um número de telefone ao usuário                              |
+| `npm run agendamentos:listar`                        | Consulta o próximo horário disponível de um serviço                             |
 
 ## Testes
 
-Os testes ficam em `tests/` e cobrem diferentes partes da aplicação, incluindo:
+Os testes ficam em `tests/` e cobrem regras de domínio, infraestrutura e rotas HTTP, incluindo:
 
-- Regras de agendamento.
-- Concorrência e conflitos de horário.
-- Snapshot de duração e preço.
-- Conclusão manual e não comparecimento.
-- Configurações da empresa.
-- Exclusão de serviços.
-- Limpeza de agendamentos antigos.
-- CRUD de profissionais.
-- Autorização por profissional.
-- Sessões e autenticação.
-- Hash e verificação de senhas.
-- Assinatura do webhook.
-- Idempotência de mensagens do WhatsApp.
-- Retry da integração com a WhatsApp Cloud API.
-- Conversas concorrentes.
+- Regras de agendamento, agendamento manual, concorrência e conflitos de horário.
+- Snapshot de duração e preço, conclusão manual, não comparecimento e limpeza de agendamentos antigos.
+- CRUD de profissionais, serviços, clientes, disponibilidade e configurações da empresa.
+- Autorização por profissional e visibilidade de preços/receita por papel.
+- Sessões, middleware de autenticação, hash/verificação de senhas, rate limit de login e hardening de segurança.
+- Validação de entradas com Zod, normalização de telefones e utilitários de data/fuso horário.
+- Assinatura do webhook, idempotência com _lease_, retry e resiliência da integração com a WhatsApp Cloud API.
+- Conversas concorrentes, atendimentos humanos e cron de lembretes.
+- Cache SWR do painel administrativo, carregamento de variáveis de ambiente e script de build da Vercel.
 
-A suíte atual conta com **93 testes automatizados**.
+A suíte atual conta com **214 testes automatizados** distribuídos em **31 arquivos de teste**.
 
 `npm test` inicia o `next dev` ao lado do Jest e encerra os dois quando o Jest termina, então não funciona com `npm run dev` já aberto (as duas instâncias disputam a mesma pasta `.next`). Os argumentos de `npm test -- ...` vão para o `concurrently`, não para o Jest.
 
@@ -307,17 +331,27 @@ npm test
 npm run build
 ```
 
+## Fluxo de desenvolvimento com IA
+
+A partir da introdução do CI de proteção de PR no GitHub Actions (PR #41), o projeto passou a adotar **inteligência artificial integrada aos fluxos de desenvolvimento**, utilizada de forma contínua em todas as implementações desde então.
+
+### Como trabalhamos atualmente
+
+- **Contexto e regras versionadas no repositório**: o arquivo [AGENTS.md](AGENTS.md) (referenciado por `CLAUDE.md`) documenta a arquitetura, fronteiras de camadas, invariantes críticas de domínio (concorrência, fuso horário, segurança e limites da Meta), convenções de código e checklist de validação. As _skills_ em `.agents/skills/` complementam o fluxo com diretrizes reutilizáveis de UI/UX e acessibilidade.
+- **Escopo coberto desde a adoção**: o fluxo assistido por IA vem sendo aplicado ponta a ponta nas entregas — desde a configuração do CI no GitHub Actions até a expansão da suíte de testes, endurecimento de segurança (rate limit, headers HTTP, validação e correções de sessão), redesign da interface e cache SWR do painel, migrations automáticas no deploy da Vercel, padronização do `.env.development`, resiliência/idempotência na integração com o WhatsApp e atualização da documentação.
+- **Controle de qualidade e revisão humana**: nenhuma mudança vai direto para a `main`. Cada tarefa segue o fluxo de branch dedicada, Pull Request, validação automática no GitHub Actions (`eslint --max-warnings 0`, `prettier --check .`, `next typegen` e `tsc --noEmit`), testes contra o PostgreSQL local e revisão humana antes do merge.
+
 ## Status
 
 O projeto está em desenvolvimento e foi construído como projeto pessoal de estudo.
 
-A implementação atual está validada com testes automatizados, TypeScript, ESLint e Prettier.
+A implementação atual está validada com testes automatizados, TypeScript, ESLint, Prettier e verificações automáticas em PR via GitHub Actions.
 
 A integração real com a WhatsApp Cloud API depende da configuração das credenciais, webhook e recursos correspondentes na plataforma da Meta.
 
 ## Licença
 
-Este projeto usa a **Licença de Uso Livre Sem Venda**. O texto completo e válido está no arquivo [LICENSE](LICENSE). O resumo abaixo não o substitui.
+Este projeto usa a **Licença de Uso Livre Sem Venda (versão 1.2)**. O texto completo e válido está no arquivo [LICENSE](LICENSE). O resumo abaixo não o substitui.
 
 - Qualquer pessoa pode usar, copiar, estudar, modificar e distribuir o código, gratuitamente e para qualquer finalidade, inclusive na própria atividade empresarial. Exemplo: uma empresa usar o sistema para agendar os atendimentos dos seus clientes.
 - É **proibido vender** o software, suas cópias, versões modificadas ou o acesso a eles. Isso inclui licenças, assinaturas e a oferta do acesso ao software como produto pago.
@@ -328,6 +362,6 @@ Este projeto usa a **Licença de Uso Livre Sem Venda**. O texto completo e váli
 
 Esta licença **não é open source** segundo a definição da OSI, porque proíbe a venda. O código está aberto para uso e estudo, mas a licença é personalizada, e o GitHub a exibirá como licença não reconhecida.
 
-O sistema depende de serviços de terceiros, como a WhatsApp Cloud API da Meta, hospedagem e banco de dados, cada um com termos próprios. Quem opera o sistema é responsável por cumpri-los e pelo tratamento de dados pessoais conforme a LGPD.
+O sistema depende de serviços e bibliotecas de terceiros (como a WhatsApp Cloud API da Meta, hospedagem, CI/CD e banco de dados), e o repositório pode conter arquivos de apoio ou skills de terceiros sob licenças próprias (como Apache 2.0 em `.agents/skills/`), cada um regido por seus próprios termos. Quem opera o sistema é responsável por cumpri-los e pelo tratamento de dados pessoais conforme a LGPD.
 
 Este projeto não aceita contribuições externas.

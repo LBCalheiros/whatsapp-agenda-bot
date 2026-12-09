@@ -1,4 +1,4 @@
-LICENÇA DE USO LIVRE SEM VENDA, versão 1.1
+LICENÇA DE USO LIVRE SEM VENDA, versão 1.2
 
 Copyright (c) 2026 Lucca Barros Calheiros (GitHub: @LBCalheiros)
 
@@ -7,8 +7,9 @@ Todos os direitos reservados, exceto os expressamente concedidos abaixo.
 
 1. DEFINIÇÕES
 
-"Software": o código-fonte, a documentação e os demais arquivos deste
-repositório.
+"Software": o código-fonte, a documentação, os scripts e os demais arquivos
+deste repositório de autoria do titular, excluindo componentes, bibliotecas e
+arquivos de terceiros regidos por licenças próprias.
 
 "Obra Derivada": qualquer modificação, adaptação, tradução ou obra que
 incorpore parte do Software.
@@ -110,12 +111,16 @@ quando existir, é a prevista no respectivo contrato.
 9. COMPONENTES E SERVIÇOS DE TERCEIROS E DADOS PESSOAIS
 
 O Software depende de bibliotecas e serviços de terceiros (por exemplo,
-Next.js, PostgreSQL, WhatsApp Cloud API da Meta, serviços de hospedagem e de
-banco de dados), regidos por seus próprios termos. Esta licença não se aplica
-a eles. Quem opera o Software é responsável por cumprir esses termos e pelo
-tratamento de dados pessoais conforme a legislação aplicável, incluindo a Lei
-Geral de Proteção de Dados (LGPD). Quem presta Serviços Profissionais com
-acesso a dados pessoais deve tratá-los conforme a LGPD e o contrato firmado
+Next.js, PostgreSQL, WhatsApp Cloud API da Meta, plataformas de hospedagem,
+CI/CD e serviços de banco de dados) e o repositório pode conter arquivos de
+apoio ou skills de terceiros distribuídos sob licenças próprias (por exemplo,
+sob a licença Apache 2.0 em .agents/skills/), regidos por seus próprios termos.
+Esta licença não se aplica a eles. Quem opera o Software é responsável por
+cumprir esses termos e pelo tratamento de dados pessoais conforme a legislação
+aplicável, incluindo a Lei Geral de Proteção de Dados (LGPD), abrangendo dados
+de clientes, agendamentos, atendimentos e registros de segurança ou acesso
+(como endereços IP e tentativas de login). Quem presta Serviços Profissionais
+com acesso a dados pessoais deve tratá-los conforme a LGPD e o contrato firmado
 com o contratante.
 
 
