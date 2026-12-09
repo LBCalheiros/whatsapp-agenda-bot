@@ -19,11 +19,25 @@ describe('infra/data', () => {
     expect(formatarDataYYYYMMDD(instante)).toBe('2026-10-06');
   });
 
-  it('rejeita formato inválido e datas impossíveis em criarDataBRT', () => {
-    expect(() => criarDataBRT('06/10/2026')).toThrow(/YYYY-MM-DD/);
-    expect(() => criarDataBRT('2026-1-6')).toThrow(/YYYY-MM-DD/);
-    expect(() => criarDataBRT('2026-02-30')).toThrow('Data inválida');
-    expect(() => criarDataBRT('2026-04-31')).toThrow('Data inválida');
+  it('rejeita formato inválido e datas impossíveis em criarDataBRT lançando AppError 400', () => {
+    for (const [entrada, padrao] of [
+      ['06/10/2026', /YYYY-MM-DD/],
+      ['2026-1-6', /YYYY-MM-DD/],
+      ['2026-02-30', /Data inválida/],
+      ['2026-04-31', /Data inválida/],
+    ] as const) {
+      let capturado: unknown;
+      try {
+        criarDataBRT(entrada);
+      } catch (error) {
+        capturado = error;
+      }
+      expect(capturado).toMatchObject({
+        name: 'AppError',
+        statusCode: 400,
+        message: expect.stringMatching(padrao),
+      });
+    }
   });
 
   it('calcula início e fim do dia BRT corretamente mesmo na virada de dia UTC', () => {
