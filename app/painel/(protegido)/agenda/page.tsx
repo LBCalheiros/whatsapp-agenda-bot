@@ -1,11 +1,13 @@
 'use client';
 
 import { useMemo, useState, FormEvent } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { Badge, TomBadge } from '@/components/ui/Badge';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { formatarDataYYYYMMDD } from '@/infra/data';
@@ -59,8 +61,16 @@ const ROTULOS_STATUS: Record<StatusAgendamento, string> = {
   agendado: 'Agendado',
   confirmado: 'Confirmado',
   cancelado: 'Cancelado',
-  completo: 'Completo',
+  completo: 'Concluído',
   nao_compareceu: 'Não compareceu',
+};
+
+const TONS_STATUS: Record<StatusAgendamento, TomBadge> = {
+  agendado: 'info',
+  confirmado: 'sucesso',
+  cancelado: 'neutro',
+  completo: 'acento',
+  nao_compareceu: 'perigo',
 };
 
 const INTERVALO_LISTA_MS = 15000;
@@ -108,7 +118,6 @@ function SecaoServico({
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
-  // o serviço atual pode ter sido desativado depois do agendamento
   const opcoes = servicos.some((servico) => servico.id === agendamento.servico_id)
     ? servicos
     : [{ id: agendamento.servico_id, nome: agendamento.servico_nome }, ...servicos];
@@ -131,15 +140,14 @@ function SecaoServico({
   }
 
   return (
-    <div>
-      <h2 className="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">
-        Serviço
-      </h2>
-      <form onSubmit={salvar} className="flex items-center gap-2">
+    <div className="flex flex-col gap-2">
+      <h3 className="text-sm font-semibold text-tinta">Alterar serviço</h3>
+      <form onSubmit={salvar} className="flex flex-wrap items-center gap-2">
         <select
+          aria-label="Serviço do agendamento"
           value={servicoId}
           onChange={(e) => setServicoId(Number(e.target.value))}
-          className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+          className="campo-base min-w-0 flex-1 sm:max-w-xs"
         >
           {opcoes.map((servico) => (
             <option key={servico.id} value={servico.id}>
@@ -147,14 +155,17 @@ function SecaoServico({
             </option>
           ))}
         </select>
-        <Button type="submit" disabled={salvando || servicoId === agendamento.servico_id}>
-          Salvar serviço
+        <Button
+          type="submit"
+          tamanho="sm"
+          disabled={salvando || servicoId === agendamento.servico_id}
+        >
+          {salvando ? 'Salvando…' : 'Salvar serviço'}
         </Button>
       </form>
       {erro && <ErrorState mensagem={erro} />}
-      <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-        Só dá para trocar o serviço até a confirmação. A duração e o preço passam a ser os do novo
-        serviço.
+      <p className="text-xs text-tinta-suave">
+        Disponível até a confirmação. Duração e preço passam a refletir o novo serviço.
       </p>
     </div>
   );
@@ -174,7 +185,6 @@ function SecaoReceita() {
       const hojeStr = formatarDataYYYYMMDD(new Date());
       return { dataInicio: hojeStr, dataFim: hojeStr };
     }
-    // mes: do dia 1 até hoje
     const agora = new Date();
     const inicioMes = new Date(agora.getFullYear(), agora.getMonth(), 1);
     return { dataInicio: formatarDataYYYYMMDD(inicioMes), dataFim: formatarDataYYYYMMDD(agora) };
@@ -192,12 +202,13 @@ function SecaoReceita() {
   const receitaEstado = useApiPolling<Receita>(caminho, 30000);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="animate-painel flex flex-col gap-5">
+      <div className="flex flex-wrap items-center gap-2.5">
         <select
+          aria-label="Período da receita"
           value={periodo}
           onChange={(e) => setPeriodo(e.target.value as PeriodoReceita)}
-          className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+          className="campo-base"
         >
           <option value="mes">Este mês</option>
           <option value="hoje">Hoje</option>
@@ -205,81 +216,82 @@ function SecaoReceita() {
           <option value="personalizado">Personalizado</option>
         </select>
         {periodo === 'personalizado' && (
-          <>
+          <div className="flex flex-wrap items-center gap-2">
             <input
+              aria-label="Data inicial"
               type="date"
               value={dataInicioCustom}
               onChange={(e) => setDataInicioCustom(e.target.value)}
-              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+              className="campo-base font-mono tabular-nums"
             />
-            <span className="text-sm text-gray-400">até</span>
+            <span className="text-xs text-tinta-suave">até</span>
             <input
+              aria-label="Data final"
               type="date"
               value={dataFimCustom}
               onChange={(e) => setDataFimCustom(e.target.value)}
-              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+              className="campo-base font-mono tabular-nums"
             />
-          </>
+          </div>
         )}
       </div>
 
-      {receitaEstado.status === 'carregando' && <LoadingState texto="Carregando..." />}
+      {receitaEstado.status === 'carregando' && <LoadingState texto="Calculando receita…" />}
       {receitaEstado.status === 'erro' && <ErrorState mensagem={receitaEstado.mensagem} />}
 
       {receitaEstado.status === 'sucesso' && (
         <>
-          <Card>
-            <p className="text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">
-              Total no período
-            </p>
-            <p className="mt-1 text-3xl font-semibold text-gray-900 dark:text-gray-100">
+          <Card className="relative overflow-hidden">
+            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-acento" />
+            <p className="text-xs font-medium text-tinta-suave">Total no período</p>
+            <p className="mt-2 font-mono text-3xl font-bold tracking-tight text-tinta tabular-nums">
               {formatarMoeda(receitaEstado.dados.totalGeral)}
             </p>
             {receitaEstado.dados.quantidadeSemPreco > 0 && (
-              <p className="mt-2 text-xs text-gray-400 dark:text-gray-500">
-                {receitaEstado.dados.quantidadeSemPreco} agendamento(s) concluído(s) usam serviço
-                sem preço definido — contam na quantidade abaixo mas somam R$ 0,00. Defina o preço
-                em{' '}
-                <a href="/painel/servicos" className="underline">
+              <p className="mt-2 text-xs text-tinta-suave">
+                {receitaEstado.dados.quantidadeSemPreco} agendamento(s) concluído(s) sem preço
+                definido (somam R$ 0,00). Ajuste os valores em{' '}
+                <Link href="/painel/servicos" className="font-medium text-acento hover:underline">
                   Serviços
-                </a>{' '}
-                se isso não estiver certo.
+                </Link>
+                .
               </p>
             )}
           </Card>
 
           <Card>
-            <h2 className="mb-3 text-sm font-semibold text-gray-900 dark:text-gray-100">
+            <h2 className="mb-3 border-b border-borda pb-3 text-base font-semibold text-tinta">
               Por serviço
             </h2>
             {receitaEstado.dados.porServico.length === 0 ? (
-              <p className="text-xs text-gray-400 dark:text-gray-500">
+              <p className="py-4 text-center text-xs text-tinta-suave">
                 Nenhum agendamento concluído nesse período.
               </p>
             ) : (
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-200 text-left text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">
-                    <th className="pb-2 font-medium">Serviço</th>
-                    <th className="pb-2 font-medium">Qtd.</th>
-                    <th className="pb-2 text-right font-medium">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {receitaEstado.dados.porServico.map((linha) => (
-                    <tr
-                      key={linha.servicoId}
-                      className="border-b border-gray-100 last:border-0 dark:border-gray-800"
-                    >
-                      <td className="py-2 text-gray-900 dark:text-gray-100">{linha.servicoNome}</td>
-                      <td className="py-2 text-gray-600 dark:text-gray-400">{linha.quantidade}</td>
-                      <td className="py-2 text-right text-gray-900 dark:text-gray-100">
-                        {formatarMoeda(linha.total)}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[320px] text-sm">
+                  <thead>
+                    <tr className="border-b border-borda text-left text-xs text-tinta-suave">
+                      <th className="pb-2.5 font-semibold">Serviço</th>
+                      <th className="pb-2.5 font-semibold">Qtd.</th>
+                      <th className="pb-2.5 text-right font-semibold">Total</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-borda">
+                    {receitaEstado.dados.porServico.map((linha) => (
+                      <tr key={linha.servicoId}>
+                        <td className="py-2.5 font-medium text-tinta">{linha.servicoNome}</td>
+                        <td className="py-2.5 font-mono text-tinta-secundaria tabular-nums">
+                          {linha.quantidade}
+                        </td>
+                        <td className="py-2.5 text-right font-mono font-semibold text-tinta tabular-nums">
+                          {formatarMoeda(linha.total)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </Card>
         </>
@@ -316,7 +328,6 @@ export default function AgendaPage() {
   const euEstado = useApiPolling<EuMesmo>('/api/auth/me', 60000);
   const souGerente = euEstado.status === 'sucesso' && euEstado.dados.role === 'gerente';
 
-  // se o papel deixar de ser gerente com a aba de receita aberta, cai em Próximos
   const aba: Aba =
     abaEscolhida === 'receita' && euEstado.status === 'sucesso' && !souGerente
       ? 'proximos'
@@ -361,6 +372,8 @@ export default function AgendaPage() {
   const lista = listaEstado.status === 'sucesso' ? listaEstado.dados : [];
   const selecionado = lista.find((a) => a.id === selecionadoId) ?? null;
 
+  const mostrandoDetalheMobile = aba !== 'receita' && (criando || Boolean(selecionado));
+
   function forcarAtualizacao() {
     setRefreshKey((k) => k + 1);
   }
@@ -383,7 +396,6 @@ export default function AgendaPage() {
   }
 
   function aoCriarAgendamento(criado: AgendamentoCriado) {
-    // limpa os filtros para o agendamento novo não ficar escondido da lista
     setPeriodo('todos');
     setFiltroServicoId('');
     setFiltroCliente('');
@@ -476,7 +488,7 @@ export default function AgendaPage() {
       const previa = await apiFetch<{ total: number; dias: number }>('/api/agendamentos/antigos');
 
       if (previa.total === 0) {
-        setResultadoLimpeza(`Não há agendamentos com mais de ${previa.dias} dias pra limpar.`);
+        setResultadoLimpeza(`Não há agendamentos com mais de ${previa.dias} dias para limpar.`);
         return;
       }
 
@@ -566,43 +578,61 @@ export default function AgendaPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6 md:h-[calc(100vh-3rem)] md:flex-row">
-      <div className="w-full shrink-0 overflow-y-auto md:w-80">
+    <div className="animate-entrar flex flex-col gap-5 lg:h-[calc(100vh-3.5rem)] lg:flex-row">
+      <section
+        aria-label="Lista e filtros da agenda"
+        className={`w-full shrink-0 flex-col overflow-y-auto lg:flex lg:w-84 ${
+          mostrandoDetalheMobile ? 'hidden' : 'flex'
+        }`}
+      >
         <div className="mb-4 flex items-center justify-between gap-2">
-          <h1 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">Agenda</h1>
-          <Button onClick={iniciarCriacao} disabled={criando}>
-            Novo agendamento
+          <h1 className="text-2xl font-bold tracking-tight text-tinta">Agenda</h1>
+          <Button tamanho="sm" onClick={iniciarCriacao} disabled={criando}>
+            Novo
           </Button>
         </div>
 
-        <div className="mb-4 flex gap-1 rounded-md bg-gray-100 p-1 dark:bg-gray-800">
+        <div
+          role="tablist"
+          aria-label="Visualização da agenda"
+          className="mb-4 flex gap-1 rounded-xl border border-borda bg-subtle p-1"
+        >
           <button
+            type="button"
+            role="tab"
+            aria-selected={aba === 'proximos'}
             onClick={() => trocarAba('proximos')}
-            className={`flex-1 rounded px-2 py-1.5 text-sm font-medium transition-colors ${
+            className={`foco-visivel flex-1 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-[background-color,color,box-shadow] duration-150 ${
               aba === 'proximos'
-                ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
-                : 'text-gray-500 dark:text-gray-400'
+                ? 'bg-elevated text-tinta shadow-2xs'
+                : 'text-tinta-suave hover:text-tinta'
             }`}
           >
             Próximos
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={aba === 'historico'}
             onClick={() => trocarAba('historico')}
-            className={`flex-1 rounded px-2 py-1.5 text-sm font-medium transition-colors ${
+            className={`foco-visivel flex-1 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-[background-color,color,box-shadow] duration-150 ${
               aba === 'historico'
-                ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
-                : 'text-gray-500 dark:text-gray-400'
+                ? 'bg-elevated text-tinta shadow-2xs'
+                : 'text-tinta-suave hover:text-tinta'
             }`}
           >
             Histórico
           </button>
           {souGerente && (
             <button
+              type="button"
+              role="tab"
+              aria-selected={aba === 'receita'}
               onClick={() => trocarAba('receita')}
-              className={`flex-1 rounded px-2 py-1.5 text-sm font-medium transition-colors ${
+              className={`foco-visivel flex-1 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-[background-color,color,box-shadow] duration-150 ${
                 aba === 'receita'
-                  ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
-                  : 'text-gray-500 dark:text-gray-400'
+                  ? 'bg-elevated text-tinta shadow-2xs'
+                  : 'text-tinta-suave hover:text-tinta'
               }`}
             >
               Receita
@@ -614,9 +644,10 @@ export default function AgendaPage() {
           <div className="mb-4 flex flex-col gap-2">
             {aba === 'proximos' && (
               <select
+                aria-label="Filtrar por período"
                 value={periodo}
                 onChange={(e) => setPeriodo(e.target.value as Periodo)}
-                className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+                className="campo-base w-full"
               >
                 <option value="todos">Todos os períodos</option>
                 <option value="hoje">Hoje</option>
@@ -626,22 +657,24 @@ export default function AgendaPage() {
             )}
             {aba === 'historico' && (
               <select
+                aria-label="Filtrar por status do histórico"
                 value={filtroStatusHistorico}
                 onChange={(e) =>
                   setFiltroStatusHistorico(e.target.value as typeof filtroStatusHistorico)
                 }
-                className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+                className="campo-base w-full"
               >
-                <option value="">Todos</option>
+                <option value="">Todos os status</option>
                 <option value="cancelado">Só cancelados</option>
                 <option value="completo">Só concluídos</option>
                 <option value="nao_compareceu">Só não compareceu</option>
               </select>
             )}
             <select
+              aria-label="Filtrar por serviço"
               value={filtroServicoId}
               onChange={(e) => setFiltroServicoId(e.target.value)}
-              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+              className="campo-base w-full"
             >
               <option value="">Todos os serviços</option>
               {servicos.map((s) => (
@@ -651,67 +684,96 @@ export default function AgendaPage() {
               ))}
             </select>
             <input
-              type="text"
+              aria-label="Buscar cliente por nome ou telefone"
+              type="search"
               value={filtroCliente}
               onChange={(e) => setFiltroCliente(e.target.value)}
-              placeholder="Buscar por nome ou telefone..."
-              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+              placeholder="Buscar nome ou telefone…"
+              className="campo-base w-full"
             />
           </div>
         )}
 
         {aba !== 'receita' && listaEstado.status === 'carregando' && (
-          <LoadingState texto="Carregando..." />
+          <LoadingState texto="Carregando agenda…" />
         )}
         {aba !== 'receita' && listaEstado.status === 'erro' && (
           <ErrorState mensagem={listaEstado.mensagem} />
         )}
 
         {aba !== 'receita' && listaEstado.status === 'sucesso' && (
-          <ul className="flex flex-col gap-1">
-            {lista.length === 0 && (
-              <p className="text-xs text-gray-400 dark:text-gray-500">
-                Nenhum agendamento encontrado.
-              </p>
-            )}
-
+          <div className="flex flex-col gap-2">
             {aba === 'historico' && souGerente && (
-              <div className="flex flex-col gap-1">
-                <Button variante="secundario" onClick={limparAntigos} disabled={limpando}>
-                  Limpar agendamentos antigos
+              <div className="mb-1 flex flex-col gap-1.5">
+                <Button
+                  variante="secundario"
+                  tamanho="sm"
+                  onClick={limparAntigos}
+                  disabled={limpando}
+                >
+                  {limpando ? 'Limpando…' : 'Limpar agendamentos antigos'}
                 </Button>
                 {resultadoLimpeza && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400">{resultadoLimpeza}</p>
+                  <p role="status" aria-live="polite" className="text-xs text-tinta-suave">
+                    {resultadoLimpeza}
+                  </p>
                 )}
                 {erroLimpeza && <ErrorState mensagem={erroLimpeza} />}
               </div>
             )}
 
-            {lista.map((agendamento) => (
-              <li key={agendamento.id}>
-                <button
-                  onClick={() => selecionar(agendamento)}
-                  className={`w-full rounded px-3 py-2 text-left text-sm transition-colors ${
-                    selecionadoId === agendamento.id
-                      ? 'bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900'
-                      : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'
-                  }`}
-                >
-                  <div className="font-medium">
-                    {agendamento.cliente_nome ?? agendamento.cliente_telefone}
-                  </div>
-                  <div className="text-xs opacity-75">
-                    {formatarDataHora(agendamento.data_hora)} · {agendamento.servico_nome}
-                    {aba === 'historico' ? ` · ${ROTULOS_STATUS[agendamento.status]}` : ''}
-                  </div>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+            <ul className="flex flex-col gap-1.5">
+              {lista.length === 0 && (
+                <li className="rounded-xl border border-dashed border-borda p-6 text-center text-xs text-tinta-suave">
+                  Nenhum agendamento encontrado.
+                </li>
+              )}
 
-      <div className="flex-1">
+              {lista.map((agendamento) => {
+                const ativo = selecionadoId === agendamento.id;
+                return (
+                  <li key={agendamento.id}>
+                    <button
+                      type="button"
+                      onClick={() => selecionar(agendamento)}
+                      className={`foco-visivel w-full cursor-pointer rounded-xl border px-3.5 py-2.5 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.99] ${
+                        ativo
+                          ? 'border-acento bg-acento-suave text-acento-suave-tinta'
+                          : 'border-borda bg-elevated text-tinta hover:border-borda-forte hover:bg-subtle'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold">
+                          {agendamento.cliente_nome ?? agendamento.cliente_telefone}
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] opacity-80 tabular-nums">
+                          {formatarDataHora(agendamento.data_hora)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-2 text-xs opacity-80">
+                        <span className="truncate">{agendamento.servico_nome}</span>
+                        <Badge
+                          tom={TONS_STATUS[agendamento.status]}
+                          className="shrink-0 text-[10px]"
+                        >
+                          {ROTULOS_STATUS[agendamento.status]}
+                        </Badge>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </section>
+
+      <section
+        aria-label="Detalhes do agendamento"
+        className={`min-w-0 flex-1 ${
+          aba === 'receita' || mostrandoDetalheMobile ? 'block' : 'hidden lg:block'
+        }`}
+      >
         {aba === 'receita' && <SecaoReceita />}
 
         {criando && (
@@ -723,67 +785,90 @@ export default function AgendaPage() {
         )}
 
         {!criando && aba !== 'receita' && !selecionado && (
-          <Card className="flex md:h-full items-center justify-center">
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              Selecione um agendamento à esquerda.
+          <Card className="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 text-center">
+            <p className="text-sm font-medium text-tinta-secundaria">
+              Nenhum agendamento selecionado
+            </p>
+            <p className="text-xs text-tinta-suave">
+              Escolha um item na lista ou clique em Novo para criar um agendamento manual.
             </p>
           </Card>
         )}
 
         {!criando && aba !== 'receita' && selecionado && (
-          <Card className="flex md:h-full flex-col gap-4 overflow-y-auto">
-            <div className="border-b border-gray-200 pb-3 dark:border-gray-700">
+          <Card
+            key={selecionado.id}
+            className="animate-painel flex flex-col gap-5 overflow-y-auto lg:h-full"
+          >
+            <div className="lg:hidden">
+              <Button
+                variante="fantasma"
+                tamanho="sm"
+                onClick={() => setSelecionadoId(null)}
+                className="-ml-2"
+              >
+                Voltar para agenda
+              </Button>
+            </div>
+
+            <div className="border-b border-borda pb-4">
               {editandoNome ? (
-                <form onSubmit={salvarNome} className="flex items-center gap-2">
+                <form onSubmit={salvarNome} className="flex flex-wrap items-center gap-2">
                   <input
-                    autoFocus
+                    aria-label="Nome do cliente"
+                    name="nomeCliente"
                     value={nomeRascunho}
                     onChange={(e) => setNomeRascunho(e.target.value)}
-                    className="rounded-md border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+                    className="campo-base min-w-0 flex-1 sm:max-w-xs"
                   />
-                  <button
+                  <Button
                     type="submit"
+                    tamanho="sm"
                     disabled={salvandoNome || !nomeRascunho.trim()}
-                    className="text-xs font-medium text-gray-900 hover:underline disabled:opacity-50 dark:text-gray-100"
                   >
                     Salvar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditandoNome(false)}
-                    className="text-xs text-gray-500 hover:underline dark:text-gray-400"
-                  >
+                  </Button>
+                  <Button variante="fantasma" tamanho="sm" onClick={() => setEditandoNome(false)}>
                     Cancelar
-                  </button>
+                  </Button>
                 </form>
               ) : (
-                <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">
-                  {selecionado.cliente_nome ?? 'Cliente sem nome'}{' '}
-                  <button
-                    onClick={iniciarEdicaoNome}
-                    className="text-xs font-normal text-gray-400 hover:underline dark:text-gray-500"
-                  >
-                    editar
-                  </button>
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h2 className="truncate text-lg font-bold text-tinta">
+                      {selecionado.cliente_nome ?? 'Cliente sem nome'}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={iniciarEdicaoNome}
+                      className="foco-visivel cursor-pointer rounded text-xs font-medium text-acento hover:underline"
+                    >
+                      Editar nome
+                    </button>
+                  </div>
+                  <Badge tom={TONS_STATUS[selecionado.status]}>
+                    {ROTULOS_STATUS[selecionado.status]}
+                  </Badge>
+                </div>
               )}
-              <p className="text-xs text-gray-500 dark:text-gray-400">
+
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-tinta-secundaria">
                 <a
                   href={linkWhatsapp(selecionado.cliente_telefone)}
                   target="_blank"
                   rel="noreferrer"
-                  className="hover:underline"
+                  className="foco-visivel rounded font-mono text-acento hover:underline tabular-nums"
                 >
                   {selecionado.cliente_telefone}
                 </a>
-              </p>
-              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                {selecionado.servico_nome} ({selecionado.duracao_minutos}min) com{' '}
-                {selecionado.profissional_nome}
-              </p>
-              <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                Status: {ROTULOS_STATUS[selecionado.status]}
-              </p>
+                <span className="font-mono tabular-nums">
+                  {formatarDataHora(selecionado.data_hora)}
+                </span>
+                <span>
+                  {selecionado.servico_nome} ({selecionado.duracao_minutos} min)
+                </span>
+                <span>Profissional: {selecionado.profissional_nome}</span>
+              </div>
             </div>
 
             {erroAcao && <ErrorState mensagem={erroAcao} />}
@@ -799,52 +884,52 @@ export default function AgendaPage() {
                   />
                 )}
 
-                <div>
-                  <h2 className="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">
-                    Reagendar
-                  </h2>
-                  <form onSubmit={reagendar} className="flex items-center gap-2">
+                <div className="flex flex-col gap-2">
+                  <h3 className="text-sm font-semibold text-tinta">Reagendar</h3>
+                  <form onSubmit={reagendar} className="flex flex-wrap items-center gap-2">
                     <input
+                      aria-label="Nova data e hora"
                       type="datetime-local"
                       value={novaDataHora}
                       onChange={(e) => setNovaDataHora(e.target.value)}
-                      className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+                      className="campo-base font-mono tabular-nums"
                     />
-                    <Button type="submit" disabled={salvando || !novaDataHora}>
-                      Confirmar
+                    <Button type="submit" tamanho="sm" disabled={salvando || !novaDataHora}>
+                      {salvando ? 'Confirmando…' : 'Confirmar horário'}
                     </Button>
                   </form>
-                  <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                    Sem checagem de disponibilidade, qualquer horário é aceito.
+                  <p className="text-xs text-tinta-suave">
+                    Reagendamento administrativo aceita qualquer horário sem conflito.
                   </p>
                 </div>
 
-                <div>
-                  <h2 className="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">
-                    Observações
-                  </h2>
-                  <form onSubmit={salvarObservacoes} className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2">
+                  <h3 className="text-sm font-semibold text-tinta">Observações</h3>
+                  <form onSubmit={salvarObservacoes} className="flex flex-col gap-2.5">
                     <textarea
+                      aria-label="Observações do agendamento"
                       value={observacoesRascunho}
                       onChange={(e) => setObservacoesRascunho(e.target.value)}
                       rows={4}
-                      placeholder="Nenhuma observação..."
-                      className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:border-gray-500 focus:outline-none dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+                      placeholder="Nenhuma observação registrada…"
+                      className="campo-base w-full resize-y"
                     />
-                    <Button type="submit" disabled={salvando} className="self-start">
-                      Salvar observações
-                    </Button>
+                    <div>
+                      <Button type="submit" tamanho="sm" disabled={salvando}>
+                        {salvando ? 'Salvando…' : 'Salvar observações'}
+                      </Button>
+                    </div>
                   </form>
                 </div>
 
                 {['agendado', 'confirmado'].includes(selecionado.status) && (
-                  <div className="mt-auto flex flex-wrap gap-2 border-t border-gray-200 pt-3 dark:border-gray-700">
+                  <div className="mt-auto flex flex-wrap gap-2 border-t border-borda pt-4">
                     {new Date(selecionado.data_hora) <= new Date() ? (
                       <>
                         <Button onClick={concluir} disabled={salvando}>
                           Marcar como concluído
                         </Button>
-                        <Button variante="secundario" onClick={naoCompareceu} disabled={salvando}>
+                        <Button variante="perigo" onClick={naoCompareceu} disabled={salvando}>
                           Não compareceu
                         </Button>
                       </>
@@ -855,7 +940,7 @@ export default function AgendaPage() {
                             Confirmar agendamento
                           </Button>
                         )}
-                        <Button variante="secundario" onClick={cancelar} disabled={salvando}>
+                        <Button variante="perigo" onClick={cancelar} disabled={salvando}>
                           Cancelar agendamento
                         </Button>
                       </>
@@ -866,26 +951,23 @@ export default function AgendaPage() {
             )}
 
             {aba === 'historico' && (
-              <div className="flex flex-1 flex-col">
-                <h2 className="mb-2 text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">
-                  Observações
-                </h2>
-                <p className="text-sm text-gray-700 dark:text-gray-300">
+              <div className="flex flex-1 flex-col gap-3">
+                <h3 className="text-sm font-semibold text-tinta">Observações</h3>
+                <p className="rounded-xl border border-borda bg-subtle/60 p-3.5 text-sm text-tinta-secundaria whitespace-pre-wrap">
                   {selecionado.observacoes || 'Nenhuma observação registrada.'}
                 </p>
-                <p className="mt-3 text-xs text-gray-400 dark:text-gray-500">
-                  Agendamentos do histórico não podem ser reagendados ou ter observações editadas —
-                  use a aba &quot;Próximos&quot; pra agendamentos futuros.
+                <p className="text-xs text-tinta-suave">
+                  Agendamentos no histórico não podem ser reagendados nem ter observações editadas.
                 </p>
                 {selecionado.status === 'completo' && (
-                  <div className="mt-auto border-t border-gray-200 pt-3 dark:border-gray-700">
+                  <div className="mt-auto border-t border-borda pt-4">
                     <Button variante="secundario" onClick={naoCompareceu} disabled={salvando}>
                       Alterar para não compareceu
                     </Button>
                   </div>
                 )}
                 {selecionado.status === 'nao_compareceu' && (
-                  <div className="mt-auto border-t border-gray-200 pt-3 dark:border-gray-700">
+                  <div className="mt-auto border-t border-borda pt-4">
                     <Button variante="secundario" onClick={concluir} disabled={salvando}>
                       Alterar para concluído
                     </Button>
@@ -895,7 +977,7 @@ export default function AgendaPage() {
             )}
           </Card>
         )}
-      </div>
+      </section>
     </div>
   );
 }

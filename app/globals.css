@@ -2,27 +2,271 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ==========================================================================
+   Tema Claro: Monokai Light
+   Papel quente, tinta carvão #272822 e acentos vibrantes do Monokai com
+   contraste acessível (WCAG AA) em superfícies claras.
+   ========================================================================== */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+
+  --surface-canvas: #f6f5ee;
+  --surface-elevated: #ffffff;
+  --surface-subtle: #edeae0;
+  --surface-hover: #e5e1d4;
+
+  --border-default: #dcd8c8;
+  --border-strong: #c4bfa9;
+
+  --ink-primary: #272822;
+  --ink-secondary: #575548;
+  --ink-muted: #726f60;
+
+  --accent-primary: #d61f69;
+  --accent-primary-hover: #b61657;
+  --accent-primary-ink: #ffffff;
+  --accent-secondary: #7c4dff;
+  --accent-soft: #fce8f1;
+  --accent-soft-ink: #a81550;
+
+  --status-success-bg: #ebf5dc;
+  --status-success-border: #c3df97;
+  --status-success-ink: #3f6b0c;
+
+  --status-info-bg: #e1f4f8;
+  --status-info-border: #9fd8e6;
+  --status-info-ink: #0c657e;
+
+  --status-warning-bg: #fef1e2;
+  --status-warning-border: #f5cc9c;
+  --status-warning-ink: #a84905;
+
+  --status-danger-bg: #fde9ed;
+  --status-danger-border: #f3b5c2;
+  --status-danger-ink: #b91c3b;
+
+  --shadow-card: 0 1px 2px rgba(39, 40, 34, 0.05), 0 8px 24px -16px rgba(39, 40, 34, 0.14);
+  --shadow-card-hover:
+    0 4px 12px -4px rgba(39, 40, 34, 0.08), 0 14px 28px -18px rgba(214, 31, 105, 0.22);
+  --shadow-drawer: 0 24px 48px -12px rgba(39, 40, 34, 0.28);
+}
+
+/* ==========================================================================
+   Tema Escuro: Lavender Dark
+   Base noturna índigo-lavanda aveludada, superfícies suaves e acentos
+   lavanda luminosos pensados para conforto visual prolongado.
+   ========================================================================== */
+.dark {
+  color-scheme: dark;
+
+  --surface-canvas: #12101c;
+  --surface-elevated: #1a1729;
+  --surface-subtle: #241f38;
+  --surface-hover: #2d2746;
+
+  --border-default: #322b4d;
+  --border-strong: #493f6e;
+
+  --ink-primary: #f4f1ff;
+  --ink-secondary: #c5bce3;
+  --ink-muted: #988dbb;
+
+  --accent-primary: #a78bfa;
+  --accent-primary-hover: #c4b5fd;
+  --accent-primary-ink: #130f22;
+  --accent-secondary: #e879f9;
+  --accent-soft: rgba(167, 139, 250, 0.16);
+  --accent-soft-ink: #d8c8ff;
+
+  --status-success-bg: rgba(74, 222, 128, 0.14);
+  --status-success-border: rgba(74, 222, 128, 0.32);
+  --status-success-ink: #86efac;
+
+  --status-info-bg: rgba(56, 189, 248, 0.14);
+  --status-info-border: rgba(56, 189, 248, 0.32);
+  --status-info-ink: #7dd3fc;
+
+  --status-warning-bg: rgba(251, 191, 36, 0.14);
+  --status-warning-border: rgba(251, 191, 36, 0.32);
+  --status-warning-ink: #fcd34d;
+
+  --status-danger-bg: rgba(251, 113, 133, 0.14);
+  --status-danger-border: rgba(251, 113, 133, 0.34);
+  --status-danger-ink: #fda4af;
+
+  --shadow-card: 0 1px 2px rgba(6, 4, 14, 0.38), 0 12px 30px -18px rgba(6, 4, 14, 0.72);
+  --shadow-card-hover:
+    0 6px 18px -6px rgba(6, 4, 14, 0.55), 0 16px 32px -18px rgba(167, 139, 250, 0.24);
+  --shadow-drawer: 0 24px 56px -12px rgba(4, 2, 10, 0.78);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-canvas: var(--surface-canvas);
+  --color-elevated: var(--surface-elevated);
+  --color-subtle: var(--surface-subtle);
+  --color-hover: var(--surface-hover);
+
+  --color-borda: var(--border-default);
+  --color-borda-forte: var(--border-strong);
+
+  --color-tinta: var(--ink-primary);
+  --color-tinta-secundaria: var(--ink-secondary);
+  --color-tinta-suave: var(--ink-muted);
+
+  --color-acento: var(--accent-primary);
+  --color-acento-hover: var(--accent-primary-hover);
+  --color-acento-tinta: var(--accent-primary-ink);
+  --color-acento-secundario: var(--accent-secondary);
+  --color-acento-suave: var(--accent-soft);
+  --color-acento-suave-tinta: var(--accent-soft-ink);
+
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  html {
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
+  }
+
+  body {
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    transition:
+      background-color 220ms ease,
+      color 220ms ease;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  /* Garante contraste em <select> nativo no Windows (modo claro e escuro) */
+  select,
+  option {
+    background-color: var(--surface-elevated);
+    color: var(--ink-primary);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* ==========================================================================
+   Utilitários de Campo e Superfície
+   ========================================================================== */
+.campo-base {
+  border-radius: 0.625rem;
+  border: 1px solid var(--border-default);
+  background-color: var(--surface-elevated);
+  padding: 0.5625rem 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.35rem;
+  color: var(--ink-primary);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.campo-base::placeholder {
+  color: var(--ink-muted);
+  opacity: 0.85;
+}
+
+.campo-base:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.campo-base:focus-visible {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.campo-base:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  background-color: var(--surface-subtle);
+}
+
+.foco-visivel:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Animações (somente transform e opacity, respeitando prefers-reduced-motion)
+   ========================================================================== */
+@keyframes entrar-pagina {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes entrar-painel {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pulsar-suave {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.animate-entrar {
+  animation: entrar-pagina 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-painel {
+  animation: entrar-painel 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ponto-vivo {
+  animation: pulsar-suave 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

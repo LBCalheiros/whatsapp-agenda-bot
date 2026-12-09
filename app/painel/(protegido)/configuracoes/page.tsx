@@ -24,10 +24,8 @@ type EuMesmo = {
   role: 'gerente' | 'funcionario';
 };
 
-const estiloCampo =
-  'rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-gray-500 focus:outline-none disabled:opacity-60 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100';
-
 function Campo({
+  name,
   rotulo,
   ajuda,
   valor,
@@ -37,6 +35,7 @@ function Campo({
   multilinha = false,
   desabilitado,
 }: {
+  name: string;
   rotulo: string;
   ajuda?: string;
   valor: string;
@@ -47,32 +46,34 @@ function Campo({
   desabilitado: boolean;
 }) {
   return (
-    <label className="flex flex-col gap-1 text-sm text-gray-700 dark:text-gray-300">
+    <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
       {rotulo}
       {multilinha ? (
         <textarea
+          name={name}
           value={valor}
           onChange={(e) => onChange(e.target.value)}
           maxLength={limite}
           rows={3}
           placeholder={placeholder}
           disabled={desabilitado}
-          className={estiloCampo}
+          className="campo-base w-full resize-y"
         />
       ) : (
         <input
+          name={name}
           type="text"
           value={valor}
           onChange={(e) => onChange(e.target.value)}
           maxLength={limite}
           placeholder={placeholder}
           disabled={desabilitado}
-          className={estiloCampo}
+          className="campo-base w-full"
         />
       )}
-      <span className="flex justify-between text-xs text-gray-400 dark:text-gray-500">
-        <span>{ajuda}</span>
-        <span>
+      <span className="flex items-start justify-between gap-3 text-xs font-normal text-tinta-suave">
+        <span className="min-w-0 flex-1">{ajuda}</span>
+        <span className="shrink-0 font-mono tabular-nums">
           {valor.length}/{limite}
         </span>
       </span>
@@ -127,41 +128,50 @@ function FormularioConfiguracoes({
   }
 
   return (
-    <form onSubmit={salvar} className="flex flex-col gap-4">
-      <Card className="flex flex-col gap-3">
-        <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">Dados da empresa</h2>
+    <form onSubmit={salvar} className="flex flex-col gap-5">
+      <Card className="flex flex-col gap-4">
+        <h2 className="border-b border-borda pb-3 text-base font-semibold text-tinta">
+          Dados da empresa
+        </h2>
         <Campo
+          name="nome"
           rotulo="Nome"
           valor={nome}
           onChange={setNome}
           limite={100}
+          placeholder="Ex: Studio Ana Souza…"
           desabilitado={somenteLeitura}
         />
         <Campo
+          name="telefone"
           rotulo="Telefone"
           valor={telefone}
           onChange={setTelefone}
           limite={30}
+          placeholder="Ex: (11) 99999-9999…"
           desabilitado={somenteLeitura}
         />
         <Campo
+          name="endereco"
           rotulo="Endereço"
           valor={endereco}
           onChange={setEndereco}
           limite={200}
+          placeholder="Ex: Rua Exemplo, 123…"
           desabilitado={somenteLeitura}
         />
       </Card>
 
-      <Card className="flex flex-col gap-3">
-        <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
-          Mensagens do WhatsApp
-        </h2>
-        <p className="text-xs text-gray-500 dark:text-gray-400">
-          Deixe em branco para usar o texto padrão. O lembrete de 24h é um template aprovado na Meta
-          e não é editado aqui.
-        </p>
+      <Card className="flex flex-col gap-4">
+        <div className="border-b border-borda pb-3">
+          <h2 className="text-base font-semibold text-tinta">Mensagens do WhatsApp</h2>
+          <p className="mt-1 text-xs text-tinta-suave">
+            Deixe em branco para usar o texto padrão. O lembrete de 24h usa um template aprovado na
+            Meta e não é editado aqui.
+          </p>
+        </div>
         <Campo
+          name="mensagem_inicial"
           rotulo="Mensagem inicial"
           ajuda="Substitui o cumprimento no primeiro contato do cliente, antes das opções do menu."
           valor={mensagemInicial}
@@ -172,16 +182,18 @@ function FormularioConfiguracoes({
           desabilitado={somenteLeitura}
         />
         <Campo
+          name="mensagem_confirmacao"
           rotulo="Mensagem de confirmação"
-          ajuda="Enviada junto da confirmação de um novo agendamento, depois da data, do horário e das regras de cancelamento."
+          ajuda="Enviada junto da confirmação de um novo agendamento, após data, horário e regras de cancelamento."
           valor={mensagemConfirmacao}
           onChange={setMensagemConfirmacao}
           limite={500}
-          placeholder="Ex: Estamos na Rua X, 123. Chegue 5 minutos antes."
+          placeholder="Ex: Estamos na Rua X, 123. Chegue 5 minutos antes…"
           multilinha
           desabilitado={somenteLeitura}
         />
         <Campo
+          name="mensagem_encerramento"
           rotulo="Mensagem de encerramento"
           ajuda="Enviada ao cliente quando um atendente encerra o atendimento humano."
           valor={mensagemEncerramento}
@@ -195,17 +207,21 @@ function FormularioConfiguracoes({
 
       {erro && <ErrorState mensagem={erro} />}
       {sucesso && (
-        <p className="text-sm text-green-700 dark:text-green-400">Configurações salvas.</p>
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-painel rounded-xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-3 text-sm font-medium text-[var(--status-success-ink)]"
+        >
+          Configurações salvas.
+        </div>
       )}
 
       {somenteLeitura ? (
-        <p className="text-xs text-gray-400 dark:text-gray-500">
-          Só gerentes podem alterar as configurações.
-        </p>
+        <p className="text-xs text-tinta-suave">Só gerentes podem alterar as configurações.</p>
       ) : (
         <div>
           <Button type="submit" disabled={salvando}>
-            Salvar configurações
+            {salvando ? 'Salvando…' : 'Salvar configurações'}
           </Button>
         </div>
       )}
@@ -218,11 +234,16 @@ export default function ConfiguracoesPage() {
   const euEstado = useApi<EuMesmo>('/api/auth/me');
 
   return (
-    <div className="flex max-w-2xl flex-col gap-4">
-      <h1 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">Configurações</h1>
+    <div className="animate-entrar flex max-w-2xl flex-col gap-5">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-tinta sm:text-3xl">Configurações</h1>
+        <p className="mt-1 text-sm text-tinta-suave">
+          Identidade da empresa e textos personalizados do bot.
+        </p>
+      </div>
 
       {(configuracaoEstado.status === 'carregando' || euEstado.status === 'carregando') && (
-        <LoadingState />
+        <LoadingState texto="Carregando configurações…" />
       )}
       {configuracaoEstado.status === 'erro' && (
         <ErrorState mensagem={configuracaoEstado.mensagem} />
