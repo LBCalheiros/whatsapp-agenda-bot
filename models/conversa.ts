@@ -132,7 +132,7 @@ async function processarMensagemInterna(telefone: string, entrada: Entrada) {
   if (entrada.tipo === 'botao' && entrada.id.startsWith('lembrete_cancelar_')) {
     await processarGatilhoLembrete(
       telefone,
-      Number(entrada.id.slice('lembrete_cancelar_'.length)),
+      entrada.id.slice('lembrete_cancelar_'.length),
       'cancelar',
     );
     return;
@@ -141,7 +141,7 @@ async function processarMensagemInterna(telefone: string, entrada: Entrada) {
   if (entrada.tipo === 'botao' && entrada.id.startsWith('lembrete_remarcar_')) {
     await processarGatilhoLembrete(
       telefone,
-      Number(entrada.id.slice('lembrete_remarcar_'.length)),
+      entrada.id.slice('lembrete_remarcar_'.length),
       'remarcar',
     );
     return;
@@ -343,7 +343,14 @@ async function processarEscolhaServico(telefone: string, entrada: Entrada) {
     return;
   }
 
-  const servicoId = Number(entrada.id.slice('servico_'.length));
+  const servicoId = parseIdPositivo(entrada.id.slice('servico_'.length));
+  if (servicoId === null) {
+    await enviarMensagemTexto(telefone, 'Esse serviço não está mais disponível.');
+    await atualizarEstado(telefone, 'menu');
+    await enviarMenu(telefone);
+    return;
+  }
+
   const { rows } = await pool.query(
     `SELECT duracao_minutos FROM servicos WHERE id = $1 AND ativo = true`,
     [servicoId],
@@ -405,6 +412,15 @@ async function processarEscolhaHorario(
   }
 
   const dataHoraIso = entrada.id.slice('slot_'.length);
+  const dataSlot = new Date(dataHoraIso);
+  if (Number.isNaN(dataSlot.getTime())) {
+    await enviarMensagemTexto(
+      telefone,
+      'Por favor, escolha um dos horários enviados, ou toque em Voltar.',
+    );
+    return;
+  }
+
   const servicoId = contexto?.servicoId as number;
   const duracaoMinutos = contexto?.duracaoMinutos as number;
 
@@ -759,6 +775,15 @@ async function processarEscolhaHorarioRemarcar(
   }
 
   const novaDataHoraIso = entrada.id.slice('remarcar_slot_'.length);
+  const novaData = new Date(novaDataHoraIso);
+  if (Number.isNaN(novaData.getTime())) {
+    await enviarMensagemTexto(
+      telefone,
+      'Por favor, escolha um dos horários enviados, ou toque em Voltar.',
+    );
+    return;
+  }
+
   const agendamentoId = contexto?.agendamentoId as number;
   const servicoId = contexto?.servicoId as number;
   const duracaoMinutos = contexto?.duracaoMinutos as number;
@@ -819,11 +844,26 @@ async function processarConfirmacaoRemarcacao(
   }
 }
 
+const MAX_INT4 = 2_147_483_647;
+
+function parseIdPositivo(texto: string): number | null {
+  if (!/^\d+$/.test(texto)) return null;
+  const valor = Number(texto);
+  return Number.isSafeInteger(valor) && valor > 0 && valor <= MAX_INT4 ? valor : null;
+}
+
 async function processarGatilhoLembrete(
   telefone: string,
-  agendamentoId: number,
+  agendamentoIdRaw: string,
   acao: 'cancelar' | 'remarcar',
 ) {
+  const agendamentoId = parseIdPositivo(agendamentoIdRaw);
+  if (agendamentoId === null) {
+    await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');
+    await atualizarEstado(telefone, 'menu');
+    await enviarMenu(telefone);
+    return;
+  }
   const { rows } = await pool.query(
     `SELECT a.*, c.telefone AS cliente_telefone
      FROM agendamentos a

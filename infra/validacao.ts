@@ -12,9 +12,11 @@ export function validar<T>(schema: ZodType<T>, dado: unknown): T {
   return resultado.data;
 }
 
+export const MAX_INT4 = 2_147_483_647;
+
 export function validarIdInteiro(valor: string | number | null | undefined, nome = 'id'): number {
   if (typeof valor === 'number') {
-    if (Number.isSafeInteger(valor) && valor > 0) return valor;
+    if (Number.isSafeInteger(valor) && valor > 0 && valor <= MAX_INT4) return valor;
     throw new AppError(`${nome} inválido`, 400);
   }
 
@@ -23,7 +25,7 @@ export function validarIdInteiro(valor: string | number | null | undefined, nome
   }
 
   const numero = Number(valor.trim());
-  if (!Number.isSafeInteger(numero) || numero <= 0) {
+  if (!Number.isSafeInteger(numero) || numero <= 0 || numero > MAX_INT4) {
     throw new AppError(`${nome} inválido`, 400);
   }
 

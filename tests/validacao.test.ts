@@ -65,7 +65,7 @@ describe('infra/validacao', () => {
     expect(validarDiaSemanaParam('0')).toBe(0);
     expect(validarDiaSemanaParam('6')).toBe(6);
 
-    for (const invalido of ['0', '-1', 'abc', '12abc', '1.5', '']) {
+    for (const invalido of ['0', '-1', 'abc', '12abc', '1.5', '', '9999999999']) {
       expect(() => validarIdInteiro(invalido)).toThrow(AppError);
     }
     expect(() => validarIdOpcional('abc', 'profissionalId')).toThrow(AppError);

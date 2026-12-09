@@ -5,6 +5,7 @@ import { logger } from '@/infra/logger';
 import { AppError } from '@/infra/errors';
 import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import {
+  chaveEmailRateLimit,
   chavesRateLimitLogin,
   extrairIpRequisicao,
   limparTentativasLogin,
@@ -44,7 +45,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Credenciais inválidas' }, { status: 401 });
     }
 
-    await limparTentativasLogin(chaves);
+    // limpa apenas o contador do e-mail autenticado (não do IP), evitando que uma conta
+    // válida de funcionário resete o limite do próprio IP durante password spraying
+    await limparTentativasLogin([chaveEmailRateLimit(email)]);
 
     const token = criarTokenSessao(usuario.id, usuario.role, usuario.versao_token);
 

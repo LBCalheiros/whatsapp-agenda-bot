@@ -184,4 +184,17 @@ describe('app/api/webhook (integração)', () => {
     expect(segunda.status).toBe(200);
     expect(mockProcessarMensagem).toHaveBeenCalledTimes(2);
   });
+
+  it('ignora mensagem interactive button_reply sem payload button_reply sem retornar 500', async () => {
+    const payload = payloadComMensagem({
+      id: `wamid.webhook-jest-malformed-${Date.now()}`,
+      from: '5511900000306',
+      type: 'interactive',
+      interactive: { type: 'button_reply' },
+    });
+
+    const res = await POST(criarPost(payload, assinar(payload)));
+    expect(res.status).toBe(200);
+    expect(mockProcessarMensagem).not.toHaveBeenCalled();
+  });
 });

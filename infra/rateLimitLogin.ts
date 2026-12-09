@@ -3,21 +3,33 @@ import { pool } from '@/infra/database';
 export const LIMITE_TENTATIVAS_LOGIN = 10;
 export const JANELA_BLOQUEIO_SEGUNDOS = 15 * 60; // 15 minutos
 
+// Prioriza headers definidos pela borda confiável (Vercel / proxy reverso) antes de
+// x-forwarded-for, evitando spoofing do primeiro elemento pelo cliente.
 export function extrairIpRequisicao(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const primeiro = forwarded.split(',')[0]?.trim();
+  const vercelForwarded = request.headers.get('x-vercel-forwarded-for');
+  if (vercelForwarded) {
+    const primeiro = vercelForwarded.split(',')[0]?.trim();
     if (primeiro) return primeiro;
   }
 
   const realIp = request.headers.get('x-real-ip')?.trim();
   if (realIp) return realIp;
 
+  const forwarded = request.headers.get('x-forwarded-for');
+  if (forwarded) {
+    const primeiro = forwarded.split(',')[0]?.trim();
+    if (primeiro) return primeiro;
+  }
+
   return 'desconhecido';
 }
 
+export function chaveEmailRateLimit(email: string): string {
+  return `email:${email.trim().toLowerCase()}`;
+}
+
 export function chavesRateLimitLogin(ip: string, email: string): string[] {
-  return [`ip:${ip}`, `email:${email.trim().toLowerCase()}`];
+  return [`ip:${ip}`, chaveEmailRateLimit(email)];
 }
 
 export async function verificarRateLimitLogin(
@@ -54,6 +66,12 @@ export async function registrarFalhaLogin(
   chaves: string[],
   janelaSegundos = JANELA_BLOQUEIO_SEGUNDOS,
 ): Promise<void> {
+  // poda oportunista de janelas expiradas para impedir crescimento sem limite da tabela
+  await pool.query(
+    `DELETE FROM tentativas_login WHERE janela_inicio + make_interval(secs => $1) <= now()`,
+    [janelaSegundos],
+  );
+
   for (const chave of chaves) {
     await pool.query(
       `INSERT INTO tentativas_login (chave, tentativas, janela_inicio)

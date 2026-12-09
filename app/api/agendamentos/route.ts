@@ -40,7 +40,7 @@ function schemaBooleanQuery() {
 const schemaListarAgendamentos = z.object({
   profissionalId: z.coerce.number().int().positive().optional(),
   servicoId: z.coerce.number().int().positive().optional(),
-  buscaCliente: z.string().min(1).optional(),
+  buscaCliente: z.string().min(1).max(100).optional(),
   dataInicio: schemaData(),
   dataFim: schemaData(),
   status: z.enum(STATUS_AGENDAMENTO).optional(),

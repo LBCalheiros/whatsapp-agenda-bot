@@ -49,12 +49,16 @@ async function processarConteudo(numeroCliente: string, message: MensagemWhatsap
 
   if (tipoMensagem === 'text' && message.text) {
     await processarMensagem(numeroCliente, { tipo: 'texto', valor: message.text.body });
-  } else if (tipoMensagem === 'interactive' && message.interactive?.type === 'button_reply') {
+  } else if (
+    tipoMensagem === 'interactive' &&
+    message.interactive?.type === 'button_reply' &&
+    message.interactive.button_reply?.id
+  ) {
     await processarMensagem(numeroCliente, {
       tipo: 'botao',
-      id: message.interactive.button_reply!.id,
+      id: message.interactive.button_reply.id,
     });
-  } else if (tipoMensagem === 'button' && message.button) {
+  } else if (tipoMensagem === 'button' && message.button?.payload) {
     await processarMensagem(numeroCliente, {
       tipo: 'botao',
       id: message.button.payload,

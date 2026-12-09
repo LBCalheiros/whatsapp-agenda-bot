@@ -4,7 +4,12 @@ jest.mock('@/infra/autenticacaoMiddleware', () => ({
 
 import { pool } from '@/infra/database';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { LIMITE_TENTATIVAS_LOGIN, chavesRateLimitLogin } from '@/infra/rateLimitLogin';
+import {
+  LIMITE_TENTATIVAS_LOGIN,
+  chaveEmailRateLimit,
+  chavesRateLimitLogin,
+  extrairIpRequisicao,
+} from '@/infra/rateLimitLogin';
 import { criarUsuarioAdmin } from '@/models/usuarioAdmin';
 import { POST as postLogin } from '@/app/api/auth/login/route';
 import { PATCH as patchCliente } from '@/app/api/clientes/[id]/route';
@@ -81,15 +86,56 @@ describe('app/api: endurecimento de login, validação de IDs e limites de paylo
     expect(bloqueada.status).toBe(429);
     expect(Number(bloqueada.headers.get('retry-after'))).toBeGreaterThan(0);
 
-    // simulando janela expirada, login válido passa e limpa tentativas
+    // simulando janela expirada, login válido passa e limpa apenas o contador do e-mail (mantém o IP)
     await pool.query(`DELETE FROM tentativas_login WHERE chave = ANY($1::text[])`, [
       chavesRateLimitLogin(IP_TESTE, EMAIL),
     ]);
+    await postLogin(reqLogin(JSON.stringify({ email: EMAIL, senha: 'senha-errada' })));
 
     const sucesso = await postLogin(reqLogin(JSON.stringify({ email: EMAIL, senha: SENHA })));
     expect(sucesso.status).toBe(200);
     expect(sucesso.headers.get('set-cookie')).toContain('sessao_admin=');
     expect(sucesso.headers.get('set-cookie')).toContain('HttpOnly');
+
+    const { rows: restantes } = await pool.query(
+      `SELECT chave FROM tentativas_login WHERE chave = ANY($1::text[])`,
+      [chavesRateLimitLogin(IP_TESTE, EMAIL)],
+    );
+    expect(restantes.map((r) => r.chave)).toEqual([`ip:${IP_TESTE}`]);
+    expect(restantes.map((r) => r.chave)).not.toContain(chaveEmailRateLimit(EMAIL));
+  });
+
+  it('prioriza x-vercel-forwarded-for e x-real-ip sobre x-forwarded-for spoofado', () => {
+    const comVercel = new Request('http://localhost/api/auth/login', {
+      headers: {
+        'x-forwarded-for': '1.2.3.4, 203.0.113.50',
+        'x-real-ip': '203.0.113.50',
+        'x-vercel-forwarded-for': '203.0.113.99',
+      },
+    });
+    expect(extrairIpRequisicao(comVercel)).toBe('203.0.113.99');
+
+    const comRealIp = new Request('http://localhost/api/auth/login', {
+      headers: {
+        'x-forwarded-for': '1.2.3.4',
+        'x-real-ip': '203.0.113.50',
+      },
+    });
+    expect(extrairIpRequisicao(comRealIp)).toBe('203.0.113.50');
+  });
+
+  it('rejeita ID acima de INT4_MAX do Postgres com 400 (sem erro 500)', async () => {
+    mockSessao.mockResolvedValue({
+      usuarioId,
+      role: 'gerente',
+      profissionalId: null,
+      versaoToken: 0,
+    });
+
+    const res = await getFuncionario(new Request('http://localhost/api/funcionarios/9999999999'), {
+      params: Promise.resolve({ id: '9999999999' }),
+    });
+    expect(res.status).toBe(400);
   });
 
   it('retorna 400 (e não 500) para IDs/parâmetros inválidos e textos acima do limite máximo', async () => {
