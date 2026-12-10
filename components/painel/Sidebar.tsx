@@ -190,7 +190,7 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
         aria-current={ativo ? 'page' : undefined}
         className={`foco-visivel group relative flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm transition-[background-color,color,transform,box-shadow] duration-150 active:scale-[0.98] ${
           ativo
-            ? 'bg-acento-suave font-semibold text-acento-suave-tinta shadow-2xs'
+            ? 'bg-acento-suave font-semibold text-acento-suave-tinta ring-1 ring-inset ring-acento/15'
             : 'font-medium text-tinta-secundaria hover:bg-subtle/90 hover:text-tinta'
         }`}
       >
@@ -221,7 +221,7 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
         <div className="flex min-w-0 items-center gap-2.5">
           <span
             aria-hidden="true"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-acento to-acento-secundario text-acento-tinta shadow-xs"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-acento to-acento-secundario text-acento-tinta ring-1 ring-inset ring-white/20 shadow-[var(--shadow-accent-glow)]"
           >
             <IconeMarca />
           </span>
@@ -250,7 +250,7 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
           >
             <span
               aria-hidden="true"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-acento to-acento-secundario text-acento-tinta shadow-sm"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-acento to-acento-secundario text-acento-tinta ring-1 ring-inset ring-white/20 shadow-[var(--shadow-accent-glow)]"
             >
               <IconeMarca />
             </span>
@@ -281,14 +281,17 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
             onClick={handleLogout}
             className="foco-visivel flex w-full cursor-pointer items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left text-sm font-medium text-tinta-suave transition-[background-color,color,transform] duration-150 hover:bg-[var(--status-danger-bg)] hover:text-[var(--status-danger-ink)] active:scale-[0.98]"
           >
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" className="h-4 w-4 shrink-0">
-              <path
-                d="M12.5 5.5V4.5A1.5 1.5 0 0 0 11 3H5.5A1.5 1.5 0 0 0 4 4.5v11A1.5 1.5 0 0 0 5.5 17H11a1.5 1.5 0 0 0 1.5-1.5v-1M8.5 10h8m0 0-2.5-2.5M16.5 10 14 12.5"
-                stroke="currentColor"
-                strokeWidth="1.65"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+            {/* ph:sign-out-duotone */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 256 256"
+              fill="none"
+              className="h-[18px] w-[18px] shrink-0"
+            >
+              <g fill="currentColor">
+                <path d="M224 56v144a16 16 0 0 1-16 16H48V40h160a16 16 0 0 1 16 16" opacity=".2" />
+                <path d="M120 216a8 8 0 0 1-8 8H48a8 8 0 0 1-8-8V40a8 8 0 0 1 8-8h64a8 8 0 0 1 0 16H56v160h56a8 8 0 0 1 8 8m109.66-93.66l-40-40a8 8 0 0 0-11.32 11.32L204.69 120H112a8 8 0 0 0 0 16h92.69l-26.35 26.34a8 8 0 0 0 11.32 11.32l40-40a8 8 0 0 0 0-11.32" />
+              </g>
             </svg>
             <span>Sair</span>
           </button>
@@ -321,12 +324,11 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
                 aria-label="Fechar menu"
                 className="foco-visivel flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-subtle text-tinta-suave transition-transform active:scale-90"
               >
-                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" className="h-4 w-4">
+                {/* ph:x-bold */}
+                <svg aria-hidden="true" viewBox="0 0 256 256" fill="none" className="h-4 w-4">
                   <path
-                    d="M5 5l10 10M15 5 5 15"
-                    stroke="currentColor"
-                    strokeWidth="1.7"
-                    strokeLinecap="round"
+                    fill="currentColor"
+                    d="M208.49 191.51a12 12 0 0 1-17 17L128 145l-63.51 63.49a12 12 0 0 1-17-17L111 128L47.51 64.49a12 12 0 0 1 17-17L128 111l63.51-63.52a12 12 0 0 1 17 17L145 128Z"
                   />
                 </svg>
               </button>

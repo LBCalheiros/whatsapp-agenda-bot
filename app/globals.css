@@ -3,63 +3,64 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ==========================================================================
-   Tema Claro: Monokai Light
-   Papel quente, tinta carvão #272822 e acentos vibrantes do Monokai com
-   contraste acessível (WCAG AA >= 4.5:1 em todas as superfícies).
+   Tema Claro: Neutro Suave
+   Superfícies claras limpas, tinta grafite confortável e acento índigo
+   equilibrado com contraste acessível (WCAG AA >= 4.5:1 em todas as superfícies).
    ========================================================================== */
 :root {
   color-scheme: light;
 
-  --surface-canvas: #f6f5ee;
+  --surface-canvas: #f7f8fa;
   --surface-elevated: #ffffff;
-  --surface-subtle: #edeae0;
-  --surface-hover: #e5e1d4;
-  --surface-glass: rgba(255, 255, 255, 0.84);
+  --surface-subtle: #eef0f4;
+  --surface-hover: #e5e8ef;
+  --surface-glass: rgba(255, 255, 255, 0.86);
 
-  --border-default: #dcd8c8;
-  --border-strong: #c4bfa9;
+  --border-default: #e2e5ec;
+  --border-strong: #c8ceda;
 
-  --ink-primary: #272822;
-  --ink-secondary: #4e4c40;
-  --ink-muted: #625f52;
+  --ink-primary: #181b22;
+  --ink-secondary: #474e5d;
+  --ink-muted: #646d7e;
 
-  --accent-primary: #d61f69;
-  --accent-primary-hover: #b61657;
+  --accent-primary: #4f46e5;
+  --accent-primary-hover: #4338ca;
   --accent-primary-ink: #ffffff;
-  --accent-secondary: #7c4dff;
-  --accent-soft: #fce8f1;
-  --accent-soft-ink: #a81550;
+  --accent-secondary: #6366f1;
+  --accent-soft: #eef0fe;
+  --accent-soft-ink: #3730a3;
 
-  --status-success-bg: #ebf5dc;
-  --status-success-border: #c3df97;
-  --status-success-ink: #3f6b0c;
+  --status-success-bg: #ecfdf5;
+  --status-success-border: #a7f3d0;
+  --status-success-ink: #047857;
 
-  --status-info-bg: #e1f4f8;
-  --status-info-border: #9fd8e6;
-  --status-info-ink: #0c657e;
+  --status-info-bg: #f0f9ff;
+  --status-info-border: #bae6fd;
+  --status-info-ink: #0369a1;
 
-  --status-warning-bg: #fef1e2;
-  --status-warning-border: #f5cc9c;
-  --status-warning-ink: #a84905;
+  --status-warning-bg: #fffbeb;
+  --status-warning-border: #fde68a;
+  --status-warning-ink: #b45309;
 
-  --status-danger-bg: #fde9ed;
-  --status-danger-border: #f3b5c2;
-  --status-danger-ink: #b91c3b;
+  --status-danger-bg: #fef2f2;
+  --status-danger-border: #fecaca;
+  --status-danger-ink: #b91c1c;
 
-  --shadow-card: 0 1px 2px rgba(39, 40, 34, 0.04), 0 10px 26px -18px rgba(39, 40, 34, 0.16);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -16px rgba(15, 23, 42, 0.12);
   --shadow-card-hover:
-    0 6px 16px -6px rgba(39, 40, 34, 0.09), 0 18px 34px -20px rgba(214, 31, 105, 0.24);
-  --shadow-float: 0 4px 16px -4px rgba(39, 40, 34, 0.08), 0 18px 38px -18px rgba(39, 40, 34, 0.18);
-  --shadow-drawer: 0 24px 48px -12px rgba(39, 40, 34, 0.28);
-  --skeleton-base: #e9e6db;
-  --skeleton-highlight: rgba(255, 255, 255, 0.65);
+    0 4px 12px -4px rgba(15, 23, 42, 0.08), 0 16px 32px -18px rgba(79, 70, 229, 0.16);
+  --shadow-float: 0 4px 16px -4px rgba(15, 23, 42, 0.07), 0 18px 36px -18px rgba(15, 23, 42, 0.14);
+  --shadow-drawer: 0 24px 48px -12px rgba(15, 23, 42, 0.22);
+  --shadow-accent-glow: 0 4px 14px -2px rgba(79, 70, 229, 0.28);
+  --skeleton-base: #e9ecf2;
+  --skeleton-highlight: rgba(255, 255, 255, 0.72);
 
   --wa-wallpaper: #efeae2;
   --wa-wallpaper-pattern: rgba(114, 102, 85, 0.085);
   --wa-header-bg: #f0f2f5;
-  --wa-header-border: rgba(39, 40, 34, 0.08);
+  --wa-header-border: rgba(24, 27, 34, 0.08);
   --wa-bubble-bg: #ffffff;
-  --wa-bubble-border: rgba(39, 40, 34, 0.08);
+  --wa-bubble-border: rgba(24, 27, 34, 0.08);
   --wa-bubble-ink: #111b21;
   --wa-bubble-muted: #54656f;
   --wa-bubble-meta: #667781;
@@ -73,56 +74,62 @@
 }
 
 /* ==========================================================================
-   Tema Escuro: Lavender Dark
-   Base noturna índigo-lavanda aveludada, superfícies suaves e acentos
-   lavanda luminosos pensados para conforto visual prolongado.
+   Tema Escuro: Grafite Neutro
+   Base grafite equilibrada sem excesso de saturação, bordas discretas e
+   acento índigo suave pensado para conforto visual prolongado.
    ========================================================================== */
 .dark {
   color-scheme: dark;
 
-  --surface-canvas: #12101c;
-  --surface-elevated: #1a1729;
-  --surface-subtle: #241f38;
-  --surface-hover: #2d2746;
-  --surface-glass: rgba(26, 23, 41, 0.84);
+  --surface-canvas: #111317;
+  --surface-elevated: #181b21;
+  --surface-subtle: #20242c;
+  --surface-hover: #282d37;
+  --surface-glass: rgba(24, 27, 33, 0.84);
 
-  --border-default: #322b4d;
-  --border-strong: #493f6e;
+  --border-default: #2a2f3a;
+  --border-strong: #3b4252;
 
-  --ink-primary: #f4f1ff;
-  --ink-secondary: #cbc3e8;
-  --ink-muted: #a79dc9;
+  --ink-primary: #eef0f4;
+  --ink-secondary: #b6becb;
+  --ink-muted: #8892a4;
 
-  --accent-primary: #a78bfa;
-  --accent-primary-hover: #c4b5fd;
-  --accent-primary-ink: #130f22;
-  --accent-secondary: #e879f9;
-  --accent-soft: rgba(167, 139, 250, 0.16);
-  --accent-soft-ink: #d8c8ff;
+  --accent-primary: #818cf8;
+  --accent-primary-hover: #95a0fb;
+  --accent-primary-ink: #0f1117;
+  --accent-secondary: #6366f1;
+  --accent-soft: rgba(129, 140, 248, 0.14);
+  --accent-soft-ink: #c7d2fe;
 
-  --status-success-bg: rgba(74, 222, 128, 0.14);
-  --status-success-border: rgba(74, 222, 128, 0.32);
-  --status-success-ink: #86efac;
+  --status-success-bg: rgba(52, 211, 153, 0.12);
+  --status-success-border: rgba(52, 211, 153, 0.26);
+  --status-success-ink: #6ee7b7;
 
-  --status-info-bg: rgba(56, 189, 248, 0.14);
-  --status-info-border: rgba(56, 189, 248, 0.32);
+  --status-info-bg: rgba(56, 189, 248, 0.12);
+  --status-info-border: rgba(56, 189, 248, 0.26);
   --status-info-ink: #7dd3fc;
 
-  --status-warning-bg: rgba(251, 191, 36, 0.14);
-  --status-warning-border: rgba(251, 191, 36, 0.32);
+  --status-warning-bg: rgba(251, 191, 36, 0.12);
+  --status-warning-border: rgba(251, 191, 36, 0.26);
   --status-warning-ink: #fcd34d;
 
-  --status-danger-bg: rgba(251, 113, 133, 0.14);
-  --status-danger-border: rgba(251, 113, 133, 0.34);
+  --status-danger-bg: rgba(251, 113, 133, 0.12);
+  --status-danger-border: rgba(251, 113, 133, 0.28);
   --status-danger-ink: #fda4af;
 
-  --shadow-card: 0 1px 2px rgba(6, 4, 14, 0.38), 0 14px 32px -18px rgba(6, 4, 14, 0.72);
+  --shadow-card:
+    0 1px 0 0 rgba(255, 255, 255, 0.03) inset, 0 1px 2px rgba(0, 0, 0, 0.32),
+    0 12px 28px -18px rgba(0, 0, 0, 0.65);
   --shadow-card-hover:
-    0 8px 20px -6px rgba(6, 4, 14, 0.58), 0 18px 36px -18px rgba(167, 139, 250, 0.28);
-  --shadow-float: 0 8px 24px -6px rgba(4, 2, 10, 0.58), 0 22px 44px -18px rgba(4, 2, 10, 0.8);
-  --shadow-drawer: 0 24px 56px -12px rgba(4, 2, 10, 0.78);
-  --skeleton-base: #26213b;
-  --skeleton-highlight: rgba(167, 139, 250, 0.14);
+    0 1px 0 0 rgba(255, 255, 255, 0.05) inset, 0 8px 20px -6px rgba(0, 0, 0, 0.5),
+    0 16px 32px -18px rgba(129, 140, 248, 0.2);
+  --shadow-float:
+    0 1px 0 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px -6px rgba(0, 0, 0, 0.5),
+    0 20px 40px -18px rgba(0, 0, 0, 0.72);
+  --shadow-drawer: 0 24px 56px -12px rgba(0, 0, 0, 0.72);
+  --shadow-accent-glow: 0 4px 16px -2px rgba(129, 140, 248, 0.3);
+  --skeleton-base: #232730;
+  --skeleton-highlight: rgba(255, 255, 255, 0.06);
 
   --wa-wallpaper: #0b141a;
   --wa-wallpaper-pattern: rgba(233, 237, 239, 0.045);
