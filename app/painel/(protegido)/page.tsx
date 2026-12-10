@@ -108,7 +108,7 @@ export default function PainelDashboardPage() {
             href="/painel/atendimentos"
             prefetch
             onMouseEnter={() => precarregarApi(['/api/atendimentos'])}
-            className="foco-visivel inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-acento px-4 py-2 text-xs font-semibold text-acento-tinta shadow-xs transition-[background-color,transform,box-shadow] duration-150 hover:bg-acento-hover hover:shadow-sm active:scale-[0.97]"
+            className="foco-visivel inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-acento px-4 py-2 text-xs font-semibold text-acento-tinta shadow-xs transition-[background-color,transform,box-shadow] duration-150 hover:bg-acento-hover hover:shadow-[var(--shadow-accent-glow)] active:scale-[0.97]"
           >
             Ver atendimentos
           </Link>
@@ -135,25 +135,14 @@ export default function PainelDashboardPage() {
                 </div>
                 <span
                   aria-hidden="true"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-acento-suave text-acento"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-acento-suave text-acento ring-1 ring-inset ring-acento/15"
                 >
-                  <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5">
-                    <rect
-                      x="3"
-                      y="4.25"
-                      width="14"
-                      height="12.75"
-                      rx="2.5"
-                      stroke="currentColor"
-                      strokeWidth="1.65"
-                    />
-                    <path
-                      d="M6.5 2.75v3M13.5 2.75v3M3 8.25h14"
-                      stroke="currentColor"
-                      strokeWidth="1.65"
-                      strokeLinecap="round"
-                    />
-                    <circle cx="10" cy="12.5" r="1.25" fill="currentColor" />
+                  {/* ph:calendar-dot-duotone */}
+                  <svg aria-hidden="true" viewBox="0 0 256 256" fill="none" className="h-5 w-5">
+                    <g fill="currentColor">
+                      <path d="M216 48v40H40V48a8 8 0 0 1 8-8h160a8 8 0 0 1 8 8" opacity=".2" />
+                      <path d="M208 32h-24v-8a8 8 0 0 0-16 0v8H88v-8a8 8 0 0 0-16 0v8H48a16 16 0 0 0-16 16v160a16 16 0 0 0 16 16h160a16 16 0 0 0 16-16V48a16 16 0 0 0-16-16M72 48v8a8 8 0 0 0 16 0v-8h80v8a8 8 0 0 0 16 0v-8h24v32H48V48Zm136 160H48V96h160zm-64-56a16 16 0 1 1-16-16a16 16 0 0 1 16 16" />
+                    </g>
                   </svg>
                 </span>
               </div>
@@ -173,17 +162,14 @@ export default function PainelDashboardPage() {
                 </div>
                 <span
                   aria-hidden="true"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--status-info-bg)] text-[var(--status-info-ink)]"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--status-info-bg)] text-[var(--status-info-ink)] ring-1 ring-inset ring-[var(--status-info-border)]"
                 >
-                  <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5">
-                    <circle cx="10" cy="10" r="7" stroke="currentColor" strokeWidth="1.65" />
-                    <path
-                      d="M10 6.25V10l2.75 1.75"
-                      stroke="currentColor"
-                      strokeWidth="1.65"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
+                  {/* ph:clock-countdown-duotone */}
+                  <svg aria-hidden="true" viewBox="0 0 256 256" fill="none" className="h-5 w-5">
+                    <g fill="currentColor">
+                      <path d="M224 128a96 96 0 1 1-96-96a96 96 0 0 1 96 96" opacity=".2" />
+                      <path d="M232 136.66A104.12 104.12 0 1 1 119.34 24a8 8 0 0 1 1.32 16A88.12 88.12 0 1 0 216 135.34a8 8 0 0 1 16 1.32M120 72v56a8 8 0 0 0 8 8h56a8 8 0 0 0 0-16h-48V72a8 8 0 0 0-16 0m40-24a12 12 0 1 0-12-12a12 12 0 0 0 12 12m36 24a12 12 0 1 0-12-12a12 12 0 0 0 12 12m24 36a12 12 0 1 0-12-12a12 12 0 0 0 12 12" />
+                    </g>
                   </svg>
                 </span>
               </div>
@@ -210,21 +196,17 @@ export default function PainelDashboardPage() {
                 </div>
                 <span
                   aria-hidden="true"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--status-warning-bg)] text-[var(--status-warning-ink)]"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--status-warning-bg)] text-[var(--status-warning-ink)] ring-1 ring-inset ring-[var(--status-warning-border)]"
                 >
-                  <svg viewBox="0 0 20 20" fill="none" className="h-5 w-5">
-                    <path
-                      d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v6A2.5 2.5 0 0 1 13.5 14H8l-3.5 2.75V14A2.5 2.5 0 0 1 4 11.5v-6Z"
-                      stroke="currentColor"
-                      strokeWidth="1.65"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d="M7.25 7.5h5.5M7.25 10.25h3.5"
-                      stroke="currentColor"
-                      strokeWidth="1.55"
-                      strokeLinecap="round"
-                    />
+                  {/* ph:chat-circle-dots-duotone */}
+                  <svg aria-hidden="true" viewBox="0 0 256 256" fill="none" className="h-5 w-5">
+                    <g fill="currentColor">
+                      <path
+                        d="M224 128a96 96 0 0 1-144.07 83.11l-37.39 12.47a8 8 0 0 1-10.12-10.12l12.47-37.39A96 96 0 1 1 224 128"
+                        opacity=".2"
+                      />
+                      <path d="M128 24a104 104 0 0 0-91.82 152.88l-11.35 34.05a16 16 0 0 0 20.24 20.24l34.05-11.35A104 104 0 1 0 128 24m0 192a87.87 87.87 0 0 1-44.06-11.81a8 8 0 0 0-4-1.08a7.9 7.9 0 0 0-2.53.42L40 216l12.47-37.4a8 8 0 0 0-.66-6.54A88 88 0 1 1 128 216m12-88a12 12 0 1 1-12-12a12 12 0 0 1 12 12m-44 0a12 12 0 1 1-12-12a12 12 0 0 1 12 12m88 0a12 12 0 1 1-12-12a12 12 0 0 1 12 12" />
+                    </g>
                   </svg>
                 </span>
               </div>

@@ -6,6 +6,7 @@ import { apiFetch, ApiError } from '@/lib/apiClient';
 import { Button } from '@/components/ui/Button';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { ThemeToggle } from '@/components/painel/ThemeToggle';
+import { IconeMarca } from '@/components/painel/IconeMarca';
 
 type Etapa = 'solicitar' | 'redefinir' | 'concluido';
 type Canal = 'email' | 'whatsapp';
@@ -75,7 +76,7 @@ export function RecuperacaoSenhaForm() {
     <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-canvas px-4 py-10">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-32 left-1/2 h-80 w-[34rem] -translate-x-1/2 rounded-full bg-acento/15 blur-3xl"
+        className="pointer-events-none absolute -top-32 left-1/2 h-80 w-[34rem] -translate-x-1/2 rounded-full bg-acento/10 blur-3xl"
       />
 
       <div className="fixed top-4 right-4 z-10">
@@ -86,26 +87,9 @@ export function RecuperacaoSenhaForm() {
         <div className="mb-6 flex items-center justify-center gap-3">
           <span
             aria-hidden="true"
-            className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-acento to-acento-secundario text-acento-tinta shadow-md"
+            className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-acento to-acento-secundario text-acento-tinta ring-1 ring-inset ring-white/20 shadow-[var(--shadow-accent-glow)]"
           >
-            <svg viewBox="0 0 20 20" fill="none" className="h-5.5 w-5.5">
-              <rect
-                x="3"
-                y="4.5"
-                width="14"
-                height="12"
-                rx="2.5"
-                stroke="currentColor"
-                strokeWidth="1.8"
-              />
-              <path
-                d="M6.5 2.75v3M13.5 2.75v3M6.75 10.75l2 2 4.5-4.5"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <IconeMarca className="h-6 w-6" />
           </span>
           <div>
             <p className="text-base font-bold tracking-tight text-tinta">Agenda Bot</p>

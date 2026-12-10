@@ -14,20 +14,18 @@ function iniciaisEmpresa(nome: string): string {
   return `${partes[0][0]}${partes[1][0]}`.toUpperCase();
 }
 
+// ph:arrow-bend-up-left-bold
 function IconeResposta() {
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 16 16"
+      viewBox="0 0 256 256"
       fill="none"
       className="h-3.5 w-3.5 shrink-0 opacity-85"
     >
       <path
-        d="M6.5 4.5 3 8l3.5 3.5M3.5 8h6a3.5 3.5 0 0 1 3.5 3.5V12"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        fill="currentColor"
+        d="M236 200a12 12 0 0 1-24 0a84.09 84.09 0 0 0-84-84H61l27.52 27.51a12 12 0 0 1-17 17l-48-48a12 12 0 0 1 0-17l48-48a12 12 0 0 1 17 17L61 92h67a108.12 108.12 0 0 1 108 108"
       />
     </svg>
   );

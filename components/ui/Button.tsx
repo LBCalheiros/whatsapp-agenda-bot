@@ -14,7 +14,7 @@ export function Button({
 }: ButtonProps) {
   const estilosVariante: Record<NonNullable<ButtonProps['variante']>, string> = {
     primario:
-      'bg-acento text-acento-tinta shadow-xs hover:bg-acento-hover hover:shadow-sm active:scale-[0.97]',
+      'bg-acento text-acento-tinta shadow-xs hover:bg-acento-hover hover:shadow-[var(--shadow-accent-glow)] active:scale-[0.97]',
     secundario:
       'border border-borda bg-elevated text-tinta shadow-2xs hover:border-borda-forte hover:bg-subtle active:scale-[0.97]',
     perigo:

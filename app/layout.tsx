@@ -29,7 +29,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
       className={`${plusJakartaSans.variable} ${jetBrainsMono.variable} h-full antialiased`}
     >
       <head>
-        <meta name="theme-color" content="#f6f5ee" />
+        <meta name="theme-color" content="#f7f8fa" />
         <script
           dangerouslySetInnerHTML={{
             __html: `
@@ -42,7 +42,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
                 document.documentElement.classList.toggle('dark', escuro);
                 var meta = document.querySelector('meta[name="theme-color"]');
                 if (meta) {
-                  meta.setAttribute('content', escuro ? '#12101c' : '#f6f5ee');
+                  meta.setAttribute('content', escuro ? '#111317' : '#f7f8fa');
                 }
               } catch (e) {}
             `,
