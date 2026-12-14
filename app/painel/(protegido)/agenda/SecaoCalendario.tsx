@@ -664,7 +664,10 @@ export function SecaoCalendario({
         {estadoApi.status === 'erro' && <ErrorState mensagem={estadoApi.mensagem} />}
 
         {/* Área do calendário com transição suave */}
-        <div key={chaveAnimacao} className={`flex min-h-0 flex-1 flex-col ${classeAnimacao}`}>
+        <div
+          key={chaveAnimacao}
+          className={`flex min-h-0 flex-1 flex-col overflow-x-clip ${classeAnimacao}`}
+        >
           {modo === 'mes' ? (
             <div className="flex min-h-0 flex-1 flex-col">
               {/* Cabeçalho dos dias da semana */}
@@ -700,15 +703,15 @@ export function SecaoCalendario({
                       onDoubleClick={() => alterarModo('semana', dia.data)}
                       aria-current={ehHoje ? 'date' : undefined}
                       aria-pressed={selecionado}
-                      className={`foco-visivel group flex min-h-[54px] cursor-pointer flex-col rounded-xl border p-1.5 text-left transition-[background-color,border-color,transform] duration-150 sm:min-h-[86px] sm:p-2 ${
+                      className={`foco-visivel group flex min-h-[54px] min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border p-1 text-left transition-[background-color,border-color,transform] duration-150 sm:min-h-[86px] sm:p-2 ${
                         selecionado
                           ? 'border-acento bg-acento-suave/40'
                           : 'border-borda/80 bg-elevated hover:border-borda-forte hover:bg-subtle/60'
                       } ${!dia.mesAtual ? 'opacity-45' : ''}`}
                     >
-                      <div className="flex w-full items-center justify-between gap-1">
+                      <div className="flex w-full items-center justify-between gap-0.5 sm:gap-1">
                         <span
-                          className={`inline-flex h-6 w-6 items-center justify-center rounded-full font-mono text-xs font-semibold tabular-nums ${
+                          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold tabular-nums sm:h-6 sm:w-6 sm:text-xs ${
                             ehHoje
                               ? 'bg-acento text-acento-tinta'
                               : selecionado
@@ -784,7 +787,7 @@ export function SecaoCalendario({
                         onClick={() => selecionarDia(dia.data)}
                         aria-current={ehHoje ? 'date' : undefined}
                         aria-pressed={selecionado}
-                        className={`foco-visivel flex cursor-pointer flex-col items-center gap-1 rounded-xl border py-2 transition-colors ${
+                        className={`foco-visivel flex min-w-0 cursor-pointer flex-col items-center gap-1 overflow-hidden rounded-xl border py-2 transition-colors ${
                           selecionado
                             ? 'border-acento bg-acento-suave text-acento-suave-tinta'
                             : 'border-borda/80 bg-subtle/40 text-tinta hover:bg-subtle'
