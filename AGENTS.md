@@ -27,12 +27,13 @@ Sistema de agendamento de serviços integrado à WhatsApp Cloud API (Meta), comp
 
 Fluxo principal: `app/api/` → `models/` → `infra/` → PostgreSQL / WhatsApp Cloud API / Resend.
 
-- `app/api/`: Route Handlers HTTP. Responsáveis por autenticação (`obterSessaoAtual`), checagem de papel/escopo, validação de entrada com Zod (`validar`), chamada aos `models/` e tradução de `AppError` / erro interno para JSON. Não colocar regras de negócio nem SQL complexo aqui (exceção atual: `app/api/cron/lembretes/route.ts` e `app/api/auth/me/route.ts`).
+- `app/api/`: Route Handlers HTTP. Responsáveis por autenticação e autorização (`exigirSessao` em `infra/http.ts` / `obterSessaoAtual`), validação de entrada com Zod (`validar`), chamada aos `models/` e tradução de `AppError` / erro interno para JSON (`tratarErroApi` em `infra/http.ts`). Não colocar regras de negócio nem SQL complexo aqui.
 - `app/painel/`: interface administrativa. O layout `app/painel/(protegido)/layout.tsx` valida a sessão no servidor e redireciona para `/painel/login`; `/painel/login` e `/painel/esqueci-senha` são rotas públicas de autenticação/recuperação; as páginas internas são Client Components (`'use client'`) que consomem `app/api/` via `apiFetch` (`lib/apiClient.ts`), `cacheApi` (`lib/cacheApi.ts`), `useApi` (`hooks/useApi.ts`) e `useApiPolling` (`hooks/useApiPolling.ts`).
-- `models/`: regras de domínio e queries SQL parametrizadas (`$1`, `$2`, ...). Módulos principais: `agendamento.ts`, `conversa.ts`, `disponibilidade.ts`, `profissional.ts`, `servico.ts`, `atendimento.ts`, `cliente.ts`, `usuarioAdmin.ts`, `recuperacaoSenha.ts`, `configuracaoEmpresa.ts`.
-- `infra/`: infraestrutura transversal (pool/transação, erros, validação, sessão, senha, auth/autorização/visibilidade, `rateLimitLogin.ts`, `seguranca.ts`, `email.ts`, advisory locks, fuso horário, normalização de telefone, cliente WhatsApp, idempotência/assinatura de webhook, logger, `scripts/` de env/migrations/Vercel build, migrations e `compose.yaml`).
-- `components/`: componentes de UI (`components/ui/`) e layout do painel (`components/painel/`).
-- `lib/`: utilitários compartilhados com o frontend (`apiClient.ts`, `cacheApi.ts`, `mensagensPadrao.ts`).
+- `app/termos`, `app/privacidade`, `app/exclusao-de-dados`: páginas públicas legais compartilhando `components/legal/PaginaLegal.tsx`.
+- `models/`: regras de domínio e queries SQL parametrizadas (`$1`, `$2`, ...). Módulos principais: `agendamento.ts` (com submódulos `agendamento/consultas.ts` e `agendamento/retencao.ts`), `conversa.ts` (com `conversa/repositorio.ts`), `disponibilidade.ts`, `profissional.ts`, `servico.ts`, `atendimento.ts`, `lembrete.ts`, `cliente.ts`, `usuarioAdmin.ts`, `recuperacaoSenha.ts`, `configuracaoEmpresa.ts`.
+- `infra/`: infraestrutura transversal (pool/transação/advisory locks transacionais, `http.ts`, erros, validação, sessão, senha, auth/autorização/visibilidade, `rateLimitLogin.ts`, `seguranca.ts`, `email.ts`, advisory locks, fuso horário, normalização de telefone, cliente WhatsApp, idempotência/assinatura de webhook, logger, `scripts/` de env/normalização de URL do banco/migrations/Vercel build, migrations e `compose.yaml`).
+- `components/`: componentes de UI (`components/ui/`), layout do painel (`components/painel/`) e páginas legais (`components/legal/`).
+- `lib/`: utilitários compartilhados com o frontend (`apiClient.ts`, `cacheApi.ts`, `calendario.ts`, `formatacao.ts`, `mensagensPadrao.ts`).
 - `scripts/`: utilitários CLI operacionais (`admin:*`, `agendamentos:listar`).
 - `tests/`: testes Jest (`tests/**/*.test.ts`).
 
@@ -42,14 +43,15 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
 
 ### Concorrência e Integridade de Dados
 
-- **Advisory locks no PostgreSQL**:
+- **Advisory locks no PostgreSQL** (via `comAdvisoryLockTransacional` em `infra/database.ts`, usando `pg_advisory_xact_lock` + `AsyncLocalStorage`, compatível com transaction pooling Neon/PgBouncer):
   - `comLockDeProfissional(profissionalId, fn)` (`infra/lockProfissional.ts`) serializa operações que verificam/ocupam a agenda do profissional.
   - `comLockDeAgendamento(agendamentoId, fn)` (`infra/lockAgendamento.ts`) serializa alterações concorrentes no mesmo agendamento (incluindo envio de lembrete no cron).
   - `comLockDeConversa(telefone, fn)` (`infra/lockConversa.ts`) serializa mensagens recebidas do mesmo telefone no bot.
-- **Transações**: use `withTransaction` (`infra/database.ts`) quando várias queries precisarem ser atômicas.
+- **Conexão e transações**: use `withTransaction` (`infra/database.ts`) quando várias queries precisarem ser atômicas. A URL de conexão PostgreSQL passa por `normalizarUrlBanco` (`infra/scripts/normalizar-url-banco.js`) no pool, em `migrate-up.js` e em `vercel-build.js`, promovendo `sslmode` (`prefer`, `require`, `verify-ca`) para `verify-full` sem warnings do `pg` v8+.
 - **Índices únicos e integridade**:
   - `agendamentos_profissional_horario_unique` em `(profissional_id, data_hora) WHERE status IN ('agendado', 'confirmado')` e `agendamentos_cliente_horario_ativo_unique` em `(cliente_id, data_hora) WHERE status IN ('agendado', 'confirmado')`. Trate violações (`error.code === '23505'`) como conflito de horário (`AppError`).
-  - `conversas_atendimento_cliente_aberto_unique`: impede mais de um atendimento humano aberto simultaneamente para o mesmo cliente.
+  - `conversas_atendimento_cliente_aberto_unique`: em `(cliente_id) WHERE status IN ('bot_ativo', 'aguardando_humano', 'humano_ativo')` — impede mais de uma conversa/atendimento aberto simultaneamente para o mesmo cliente.
+  - `profissionais_padrao_unique`: em `(padrao) WHERE padrao = true` — garante no máximo um profissional padrão.
   - `resumos_diarios_funcionarios`: restrição única em `(usuario_admin_id, data_referencia)` evita envio duplicado do resumo diário ao funcionário.
 - **Snapshot histórico**: `duracao_minutos` e `preco` são copiados para `agendamentos` na criação; editar um serviço não altera agendamentos já criados (exceto troca explícita de serviço pré-conclusão em `PATCH /api/agendamentos/[id]/servico`).
 - **Idempotência do webhook com _lease_**: toda mensagem com `message.id` passa por `reivindicarMensagem(messageId)` (`status = 'processando'`, com recuperação de _lease_ expirado após 5 min), `concluirMensagem(messageId)` (`status = 'concluida'`) ao finalizar e `liberarMensagem(messageId)` em caso de falha (`infra/idempotenciaWebhook.ts`). Registros com mais de 30 dias são removidos por `limparMensagensAntigas(30)` no cron.
@@ -61,7 +63,9 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
 - **Cancelamento/remarcação**: cliente precisa de pelo menos `24h` (`HORAS_MINIMAS_ALTERACAO_CLIENTE`); reagendamento administrativo (`reagendarComoAdmin`) ignora esse prazo e é restrito a `gerente`.
 - **Agendamento manual** (`criarAgendamentoManual`): ignora regras de expediente/disponibilidade e antecedência mínima do bot, mas mantém checagem de conflito, serviço ativo e vínculo `profissional_servicos`.
 - **Conclusão manual**: não existe conclusão automática; marcar `completo` ou `nao_compareceu` só é permitido após o horário do agendamento, e um pode corrigir o outro no histórico.
-- **Lembretes de 24h e resumo diário** (`/api/cron/lembretes`): envia o template `lembrete_agendamento_24h` com botões interativos (`lembrete_confirmar_*`, `lembrete_nao_comparecer_*`, além dos atalhos `lembrete_cancelar_*` e `lembrete_remarcar_*` tratados em `models/conversa.ts`), envia o template `resumo_agendamentos_dia` para funcionários ativos com `telefone_notificacao` e agendamentos no dia, e limpa mensagens antigas de idempotência.
+- **Lembretes de 24h, resumo diário e manutenção** (`/api/cron/lembretes`, queries em `models/lembrete.ts`): envia o template `lembrete_agendamento_24h` com botões interativos (`lembrete_confirmar_*`, `lembrete_nao_comparecer_*`, além dos atalhos `lembrete_cancelar_*` e `lembrete_remarcar_*` tratados em `models/conversa.ts`), envia o template `resumo_agendamentos_dia` para funcionários ativos com `telefone_notificacao` e agendamentos no dia, limpa mensagens antigas de idempotência (`30` dias), tentativas de login e tokens de recuperação expirados, e encerra conversas de bot (`bot_ativo`) expiradas.
+- **Acompanhamento de conversas com o bot**: interações no bot criam/reutilizam `conversas_atendimento` com status `bot_ativo` (expiração por inatividade após `TIMEOUT_CONVERSA_BOT_MINUTOS = 10` em `models/atendimento.ts`), gravando mensagens com `remetente IN ('cliente', 'funcionario', 'bot')`; ao acionar atendente (no menu, tela de agendamento ou cancelamento) ou assumir pelo painel, a conversa é promovida para atendimento humano preservando o histórico e o `agendamento_id` quando aplicável.
+- **Profissionais**: não possuem `telefone_contato` (removido da tabela `profissionais`; o telefone de notificação fica em `usuarios_admin.telefone_notificacao`). O profissional padrão (`padrao = true`) e profissionais com agendamentos não podem ser excluídos (`409`), apenas desativados — preservando sempre ao menos um profissional ativo.
 - **Exclusão de serviços e limpeza**: serviços com agendamentos nunca são apagados (erro `409` / FK `23503`); devem ser desativados (`ativo = false`). Agendamentos com mais de 30 dias podem ser limpos via `DELETE /api/agendamentos/antigos`.
 
 ### Fuso Horário e Telefones
@@ -93,10 +97,10 @@ Ao alterar qualquer funcionalidade, preserve estas invariantes:
 ## Convenções de Código
 
 - **Idioma**: código de domínio (nomes de funções, tipos, rotas, tabelas, colunas, mensagens de erro e comentários) em **português (PT-BR)**.
-- **Erros e validação**: lance `AppError(mensagem, statusCode)` (`statusCode` padrão `400`) nos `models/` e valide entradas nas rotas com `validar(schema, dado)` (`infra/validacao.ts`). Em rotas HTTP, capture `AppError` → `statusCode` e demais erros → `logger.error` + `500` (`{ error: 'Erro interno' }`).
+- **Erros e validação**: lance `AppError(mensagem, statusCode)` (`statusCode` padrão `400`) nos `models/` e valide entradas nas rotas com `validar(schema, dado)` (`infra/validacao.ts`). Em rotas HTTP, use `exigirSessao` e `tratarErroApi` (`infra/http.ts`) para padronizar autenticação/autorização, `AppError` → `statusCode` e demais erros → `logger.error` + `500` (`{ error: 'Erro interno' }`).
 - **Next.js 16**: em rotas dinâmicas, `params` é assíncrono (`{ params }: { params: Promise<{ id: string }> }`) e `cookies()` precisa de `await`.
 - **Banco e migrations**: crie novas migrations com `npm run migration:create -- <nome>`, em CommonJS (`exports.up` e `exports.down`), e lembre que valores `numeric` do `pg` (como `preco`) retornam como `string`.
-- **Frontend**: Tailwind CSS 4 com temas claro (Monokai Light) e escuro (Lavender Dark) baseado na classe `.dark` (`@custom-variant dark` em `app/globals.css`). Use `apiFetch` (que envia `credentials: 'include'`, `cache: 'no-store'` e invalida o cache SWR em mutações) e `lib/cacheApi.ts` (escopado por sessão, limpo em login/logout/401).
+- **Frontend**: Tailwind CSS 4 com temas claro (**Neutro Suave**) e escuro (**Grafite Neutro**) baseado na classe `.dark` (`@custom-variant dark` em `app/globals.css`). Use `apiFetch` (que envia `credentials: 'include'`, `cache: 'no-store'` e invalida o cache SWR em mutações) e `lib/cacheApi.ts` (escopado por sessão, limpo em login/logout/401). Para ícones novos ou ajustes visuais, use a skill `better-icons` em `.agents/skills/better-icons/`.
 - **Estilo**: Prettier (`.prettierrc`: `semi: true`, `singleQuote: true`, `trailingComma: 'all'`, `printWidth: 100`, `tabWidth: 2`) e ESLint (`eslint-config-next` + `eslint-config-prettier`).
 
 ## Comandos Principais

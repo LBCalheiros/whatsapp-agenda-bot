@@ -17,7 +17,8 @@ O projeto foi desenvolvido como estudo prático de backend, banco de dados, inte
 - Lembrete automático de 24h via template com botões de resposta rápida (`Confirmar` e `Não posso comparecer`, que abre atalhos para reagendar, cancelar ou voltar).
 - Resumo diário automático para funcionários vinculados a profissionais com agendamentos ativos no dia (`resumo_agendamentos_dia`).
 - Consulta, cancelamento e remarcação de agendamentos pelo cliente, respeitando o prazo de 24 horas.
-- Fluxo para falar com um atendente, com o agendamento associado quando o pedido parte de uma tela de agendamento.
+- Fluxo para falar com um atendente, com o agendamento associado quando o pedido parte de uma tela de agendamento, cancelamento ou menu com agendamento ativo.
+- Acompanhamento das conversas com o bot em tempo real no painel (`bot_ativo`), registrando mensagens do cliente e do bot com opção de um funcionário assumir a conversa diretamente.
 - Mensagem inicial, confirmação e encerramento personalizáveis pela empresa.
 - Mensagens de texto, botões interativos e templates.
 - Idempotência endurecida com _lease_ (`processando` / `concluida`) para evitar processamento duplicado ou travado de mensagens da Meta.
@@ -27,23 +28,24 @@ O projeto foi desenvolvido como estudo prático de backend, banco de dados, inte
 
 O painel protegido permite gerenciar:
 
-- Agenda, agendamentos e criação de agendamentos manuais.
+- Agenda com visualização em lista e subpágina de calendário (zoom mensal e semanal, filtros de status persistidos em cookie), agendamentos e criação de agendamentos manuais.
 - Edição de serviço pré-conclusão e observações dos agendamentos.
-- Profissionais e vínculo com serviços.
+- Profissionais e vínculo com serviços (com proteção contra exclusão do profissional padrão, que só pode ser desativado).
 - Serviços.
 - Funcionários e permissões.
 - Regras de disponibilidade e bloqueios de horários.
 - Configurações de antecedência mínima por profissional.
-- Atendimentos humanos.
+- Atendimentos humanos e acompanhamento em tempo real de conversas ativas com o bot, com botão de assumir no rodapé.
 - Receita por período e visualização de preços (restritas a `gerente`).
 - Dados da empresa e mensagens do WhatsApp, com simulador interativo editável direto no balão e prévia interativa do lembrete de 24h (incluindo simulação do tipo de serviço e respostas dos botões).
 - Recuperação de senha (`/painel/esqueci-senha`) com código OTP de 6 dígitos por e-mail (Resend) ou WhatsApp.
 - Limpeza de agendamentos com mais de 30 dias.
+- Páginas públicas de conformidade legal (`/termos`, `/privacidade` e `/exclusao-de-dados`), acessíveis também a partir da tela de login.
 
 A interface do painel conta com:
 
-- Temas claro (**Monokai Light**) e escuro (**Lavender Dark**) com contraste acessível (WCAG AA).
-- Navegação estilo aplicativo: dock flutuante no desktop, barra de abas inferior e _bottom sheet_ no mobile, transições de rota e _skeletons_ com _shimmer_.
+- Temas claro (**Neutro Suave**) e escuro (**Grafite Neutro**) com contraste acessível (WCAG AA) e conjunto de ícones repaginado.
+- Navegação estilo aplicativo: dock flutuante no desktop, barra de abas inferior e _bottom sheet_ no mobile, enquadramento mobile ajustado (viewport e prevenção de auto-zoom em campos), transições de rota e _skeletons_ com _shimmer_.
 - Cache em memória no padrão **SWR** com escopo isolado por sessão (`usuário:papel:versão_token`), deduplicação de requisições `GET`, prefetch de rotas/dados, invalidação automática em mutações, limpeza em login/logout/401 e polling inteligente que pausa com a aba oculta e revalida ao retornar.
 
 O sistema suporta múltiplos profissionais e permite definir quais serviços cada profissional atende.
@@ -62,6 +64,7 @@ O sistema suporta múltiplos profissionais e permite definir quais serviços cad
 - Edição do serviço vinculado a um agendamento antes da conclusão.
 - Conclusão manual: concluir e marcar não comparecimento só ficam disponíveis depois do horário do atendimento, e um status pode ser corrigido pelo outro no histórico.
 - Serviços só podem ser excluídos se nunca foram agendados; caso contrário, são desativados.
+- O profissional padrão (`padrao = true`) e profissionais que possuem agendamentos não podem ser excluídos, apenas desativados (mantendo sempre pelo menos um profissional ativo).
 - Histórico das alterações de status e reagendamentos.
 
 ### Consistência, concorrência e resiliência
@@ -74,7 +77,9 @@ O projeto utiliza recursos do PostgreSQL para lidar com concorrência e falhas e
 - Índices únicos parciais para impedir:
   - duplicidade de horário ativo para o mesmo profissional (`agendamentos_profissional_horario_unique`);
   - duplicidade de horário ativo para o mesmo cliente (`agendamentos_cliente_horario_ativo_unique`);
-  - mais de um atendimento humano aberto simultaneamente para o mesmo cliente (`conversas_atendimento_cliente_aberto_unique`).
+  - mais de uma conversa/atendimento aberto simultaneamente (`bot_ativo`, `aguardando_humano` ou `humano_ativo`) para o mesmo cliente (`conversas_atendimento_cliente_aberto_unique`);
+  - mais de um profissional padrão (`profissionais_padrao_unique`).
+- Normalização automática de `sslmode` para `verify-full` na URL de conexão PostgreSQL (`infra/scripts/normalizar-url-banco.js`) em runtime, migrations e build.
 - Idempotência com _lease_ (`processando` / `concluida`) e recuperação de _leases_ expirados para mensagens recebidas da Meta.
 - Snapshot de duração e preço no momento da criação do agendamento, evitando que alterações posteriores no serviço modifiquem o histórico.
 
@@ -122,10 +127,11 @@ Principais diretórios e responsabilidades:
 ```text
 app/api/       Rotas HTTP, autenticação, validação e adaptação das requisições
 app/painel/    Interface administrativa (Client Components e layout protegido)
-components/    Componentes de UI reutilizáveis e shell do painel
-models/        Regras de negócio e queries SQL parametrizadas do domínio
-infra/         Banco, migrations, sessões, rate limit, locks, logs e WhatsApp
-lib/           Utilitários compartilhados com o frontend (API client, cache SWR, mensagens)
+app/           Páginas públicas legais (/termos, /privacidade, /exclusao-de-dados) e layout raiz
+components/    Componentes de UI reutilizáveis, shell do painel e layout legal
+models/        Regras de negócio e queries SQL parametrizadas do domínio (com submódulos)
+infra/         Banco, migrations, HTTP helpers, sessões, rate limit, locks, logs e WhatsApp
+lib/           Utilitários compartilhados com o frontend (API client, cache SWR, calendário, formatação e mensagens)
 hooks/         Hooks para consumo, cache e polling das APIs
 scripts/       Utilitários CLI operacionais (gestão de admins e agenda)
 tests/         Testes unitários e de integração automatizados
@@ -211,7 +217,7 @@ Em cada execução (configurada em produção no `vercel.json` via Vercel Cron �
 
 1. **Lembretes de 24h para clientes**: busca agendamentos ativos do dia seguinte ainda não lembrados, usa advisory lock por agendamento (`comLockDeAgendamento`) para evitar duplicidade e envia o template `lembrete_agendamento_24h` com botões rápidos (`Confirmar` e `Não posso comparecer`).
 2. **Resumo diário para funcionários**: envia o template `resumo_agendamentos_dia` com o total de atendimentos do dia para cada funcionário ativo vinculado a um profissional ativo que possua `telefone_notificacao` e agendamentos no dia, usando advisory lock por profissional (`comLockDeProfissional`) e controle de deduplicação em `resumos_diarios_funcionarios`.
-3. **Limpeza de idempotência do webhook**: remove registros de mensagens processadas do WhatsApp com mais de 30 dias (`limparMensagensAntigas(30)`).
+3. **Limpeza e manutenção**: remove registros de mensagens processadas do WhatsApp com mais de 30 dias (`limparMensagensAntigas(30)`), limpa tentativas de login e tokens de recuperação expirados e encerra conversas de bot (`bot_ativo`) inativas.
 
 Não há conclusão automática: agendamentos ativos cujo horário passou continuam na aba Próximos até serem marcados manualmente como concluídos ou como não compareceu.
 
@@ -325,12 +331,12 @@ Os testes ficam em `tests/` e cobrem regras de domínio, infraestrutura e rotas 
 - CRUD de profissionais, serviços, clientes, disponibilidade e configurações da empresa.
 - Autorização por profissional e visibilidade de preços/receita por papel.
 - Sessões, middleware de autenticação, hash/verificação de senhas, rate limit de login, recuperação de senha (e-mail via Resend e WhatsApp) e hardening de segurança.
-- Validação de entradas com Zod, normalização de telefones e utilitários de data/fuso horário.
+- Validação de entradas com Zod, helpers HTTP (`exigirSessao` / `tratarErroApi`), normalização de telefones, formatação, lógica de calendário e utilitários de data/fuso horário.
 - Assinatura do webhook, idempotência com _lease_, retry e resiliência da integração com a WhatsApp Cloud API e envio de e-mails via Resend.
-- Conversas concorrentes, atendimentos humanos, cron de lembretes 24h e resumo diário de funcionários.
-- Cache SWR do painel administrativo, carregamento de variáveis de ambiente e script de build da Vercel.
+- Conversas concorrentes, repositório de conversas, acompanhamento de conversas do bot em tempo real, atendimentos humanos, cron de lembretes 24h e resumo diário de funcionários.
+- Cache SWR do painel administrativo, carregamento de variáveis de ambiente, normalização de `sslmode` da URL do banco e script de build da Vercel.
 
-A suíte atual conta com **234 testes automatizados** distribuídos em **33 arquivos de teste**.
+A suíte atual conta com **282 testes automatizados** distribuídos em **38 arquivos de teste**.
 
 `npm test` inicia o `next dev` ao lado do Jest e encerra os dois quando o Jest termina, então não funciona com `npm run dev` já aberto (as duas instâncias disputam a mesma pasta `.next`). Os argumentos de `npm test -- ...` vão para o `concurrently`, não para o Jest.
 
@@ -357,7 +363,7 @@ A partir da introdução do CI de proteção de PR no GitHub Actions (PR #41), o
 
 ### Como trabalhamos atualmente
 
-- **Contexto e regras versionadas no repositório**: o arquivo [AGENTS.md](AGENTS.md) (referenciado por `CLAUDE.md`) documenta a arquitetura, fronteiras de camadas, invariantes críticas de domínio (concorrência, fuso horário, segurança e limites da Meta), convenções de código e checklist de validação. As _skills_ em `.agents/skills/` complementam o fluxo com diretrizes reutilizáveis de UI/UX e acessibilidade.
+- **Contexto e regras versionadas no repositório**: o arquivo [AGENTS.md](AGENTS.md) (referenciado por `CLAUDE.md`) documenta a arquitetura, fronteiras de camadas, invariantes críticas de domínio (concorrência, fuso horário, segurança e limites da Meta), convenções de código e checklist de validação. As _skills_ em `.agents/skills/` complementam o fluxo com diretrizes reutilizáveis de UI/UX, acessibilidade e ícones (`better-icons`).
 - **Escopo coberto desde a adoção**: o fluxo assistido por IA vem sendo aplicado ponta a ponta nas entregas — desde a configuração do CI no GitHub Actions até a expansão da suíte de testes, endurecimento de segurança (rate limit, headers HTTP, validação e correções de sessão), redesign da interface e cache SWR do painel, migrations automáticas no deploy da Vercel, padronização do `.env.development`, resiliência/idempotência na integração com o WhatsApp e atualização da documentação.
 - **Controle de qualidade e revisão humana**: nenhuma mudança vai direto para a `main`. Cada tarefa segue o fluxo de branch dedicada, Pull Request, validação automática no GitHub Actions (`eslint --max-warnings 0`, `prettier --check .`, `next typegen`, `tsc --noEmit` e suíte Jest contra PostgreSQL 16) e revisão humana antes do merge.
 
