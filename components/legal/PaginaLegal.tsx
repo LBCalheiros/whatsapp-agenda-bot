@@ -13,7 +13,7 @@ type PaginaLegalProps = {
   titulo: string;
   subtitulo: string;
   referencia: string;
-  paginaAtual: 'termos' | 'privacidade';
+  paginaAtual: 'termos' | 'privacidade' | 'exclusao-de-dados';
   secoes: SecaoIndice[];
   children: ReactNode;
 };
@@ -75,6 +75,17 @@ export function PaginaLegal({
                 }`}
               >
                 Privacidade
+              </Link>
+              <Link
+                href="/exclusao-de-dados"
+                aria-current={paginaAtual === 'exclusao-de-dados' ? 'page' : undefined}
+                className={`foco-visivel rounded-full px-3 py-1.5 text-xs font-semibold transition-colors sm:text-sm ${
+                  paginaAtual === 'exclusao-de-dados'
+                    ? 'bg-acento-suave text-acento-suave-tinta'
+                    : 'text-tinta-secundaria hover:bg-subtle hover:text-tinta'
+                }`}
+              >
+                Exclusão
               </Link>
             </nav>
 
@@ -145,6 +156,12 @@ export function PaginaLegal({
               className="foco-visivel rounded transition-colors hover:text-tinta"
             >
               Política de Privacidade
+            </Link>
+            <Link
+              href="/exclusao-de-dados"
+              className="foco-visivel rounded transition-colors hover:text-tinta"
+            >
+              Exclusão de Dados
             </Link>
             <Link
               href="/painel/login"
