@@ -119,6 +119,19 @@ export function LoginForm() {
             </div>
           </div>
         </form>
+
+        <div className="mt-5 flex items-center justify-center gap-3 text-xs text-tinta-suave">
+          <Link href="/termos" className="foco-visivel rounded transition-colors hover:text-tinta">
+            Termos de Uso
+          </Link>
+          <span aria-hidden="true">·</span>
+          <Link
+            href="/privacidade"
+            className="foco-visivel rounded transition-colors hover:text-tinta"
+          >
+            Política de Privacidade
+          </Link>
+        </div>
       </main>
     </div>
   );
