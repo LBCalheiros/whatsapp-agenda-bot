@@ -159,7 +159,7 @@ export function CampoMensagemWhatsApp({
                     rows={2}
                     placeholder={placeholder}
                     disabled={desabilitado}
-                    className="wa-campo-editavel w-full resize-none overflow-hidden px-2.5 py-2 text-[14.5px] leading-[1.48]"
+                    className="wa-campo-editavel w-full resize-none overflow-hidden px-2.5 py-2 text-base leading-[1.48] md:text-[14.5px]"
                   />
                 </div>
 

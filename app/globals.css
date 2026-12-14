@@ -177,6 +177,9 @@
   html {
     background-color: var(--surface-canvas);
     color: var(--ink-primary);
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -190,6 +193,7 @@
     background-color: var(--surface-canvas);
     color: var(--ink-primary);
     font-family: var(--font-sans);
+    overflow-x: clip;
     transition:
       background-color 220ms ease,
       color 220ms ease;
@@ -231,14 +235,21 @@
   border: 1px solid var(--border-default);
   background-color: var(--surface-elevated);
   padding: 0.6rem 0.85rem;
-  font-size: 0.875rem;
-  line-height: 1.35rem;
+  font-size: 1rem;
+  line-height: 1.5rem;
   color: var(--ink-primary);
   transition:
     border-color 160ms ease,
     box-shadow 160ms ease,
     background-color 160ms ease,
     transform 160ms ease;
+}
+
+@media (min-width: 768px) {
+  .campo-base {
+    font-size: 0.875rem;
+    line-height: 1.35rem;
+  }
 }
 
 .campo-base::placeholder {
