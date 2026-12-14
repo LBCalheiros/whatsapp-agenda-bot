@@ -516,15 +516,15 @@ export function SecaoCalendario({
 
   return (
     <div className="flex flex-col gap-4 lg:h-full">
-      <Card className="flex min-h-0 flex-1 flex-col gap-4 p-4 sm:p-5">
-        {/* Barra superior: Zoom (esquerda) | < Mês Ano > (centro) */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:items-center">
+      <Card className="@container flex min-h-0 flex-1 flex-col gap-4 p-4 sm:p-5">
+        {/* Barra superior responsiva por largura real do card (@container) */}
+        <div className="flex flex-col items-center gap-2.5 @[500px]:flex-row @[500px]:justify-between @[680px]:grid @[680px]:grid-cols-[1fr_auto_1fr] @[680px]:items-center">
           {/* Controle de Zoom */}
-          <div className="order-2 flex w-full items-center justify-center sm:order-1 sm:w-auto sm:justify-start">
+          <div className="order-2 flex shrink-0 items-center justify-center @[500px]:order-1 @[500px]:justify-start">
             <div
               role="group"
               aria-label="Zoom do calendário"
-              className="relative grid grid-cols-2 rounded-xl border border-borda-forte/80 bg-subtle p-1 shadow-2xs"
+              className="relative grid w-fit shrink-0 grid-cols-2 rounded-xl border border-borda-forte/80 bg-subtle p-1 shadow-2xs"
             >
               <span
                 aria-hidden="true"
@@ -539,7 +539,7 @@ export function SecaoCalendario({
                 aria-pressed={modo === 'mes'}
                 title="Zoom out: visão mensal"
                 onClick={() => alterarModo('mes')}
-                className={`foco-visivel relative z-10 flex cursor-pointer items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
+                className={`foco-visivel relative z-10 flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                   modo === 'mes' ? 'text-acento-tinta' : 'text-tinta-secundaria hover:text-tinta'
                 }`}
               >
@@ -561,7 +561,7 @@ export function SecaoCalendario({
                 aria-pressed={modo === 'semana'}
                 title="Zoom in: visão semanal"
                 onClick={() => alterarModo('semana')}
-                className={`foco-visivel relative z-10 flex cursor-pointer items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
+                className={`foco-visivel relative z-10 flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                   modo === 'semana' ? 'text-acento-tinta' : 'text-tinta-secundaria hover:text-tinta'
                 }`}
               >
@@ -582,13 +582,13 @@ export function SecaoCalendario({
           </div>
 
           {/* Centro: < Mês (clicável) Ano (clicável) > */}
-          <div className="order-1 flex w-full flex-col items-center sm:order-2 sm:w-auto">
+          <div className="order-1 flex min-w-0 flex-col items-center @[500px]:order-2">
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => navegar(-1)}
                 aria-label={modo === 'mes' ? 'Mês anterior' : 'Semana anterior'}
-                className="foco-visivel flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-borda bg-elevated text-tinta-secundaria transition-colors hover:border-borda-forte hover:bg-subtle hover:text-tinta active:scale-95"
+                className="foco-visivel flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-borda bg-elevated text-tinta-secundaria transition-colors hover:border-borda-forte hover:bg-subtle hover:text-tinta active:scale-95"
               >
                 <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4">
                   <path
@@ -599,12 +599,12 @@ export function SecaoCalendario({
                 </svg>
               </button>
 
-              <div className="flex items-center gap-0.5 rounded-xl px-1">
+              <div className="flex items-center gap-0.5 rounded-xl px-0.5">
                 <select
                   aria-label="Selecionar mês"
                   value={mesAtualRef}
                   onChange={(e) => irParaMesAno(anoAtualRef, Number(e.target.value))}
-                  className="foco-visivel cursor-pointer rounded-lg bg-transparent px-1.5 py-1 text-base font-bold tracking-tight text-tinta transition-colors hover:bg-subtle sm:text-lg"
+                  className="foco-visivel cursor-pointer rounded-lg bg-transparent px-1.5 py-1 text-sm font-bold tracking-tight text-tinta transition-colors hover:bg-subtle @[420px]:text-base @[680px]:text-lg"
                 >
                   {MESES_NOMES.map((nomeMes, idx) => (
                     <option key={nomeMes} value={idx + 1}>
@@ -617,7 +617,7 @@ export function SecaoCalendario({
                   aria-label="Selecionar ano"
                   value={anoAtualRef}
                   onChange={(e) => irParaMesAno(Number(e.target.value), mesAtualRef)}
-                  className="foco-visivel cursor-pointer rounded-lg bg-transparent px-1.5 py-1 font-mono text-base font-bold text-tinta-secundaria transition-colors hover:bg-subtle hover:text-tinta tabular-nums sm:text-lg"
+                  className="foco-visivel cursor-pointer rounded-lg bg-transparent px-1.5 py-1 font-mono text-sm font-bold text-tinta-secundaria transition-colors hover:bg-subtle hover:text-tinta tabular-nums @[420px]:text-base @[680px]:text-lg"
                 >
                   {anosDisponiveis.map((ano) => (
                     <option key={ano} value={ano}>
@@ -631,7 +631,7 @@ export function SecaoCalendario({
                 type="button"
                 onClick={() => navegar(1)}
                 aria-label={modo === 'mes' ? 'Próximo mês' : 'Próxima semana'}
-                className="foco-visivel flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-borda bg-elevated text-tinta-secundaria transition-colors hover:border-borda-forte hover:bg-subtle hover:text-tinta active:scale-95"
+                className="foco-visivel flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-borda bg-elevated text-tinta-secundaria transition-colors hover:border-borda-forte hover:bg-subtle hover:text-tinta active:scale-95"
               >
                 <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4">
                   <path
@@ -645,7 +645,7 @@ export function SecaoCalendario({
               {carregando && (
                 <span
                   aria-label="Carregando agendamentos"
-                  className="animate-ponto-vivo ml-1 h-2 w-2 rounded-full bg-acento"
+                  className="animate-ponto-vivo ml-1 h-2 w-2 shrink-0 rounded-full bg-acento"
                 />
               )}
             </div>
@@ -657,8 +657,8 @@ export function SecaoCalendario({
             )}
           </div>
 
-          {/* Espaçador para manter Mês/Ano centralizado */}
-          <div aria-hidden="true" className="hidden sm:order-3 sm:block" />
+          {/* Espaçador para manter Mês/Ano centralizado quando o card for largo */}
+          <div aria-hidden="true" className="hidden @[680px]:order-3 @[680px]:block" />
         </div>
 
         {estadoApi.status === 'erro' && <ErrorState mensagem={estadoApi.mensagem} />}
@@ -703,15 +703,15 @@ export function SecaoCalendario({
                       onDoubleClick={() => alterarModo('semana', dia.data)}
                       aria-current={ehHoje ? 'date' : undefined}
                       aria-pressed={selecionado}
-                      className={`foco-visivel group flex min-h-[54px] min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border p-1 text-left transition-[background-color,border-color,transform] duration-150 sm:min-h-[86px] sm:p-2 ${
+                      className={`foco-visivel group flex min-h-[54px] min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border p-1 text-left transition-[background-color,border-color,transform] duration-150 @[480px]:min-h-[86px] @[480px]:p-2 ${
                         selecionado
                           ? 'border-acento bg-acento-suave/40'
                           : 'border-borda/80 bg-elevated hover:border-borda-forte hover:bg-subtle/60'
                       } ${!dia.mesAtual ? 'opacity-45' : ''}`}
                     >
-                      <div className="flex w-full items-center justify-between gap-0.5 sm:gap-1">
+                      <div className="flex w-full items-center justify-between gap-0.5 @[480px]:gap-1">
                         <span
-                          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold tabular-nums sm:h-6 sm:w-6 sm:text-xs ${
+                          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold tabular-nums @[480px]:h-6 @[480px]:w-6 @[480px]:text-xs ${
                             ehHoje
                               ? 'bg-acento text-acento-tinta'
                               : selecionado
@@ -722,15 +722,15 @@ export function SecaoCalendario({
                           {dia.diaNumero}
                         </span>
                         {itensDia.length > 0 && (
-                          <span className="font-mono text-[10px] font-medium text-tinta-suave tabular-nums sm:hidden">
+                          <span className="font-mono text-[10px] font-medium text-tinta-suave tabular-nums @[480px]:hidden">
                             {itensDia.length}
                           </span>
                         )}
                       </div>
 
-                      {/* Mobile: indicadores compactos por status */}
+                      {/* Card compacto: indicadores por status */}
                       {itensDia.length > 0 && (
-                        <div className="mt-auto flex flex-wrap items-center gap-1 pt-1 sm:hidden">
+                        <div className="mt-auto flex flex-wrap items-center gap-1 pt-1 @[480px]:hidden">
                           {itensDia.slice(0, 4).map((item) => (
                             <span
                               key={item.id}
@@ -741,9 +741,9 @@ export function SecaoCalendario({
                         </div>
                       )}
 
-                      {/* Desktop/Tablet: pílulas de horário + serviço */}
+                      {/* Card largo: pílulas de horário + serviço */}
                       {visiveis.length > 0 && (
-                        <div className="mt-1 hidden w-full flex-col gap-0.5 sm:flex">
+                        <div className="mt-1 hidden w-full flex-col gap-0.5 @[480px]:flex">
                           {visiveis.map((item) => {
                             const cancelado = item.status === 'cancelado';
                             return (
@@ -773,8 +773,8 @@ export function SecaoCalendario({
           ) : (
             /* Visualização Semanal (Zoom In) */
             <div className="flex min-h-0 flex-1 flex-col">
-              {/* Mobile (< md): faixa de 7 dias + linha do tempo do dia selecionado */}
-              <div className="flex flex-col gap-3 md:hidden">
+              {/* Card compacto (< 560px): faixa de 7 dias + linha do tempo do dia selecionado */}
+              <div className="flex flex-col gap-3 @[560px]:hidden">
                 <div className="grid grid-cols-7 gap-1">
                   {intervalo.dias.map((dia, indice) => {
                     const itensDia = porDia.get(dia.data) ?? [];
@@ -902,8 +902,8 @@ export function SecaoCalendario({
                 </div>
               </div>
 
-              {/* Desktop (md+): grade semanal completa com 7 colunas e horários */}
-              <div className="hidden min-h-0 flex-1 flex-col md:flex">
+              {/* Card largo (>= 560px): grade semanal completa com 7 colunas e horários */}
+              <div className="hidden min-h-0 flex-1 flex-col @[560px]:flex">
                 <div className="grid grid-cols-[3.25rem_repeat(7,minmax(0,1fr))] border-b border-borda pb-2">
                   <div />
                   {intervalo.dias.map((dia, indice) => {
