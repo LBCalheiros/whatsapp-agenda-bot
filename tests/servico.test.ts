@@ -22,8 +22,8 @@ describe('models/servico (integração)', () => {
     clienteId = cliente.rows[0].id;
 
     const profissional = await pool.query(
-      `INSERT INTO profissionais (nome, telefone_contato, ativo)
-       VALUES ('Profissional servico Jest', '5511900000022', true)
+      `INSERT INTO profissionais (nome, ativo)
+       VALUES ('Profissional servico Jest', true)
        RETURNING id`,
     );
     profissionalId = profissional.rows[0].id;

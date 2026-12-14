@@ -30,8 +30,8 @@ describe('models/agendamento (integração)', () => {
 
   beforeAll(async () => {
     const profissional = await pool.query(
-      `INSERT INTO profissionais (nome, telefone_contato, ativo)
-       VALUES ('Teste Jest', '5511900000000', true)
+      `INSERT INTO profissionais (nome, ativo)
+       VALUES ('Teste Jest', true)
        RETURNING id`,
     );
 

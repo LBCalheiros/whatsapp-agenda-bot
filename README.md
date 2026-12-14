@@ -379,7 +379,7 @@ Os pontos abaixo são limitações conhecidas da versão atual do projeto e est�
 - **Limite de 3 botões da WhatsApp Cloud API**:
   - Os menus interativos do bot exibem até 3 botões por mensagem (`MAX_HORARIOS_EXIBIDOS = 3`, `MAX_AGENDAMENTOS_LISTADOS = 2` + `Voltar`). Em agendas com muitos serviços, profissionais ou horários, ainda não há migração para _List Messages_ (até 10 opções) ou paginação completa.
 - **Formatação e padronização de telefones**:
-  - `normalizarTelefone` já padroniza telefones de clientes e `usuarios_admin.telefone_notificacao`, mas ainda não é aplicada em `profissionais.telefone_contato`, e o painel ainda não conta com máscara visual nos inputs/exibições.
+  - `normalizarTelefone` já padroniza telefones de clientes e `usuarios_admin.telefone_notificacao`, mas o painel ainda não conta com máscara visual nos inputs/exibições.
 - **Fuso horário fixo e arquitetura single-tenant**:
   - A lógica de datas e disponibilidade assume `America/Sao_Paulo` (`infra/data.ts`) e uma única empresa/número de WhatsApp por instância.
 - **Atualização do painel sem tempo real (polling)**:

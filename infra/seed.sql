@@ -1,5 +1,5 @@
-INSERT INTO profissionais (nome, telefone_contato)
-VALUES ('Ana Souza', '5511988887777')
+INSERT INTO profissionais (nome)
+VALUES ('Ana Souza')
 RETURNING id \gset profissional_
 
 INSERT INTO servicos (nome, duracao_minutos, preco)

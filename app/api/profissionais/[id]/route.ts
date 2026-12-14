@@ -10,7 +10,6 @@ import { z } from 'zod';
 
 const schemaPatchProfissional = z.object({
   nome: z.string().trim().min(1).max(100).optional(),
-  telefoneContato: z.string().max(30).nullable().optional(),
   ativo: z.boolean().optional(),
   servicoIds: z.array(z.number().int().positive().max(MAX_INT4)).max(200).optional(),
 });
@@ -45,7 +44,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     const profissional = await atualizarProfissional(idNumero, {
       nome: dados.nome,
-      telefoneContato: dados.telefoneContato,
       servicoIds: dados.servicoIds,
       ativo: dados.ativo,
     });

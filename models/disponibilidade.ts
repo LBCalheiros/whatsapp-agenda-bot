@@ -137,7 +137,7 @@ export async function removerBloqueio(bloqueioId: number, profissionalId: number
 
 export async function obterProfissionalPadrao(): Promise<number> {
   const { rows } = await pool.query(
-    `SELECT id FROM profissionais WHERE ativo = true ORDER BY id LIMIT 1`,
+    `SELECT id FROM profissionais WHERE ativo = true ORDER BY padrao DESC, id LIMIT 1`,
   );
   if (rows.length === 0) {
     throw new AppError('Nenhum profissional ativo cadastrado', 404);
