@@ -796,4 +796,157 @@ describe('models/conversa (integração)', () => {
     expect(mockEnviarTexto).toHaveBeenCalledTimes(1);
     expect(mockEnviarBotoes).not.toHaveBeenCalled();
   });
+
+  it('menu_atendente direto do menu principal associa próximo agendamento futuro ativo', async () => {
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+    const {
+      rows: [outroCliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [
+      OUTRO_TELEFONE,
+    ]);
+
+    // agendamento futuro mais próximo de OUTRO cliente (não deve vazar para o cliente atual)
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+      [outroCliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 6 * 3600_000)],
+    );
+    // agendamento passado (ignorado)
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() - 24 * 3600_000)],
+    );
+    // agendamento futuro cancelado (ignorado)
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'cancelado', 30, 50)`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 12 * 3600_000)],
+    );
+    // próximo agendamento futuro ativo (deve ser associado)
+    const {
+      rows: [proximoAtivo],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'confirmado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 24 * 3600_000)],
+    );
+    // agendamento futuro ativo mais distante (não deve ser escolhido)
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 48 * 3600_000)],
+    );
+
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_atendente' });
+
+    const { rows: atendimentos } = await pool.query(
+      `SELECT status, agendamento_id FROM conversas_atendimento WHERE cliente_id = $1`,
+      [cliente.id],
+    );
+    expect(atendimentos).toEqual([
+      { status: 'aguardando_humano', agendamento_id: proximoAtivo.id },
+    ]);
+  });
+
+  it('menu_atendente direto do menu principal grava agendamento_id null sem agendamento futuro ativo', async () => {
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+
+    // apenas agendamento passado e agendamento futuro cancelado
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() - 12 * 3600_000)],
+    );
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'cancelado', 30, 50)`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 24 * 3600_000)],
+    );
+
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_atendente' });
+
+    const { rows: atendimentos } = await pool.query(
+      `SELECT status, agendamento_id FROM conversas_atendimento WHERE cliente_id = $1`,
+      [cliente.id],
+    );
+    expect(atendimentos).toEqual([{ status: 'aguardando_humano', agendamento_id: null }]);
+  });
+
+  it('erro de cancelamento menor que 24h oferece botão de atendente e associa o agendamento ao atendimento', async () => {
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+
+    // outro agendamento ainda mais próximo para garantir que o contexto preserva o agendamento específico
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 2 * 3600_000)],
+    );
+    const {
+      rows: [agendamentoAlvo],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 6 * 3600_000)],
+    );
+
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_ver_agendamentos' });
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: `agendamento_${agendamentoAlvo.id}`,
+    });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_cancelar' });
+
+    mockEnviarTexto.mockClear();
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_cancelamento' });
+
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        telefone: TELEFONE,
+        corpo: expect.stringContaining('24h'),
+        botoes: [
+          { id: 'menu_atendente', titulo: 'Falar com atendente' },
+          { id: 'voltar_menu', titulo: 'Voltar' },
+        ],
+      }),
+    );
+
+    const { rows: conversas } = await pool.query(
+      `SELECT estado, contexto FROM conversas WHERE telefone = $1`,
+      [TELEFONE],
+    );
+    expect(conversas[0]).toEqual({
+      estado: 'menu',
+      contexto: { agendamentoId: agendamentoAlvo.id },
+    });
+
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_atendente' });
+
+    const { rows: atendimentos } = await pool.query(
+      `SELECT status, agendamento_id FROM conversas_atendimento WHERE cliente_id = $1`,
+      [cliente.id],
+    );
+    expect(atendimentos).toEqual([
+      { status: 'aguardando_humano', agendamento_id: agendamentoAlvo.id },
+    ]);
+  });
 });

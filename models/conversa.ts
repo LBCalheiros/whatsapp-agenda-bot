@@ -208,6 +208,19 @@ async function obterAgendamentoDoContexto(
   }
 }
 
+async function buscarProximoAgendamentoFuturoDoCliente(clienteId: number): Promise<number | null> {
+  const { rows } = await pool.query(
+    `SELECT id FROM agendamentos
+     WHERE cliente_id = $1
+       AND status IN ('agendado', 'confirmado')
+       AND data_hora >= now()
+     ORDER BY data_hora ASC
+     LIMIT 1`,
+    [clienteId],
+  );
+  return rows[0]?.id ?? null;
+}
+
 async function processarMenu(
   telefone: string,
   entrada: Entrada,
@@ -223,7 +236,9 @@ async function processarMenu(
         return;
       case 'menu_atendente': {
         const cliente = await buscarOuCriarClientePorTelefone(telefone);
-        const agendamentoId = await obterAgendamentoDoContexto(cliente.id, contexto);
+        const agendamentoId =
+          (await obterAgendamentoDoContexto(cliente.id, contexto)) ??
+          (await buscarProximoAgendamentoFuturoDoCliente(cliente.id));
         await iniciarAtendimento(cliente.id, agendamentoId);
         await atualizarEstado(telefone, 'aguardando_atendente');
         try {
@@ -682,9 +697,12 @@ async function processarConfirmacaoCancelamento(
   } catch (error) {
     if (error instanceof AppError) {
       // ex: regra de 24h não cumprida (pode ter mudado entre a listagem e a confirmação)
-      await enviarMensagemTexto(telefone, error.message);
-      await atualizarEstado(telefone, 'menu');
-      await enviarMenu(telefone);
+      await enviarMensagemBotoes({
+        telefone,
+        corpo: error.message,
+        botoes: BOTAO_ATENDENTE_E_VOLTAR,
+      });
+      await atualizarEstado(telefone, 'menu', { agendamentoId });
       return;
     }
     throw error;
