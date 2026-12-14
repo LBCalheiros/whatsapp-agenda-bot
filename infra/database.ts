@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, PoolClient } from 'pg';
 import { logger } from '@/infra/logger';
+import { normalizarUrlBanco } from '@/infra/scripts/normalizar-url-banco';
 
 function lerInteiroPositivo(valor: string | undefined, padrao: number): number {
   const parsed = Number(valor);
@@ -13,7 +14,7 @@ const globalParaPool = globalThis as typeof globalThis & {
 
 function criarPool(): Pool {
   const instancia = new Pool({
-    connectionString: process.env.DATABASE_URL,
+    connectionString: normalizarUrlBanco(process.env.DATABASE_URL),
     max: lerInteiroPositivo(process.env.PG_POOL_MAX, 20),
     connectionTimeoutMillis: lerInteiroPositivo(process.env.PG_CONNECTION_TIMEOUT_MS, 10_000),
     idleTimeoutMillis: lerInteiroPositivo(process.env.PG_IDLE_TIMEOUT_MS, 30_000),

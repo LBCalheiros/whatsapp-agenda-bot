@@ -4,6 +4,7 @@
 // o schema do banco esteja pronto antes da nova versão ir ao ar. Em preview ou local,
 // pula as migrations para nunca alterar o banco de produção durante testes de PR.
 const { spawnSync } = require('node:child_process');
+const { normalizarUrlBanco } = require('./normalizar-url-banco');
 
 /**
  * @param {Record<string, string | undefined>} env
@@ -17,16 +18,20 @@ function decidirBuildVercel(env) {
     return { executarMigrations: false, databaseUrl: null, ambiente };
   }
 
-  const databaseUrl =
+  const databaseUrlBruta =
     env.DATABASE_URL_UNPOOLED || env.POSTGRES_URL_NON_POOLING || env.DATABASE_URL || null;
 
-  if (!databaseUrl) {
+  if (!databaseUrlBruta) {
     throw new Error(
       'Nenhuma variável de banco configurada em produção (DATABASE_URL_UNPOOLED, POSTGRES_URL_NON_POOLING ou DATABASE_URL)',
     );
   }
 
-  return { executarMigrations: true, databaseUrl, ambiente };
+  return {
+    executarMigrations: true,
+    databaseUrl: normalizarUrlBanco(databaseUrlBruta),
+    ambiente,
+  };
 }
 
 function executarComando(comando, args, env) {
