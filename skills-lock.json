@@ -1,5 +1,12 @@
 {
   "skills": {
+    "better-icons": {
+      "commit": "033316ecb8f4982235af4111a2257e80231f5ab1",
+      "computedHash": "3a2fcd05ef1f2d88ecd94578718c2dec6b98f5f0b660e52e713266eb0fc32962",
+      "skillPath": "skills/SKILL.md",
+      "source": "better-auth/better-icons",
+      "sourceType": "github"
+    },
     "find-skills": {
       "commit": "1b0ab512b839c7959d6074f164aa8a2b2e7f8559",
       "computedHash": "7bc223e2aafbdbf6e50ea243ba6ef67fe432bb069ab439fea0390795dac0bf7f",
