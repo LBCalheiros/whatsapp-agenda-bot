@@ -390,6 +390,66 @@
   }
 }
 
+@keyframes calendario-zoom-in {
+  from {
+    opacity: 0.01;
+    transform: scale(0.955);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes calendario-zoom-out {
+  from {
+    opacity: 0.01;
+    transform: scale(1.035);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes calendario-proximo {
+  from {
+    opacity: 0.01;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes calendario-anterior {
+  from {
+    opacity: 0.01;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-calendario-zoom-in {
+  animation: calendario-zoom-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-calendario-zoom-out {
+  animation: calendario-zoom-out 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-calendario-proximo {
+  animation: calendario-proximo 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-calendario-anterior {
+  animation: calendario-anterior 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .animate-entrar {
   animation: entrar-pagina 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

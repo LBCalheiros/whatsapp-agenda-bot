@@ -16,10 +16,17 @@ import { formatarDataYYYYMMDD } from '@/infra/data';
 import { AgendamentoCriado, FormNovoAgendamento } from './FormNovoAgendamento';
 import { SecaoServico } from './SecaoServico';
 import { SecaoReceita } from './SecaoReceita';
+import {
+  AgendamentoCalendario,
+  caminhoCalendarioMesAtual,
+  PainelDiaCalendario,
+  SecaoCalendario,
+  useEstadoCalendario,
+} from './SecaoCalendario';
 
 type StatusAgendamento = 'agendado' | 'confirmado' | 'cancelado' | 'completo' | 'nao_compareceu';
 
-type Aba = 'proximos' | 'historico' | 'receita';
+type Aba = 'proximos' | 'calendario' | 'historico' | 'receita';
 type Periodo = 'todos' | 'hoje' | 'semana' | 'mes';
 
 type Agendamento = {
@@ -106,12 +113,15 @@ function AgendaConteudo() {
   const souGerente = role === 'gerente';
 
   const aba: Aba = abaEscolhida === 'receita' && !souGerente ? 'proximos' : abaEscolhida;
+  const abaLista = aba === 'proximos' || aba === 'historico';
+
+  const calendario = useEstadoCalendario(aba === 'calendario');
 
   const servicosEstado = useApiPolling<Servico[]>('/api/servicos', 60000);
   const servicos = servicosEstado.status === 'sucesso' ? servicosEstado.dados : [];
 
   const { dataInicio, dataFim } = useMemo(() => {
-    if (aba === 'historico' || aba === 'receita' || periodo === 'todos') {
+    if (aba !== 'proximos' || periodo === 'todos') {
       return { dataInicio: '', dataFim: '' };
     }
     const hoje = new Date();
@@ -139,13 +149,13 @@ function AgendaConteudo() {
   }, [aba, dataInicio, dataFim, filtroServicoId, filtroClienteDebounced, filtroStatusHistorico]);
 
   const listaEstado = useApiPolling<Agendamento[]>(
-    aba !== 'receita' ? caminhoLista : null,
+    abaLista ? caminhoLista : null,
     INTERVALO_LISTA_MS,
   );
   const lista = listaEstado.status === 'sucesso' ? listaEstado.dados : [];
   const selecionado = lista.find((a) => a.id === selecionadoId) ?? null;
 
-  const mostrandoDetalheMobile = aba !== 'receita' && (criando || Boolean(selecionado));
+  const mostrandoDetalheMobile = abaLista && (criando || Boolean(selecionado));
 
   function forcarAtualizacao() {
     // apiFetch já invalida e revalida as chaves de /api/agendamentos automaticamente
@@ -182,6 +192,24 @@ function AgendaConteudo() {
 
   function selecionar(agendamento: Agendamento) {
     setCriando(false);
+    setSelecionadoId(agendamento.id);
+    setEditandoNome(false);
+    setObservacoesRascunho(agendamento.observacoes ?? '');
+    setNovaDataHora(paraInputDatetimeLocal(agendamento.data_hora));
+    setErroAcao(null);
+  }
+
+  function abrirAgendamentoDoCalendario(agendamento: AgendamentoCalendario) {
+    const destino: Aba =
+      agendamento.status === 'agendado' || agendamento.status === 'confirmado'
+        ? 'proximos'
+        : 'historico';
+    setAba(destino);
+    setCriando(false);
+    setPeriodo('todos');
+    setFiltroServicoId('');
+    setFiltroCliente('');
+    setFiltroStatusHistorico('');
     setSelecionadoId(agendamento.id);
     setEditandoNome(false);
     setObservacoesRascunho(agendamento.observacoes ?? '');
@@ -353,11 +381,13 @@ function AgendaConteudo() {
   const abasVisiveis: { id: Aba; label: string }[] = souGerente
     ? [
         { id: 'proximos', label: 'Próximos' },
+        { id: 'calendario', label: 'Calendário' },
         { id: 'historico', label: 'Histórico' },
         { id: 'receita', label: 'Receita' },
       ]
     : [
         { id: 'proximos', label: 'Próximos' },
+        { id: 'calendario', label: 'Calendário' },
         { id: 'historico', label: 'Histórico' },
       ];
   const indiceAbaAtiva = Math.max(
@@ -368,6 +398,8 @@ function AgendaConteudo() {
   function precarregarAba(alvo: Aba) {
     if (alvo === 'proximos') {
       precarregarApi(['/api/agendamentos?apenasFuturos=true&incluirAtivosPassados=true']);
+    } else if (alvo === 'calendario') {
+      precarregarApi([caminhoCalendarioMesAtual()]);
     } else if (alvo === 'historico') {
       precarregarApi(['/api/agendamentos?historico=true']);
     } else if (alvo === 'receita') {
@@ -399,7 +431,7 @@ function AgendaConteudo() {
           role="tablist"
           aria-label="Visualização da agenda"
           className={`relative mb-4 grid rounded-2xl border border-borda bg-subtle p-1 ${
-            abasVisiveis.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+            abasVisiveis.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
           }`}
         >
           <span
@@ -421,7 +453,7 @@ function AgendaConteudo() {
                 onMouseEnter={() => precarregarAba(item.id)}
                 onFocus={() => precarregarAba(item.id)}
                 onClick={() => trocarAba(item.id)}
-                className={`foco-visivel relative z-10 cursor-pointer rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors duration-150 ${
+                className={`foco-visivel relative z-10 cursor-pointer truncate rounded-xl px-1.5 py-2 text-[11px] font-semibold transition-colors duration-150 sm:text-xs ${
                   selecionada ? 'text-tinta' : 'text-tinta-suave hover:text-tinta'
                 }`}
               >
@@ -431,7 +463,15 @@ function AgendaConteudo() {
           })}
         </div>
 
-        {aba !== 'receita' && (
+        {aba === 'calendario' && (
+          <PainelDiaCalendario
+            calendario={calendario}
+            onAbrirAgendamento={abrirAgendamentoDoCalendario}
+            className="hidden lg:flex"
+          />
+        )}
+
+        {abaLista && (
           <div className="mb-4 flex flex-col gap-2">
             {aba === 'proximos' && (
               <select
@@ -485,14 +525,14 @@ function AgendaConteudo() {
           </div>
         )}
 
-        {aba !== 'receita' && listaEstado.status === 'carregando' && (
+        {abaLista && listaEstado.status === 'carregando' && (
           <SkeletonLinhas linhas={4} alturaLinha="h-[68px]" rotulo="Carregando agenda…" />
         )}
-        {aba !== 'receita' && listaEstado.status === 'erro' && (
+        {abaLista && listaEstado.status === 'erro' && (
           <ErrorState mensagem={listaEstado.mensagem} />
         )}
 
-        {aba !== 'receita' && listaEstado.status === 'sucesso' && (
+        {abaLista && listaEstado.status === 'sucesso' && (
           <div className="flex flex-col gap-2">
             {aba === 'historico' && souGerente && (
               <div className="mb-1 flex flex-col gap-1.5">
@@ -562,10 +602,17 @@ function AgendaConteudo() {
       <section
         aria-label="Detalhes do agendamento"
         className={`min-w-0 flex-1 ${
-          aba === 'receita' || mostrandoDetalheMobile ? 'block' : 'hidden lg:block'
+          !abaLista || mostrandoDetalheMobile ? 'block' : 'hidden lg:block'
         }`}
       >
         {aba === 'receita' && <SecaoReceita />}
+
+        {aba === 'calendario' && (
+          <SecaoCalendario
+            calendario={calendario}
+            onAbrirAgendamento={abrirAgendamentoDoCalendario}
+          />
+        )}
 
         {criando && (
           <FormNovoAgendamento
@@ -575,7 +622,7 @@ function AgendaConteudo() {
           />
         )}
 
-        {!criando && aba !== 'receita' && !selecionado && (
+        {!criando && abaLista && !selecionado && (
           <Card className="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 text-center">
             <p className="text-sm font-medium text-tinta-secundaria">
               Nenhum agendamento selecionado
@@ -586,7 +633,7 @@ function AgendaConteudo() {
           </Card>
         )}
 
-        {!criando && aba !== 'receita' && selecionado && (
+        {!criando && abaLista && selecionado && (
           <Card
             key={selecionado.id}
             className="animate-painel flex flex-col gap-5 overflow-y-auto lg:h-full"
