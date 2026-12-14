@@ -1,5 +1,4 @@
 import { pool } from '@/infra/database';
-import { enviarMensagemTexto, enviarMensagemBotoes } from '@/infra/whatsapp';
 import { AppError } from '@/infra/errors';
 import { comLockDeConversa } from '@/infra/lockConversa';
 import { formatarDataHora, paraHorarioLocal } from '@/infra/data';
@@ -20,6 +19,8 @@ import {
 } from '@/models/agendamento';
 import {
   buscarAtendimentoAbertoPorTelefone,
+  buscarOuCriarConversaBot,
+  encerrarConversaBot,
   iniciarAtendimento,
   registrarMensagem,
 } from '@/models/atendimento';
@@ -34,12 +35,37 @@ import {
   conversaExpirou,
   DIAS_BUSCA_HORARIOS,
   Entrada,
+  enviarBotoesBot as enviarMensagemBotoes,
   enviarMenu,
+  enviarTextoBot as enviarMensagemTexto,
+  executarComConversaBot,
   MAX_AGENDAMENTOS_LISTADOS,
   MAX_HORARIOS_EXIBIDOS,
+  obterConversaBotAtual,
   saudacaoInicial,
   truncarTituloBotao,
 } from '@/models/conversa/repositorio';
+
+const ROTULOS_BOTOES_CONHECIDOS: Record<string, string> = {
+  menu_agendar: 'Agendar horário',
+  menu_ver_agendamentos: 'Ver agendamentos',
+  menu_atendente: 'Falar com atendente',
+  voltar_menu: 'Voltar',
+  confirmar_agendamento: 'Confirmar',
+  abortar_agendamento: 'Escolher outro',
+  acao_cancelar: 'Cancelar',
+  acao_remarcar: 'Remarcar',
+  confirmar_cancelamento: 'Confirmar',
+  manter_agendamento: 'Manter agendamento',
+  confirmar_remarcacao: 'Confirmar',
+  abortar_remarcacao: 'Escolher outro',
+};
+
+function formatarEntradaCliente(entrada: Entrada): string {
+  if (entrada.tipo === 'texto') return entrada.valor;
+  if (entrada.titulo) return entrada.titulo;
+  return ROTULOS_BOTOES_CONHECIDOS[entrada.id] ?? `[cliente tocou em um botão: ${entrada.id}]`;
+}
 
 export async function processarMensagem(telefone: string, entrada: Entrada) {
   return comLockDeConversa(telefone, () => processarMensagemInterna(telefone, entrada));
@@ -50,12 +76,18 @@ async function processarMensagemInterna(telefone: string, entrada: Entrada) {
   if (atendimentoAberto) {
     // cliente em atendimento humano: tudo que ele manda vira mensagem no ticket,
     // o bot não processa nada disso (nem menu, nem atalhos do lembrete)
-    const texto =
-      entrada.tipo === 'texto' ? entrada.valor : `[cliente tocou em um botão: ${entrada.id}]`;
-    await registrarMensagem(atendimentoAberto.id, 'cliente', texto);
+    await registrarMensagem(atendimentoAberto.id, 'cliente', formatarEntradaCliente(entrada));
     return;
   }
 
+  const cliente = await buscarOuCriarClientePorTelefone(telefone);
+  const conversaBot = await buscarOuCriarConversaBot(cliente.id);
+  await registrarMensagem(conversaBot.id, 'cliente', formatarEntradaCliente(entrada));
+
+  await executarComConversaBot(conversaBot.id, () => processarFluxoBot(telefone, entrada));
+}
+
+async function processarFluxoBot(telefone: string, entrada: Entrada) {
   if (entrada.tipo === 'botao' && entrada.id.startsWith('lembrete_confirmar_')) {
     await processarGatilhoLembrete(
       telefone,
@@ -424,6 +456,7 @@ async function processarConfirmacao(
   }
 
   const dataHora = new Date(dataHoraIso);
+  let agendamentoCriadoId: number;
   try {
     // decide AGORA (não na listagem) qual profissional específico atende —
     // reconfere do zero, porque o tempo passou entre o cliente ver a lista
@@ -431,12 +464,13 @@ async function processarConfirmacao(
     const profissionalId = await obterProfissionalDisponivel(servicoId, dataHora, duracaoMinutos);
 
     const cliente = await buscarOuCriarClientePorTelefone(telefone);
-    await criarAgendamento({
+    const agendamento = await criarAgendamento({
       clienteId: cliente.id,
       profissionalId,
       servicoId,
       dataHora,
     });
+    agendamentoCriadoId = agendamento.id;
   } catch (error) {
     if (error instanceof AppError) {
       // horário ocupado por concorrência, ou caiu abaixo da antecedência mínima
@@ -455,6 +489,11 @@ async function processarConfirmacao(
     mensagemConfirmacaoAgendamento(dataHora, mensagem_confirmacao),
   );
   await enviarMenu(telefone);
+
+  const conversaBotId = obterConversaBotAtual();
+  if (conversaBotId) {
+    await encerrarConversaBot(conversaBotId, agendamentoCriadoId);
+  }
 }
 
 // --- Fluxo: ver agendamentos (escolher um, depois cancelar ou remarcar) ---

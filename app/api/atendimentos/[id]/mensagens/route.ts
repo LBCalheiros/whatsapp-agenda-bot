@@ -51,6 +51,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (atendimento.status === 'encerrado') {
       throw new AppError('Esse atendimento já foi encerrado');
     }
+    if (atendimento.status === 'bot_ativo') {
+      throw new AppError('Assuma o atendimento antes de enviar mensagens');
+    }
 
     const telefoneCliente = await buscarTelefoneClientePorId(atendimento.cliente_id);
 

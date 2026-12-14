@@ -5,6 +5,9 @@ import { logger } from '@/infra/logger';
 import { variantesDoTelefone } from '@/infra/telefone';
 
 export type StatusAtendimento = 'bot_ativo' | 'aguardando_humano' | 'humano_ativo' | 'encerrado';
+export type RemetenteMensagem = 'cliente' | 'funcionario' | 'bot';
+
+export const TIMEOUT_CONVERSA_BOT_MINUTOS = 10;
 
 const STATUS_VALIDOS: StatusAtendimento[] = [
   'bot_ativo',
@@ -13,24 +16,108 @@ const STATUS_VALIDOS: StatusAtendimento[] = [
   'encerrado',
 ];
 
+export async function encerrarConversasBotExpiradas(
+  timeoutMinutos = TIMEOUT_CONVERSA_BOT_MINUTOS,
+): Promise<number> {
+  const { rowCount } = await pool.query(
+    `UPDATE conversas_atendimento
+     SET status = 'encerrado', atualizado_em = now()
+     WHERE status = 'bot_ativo'
+       AND atualizado_em < now() - ($1::int * interval '1 minute')`,
+    [timeoutMinutos],
+  );
+  return rowCount ?? 0;
+}
+
+export async function buscarOuCriarConversaBot(clienteId: number) {
+  await pool.query(
+    `UPDATE conversas_atendimento
+     SET status = 'encerrado', atualizado_em = now()
+     WHERE cliente_id = $1
+       AND status = 'bot_ativo'
+       AND atualizado_em < now() - ($2::int * interval '1 minute')`,
+    [clienteId, TIMEOUT_CONVERSA_BOT_MINUTOS],
+  );
+
+  const { rows: existentes } = await pool.query(
+    `SELECT * FROM conversas_atendimento
+     WHERE cliente_id = $1 AND status = 'bot_ativo'
+     ORDER BY criado_em DESC LIMIT 1`,
+    [clienteId],
+  );
+  if (existentes.length > 0) return existentes[0];
+
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO conversas_atendimento (cliente_id, status)
+       VALUES ($1, 'bot_ativo') RETURNING *`,
+      [clienteId],
+    );
+    return rows[0];
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+      const { rows } = await pool.query(
+        `SELECT * FROM conversas_atendimento
+         WHERE cliente_id = $1 AND status IN ('bot_ativo', 'aguardando_humano', 'humano_ativo')
+         ORDER BY criado_em DESC LIMIT 1`,
+        [clienteId],
+      );
+      if (rows.length > 0) return rows[0];
+    }
+    throw error;
+  }
+}
+
+export async function encerrarConversaBot(id: number, agendamentoId: number | null = null) {
+  const { rows } = await pool.query(
+    `UPDATE conversas_atendimento
+     SET status = 'encerrado',
+         agendamento_id = COALESCE($2, agendamento_id),
+         atualizado_em = now()
+     WHERE id = $1 AND status = 'bot_ativo'
+     RETURNING *`,
+    [id, agendamentoId],
+  );
+  return rows[0] ?? null;
+}
+
 export async function iniciarAtendimento(clienteId: number, agendamentoId: number | null = null) {
   const existente = await buscarAtendimentoAbertoPorCliente(clienteId);
   if (existente) return existente;
 
   let atendimento;
-  try {
-    const { rows } = await pool.query(
-      `INSERT INTO conversas_atendimento (cliente_id, agendamento_id, status)
-       VALUES ($1, $2, 'aguardando_humano') RETURNING *`,
-      [clienteId, agendamentoId],
-    );
-    atendimento = rows[0];
-  } catch (error) {
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
-      const concorrente = await buscarAtendimentoAbertoPorCliente(clienteId);
-      if (concorrente) return concorrente;
+  const { rows: promovidos } = await pool.query(
+    `UPDATE conversas_atendimento
+     SET status = 'aguardando_humano',
+         agendamento_id = COALESCE($2, agendamento_id),
+         atualizado_em = now()
+     WHERE cliente_id = $1 AND status = 'bot_ativo'
+     RETURNING *`,
+    [clienteId, agendamentoId],
+  );
+
+  if (promovidos.length > 0) {
+    atendimento = promovidos[0];
+  } else {
+    try {
+      const { rows } = await pool.query(
+        `INSERT INTO conversas_atendimento (cliente_id, agendamento_id, status)
+         VALUES ($1, $2, 'aguardando_humano') RETURNING *`,
+        [clienteId, agendamentoId],
+      );
+      atendimento = rows[0];
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === '23505'
+      ) {
+        const concorrente = await buscarAtendimentoAbertoPorCliente(clienteId);
+        if (concorrente) return concorrente;
+      }
+      throw error;
     }
-    throw error;
   }
 
   await notificarFuncionariosNovoAtendimento(clienteId);
@@ -92,6 +179,8 @@ export async function buscarAtendimentoAbertoPorTelefone(telefone: string) {
 export async function listarAtendimentos(
   filtros: { status?: string; limite?: number; offset?: number } = {},
 ) {
+  await encerrarConversasBotExpiradas();
+
   const condicoes: string[] = [];
   const valores: unknown[] = [];
 
@@ -124,7 +213,7 @@ export async function listarAtendimentos(
      LEFT JOIN agendamentos a ON a.id = ca.agendamento_id
      LEFT JOIN servicos s ON s.id = a.servico_id
      ${where}
-     ORDER BY ca.criado_em DESC
+     ORDER BY ca.atualizado_em DESC, ca.id DESC
      ${clausulaPaginacao}`,
     valores,
   );
@@ -194,7 +283,7 @@ export async function listarMensagens(atendimentoId: number) {
 
 export async function registrarMensagem(
   atendimentoId: number,
-  remetente: 'cliente' | 'funcionario',
+  remetente: RemetenteMensagem,
   texto: string,
 ) {
   const { rows } = await pool.query(
@@ -202,6 +291,9 @@ export async function registrarMensagem(
      VALUES ($1, $2, $3) RETURNING *`,
     [atendimentoId, remetente, texto],
   );
+  await pool.query(`UPDATE conversas_atendimento SET atualizado_em = now() WHERE id = $1`, [
+    atendimentoId,
+  ]);
   return rows[0];
 }
 

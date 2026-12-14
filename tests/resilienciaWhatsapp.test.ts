@@ -25,7 +25,11 @@ import {
 } from '@/infra/whatsapp';
 import * as idempotencia from '@/infra/idempotenciaWebhook';
 import { processarMensagem } from '@/models/conversa';
-import { iniciarAtendimento, listarMensagens } from '@/models/atendimento';
+import {
+  buscarOuCriarConversaBot,
+  iniciarAtendimento,
+  listarMensagens,
+} from '@/models/atendimento';
 import { POST as postWebhook } from '@/app/api/webhook/route';
 import { GET as getCronLembretes } from '@/app/api/cron/lembretes/route';
 import { POST as postEncerrarAtendimento } from '@/app/api/atendimentos/[id]/encerrar/route';
@@ -685,6 +689,26 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
 
     const mensagens = await listarMensagens(atendimento.id);
     expect(mensagens).toHaveLength(0);
+  });
+
+  it('bloqueia envio manual de mensagem pela API enquanto conversa está em bot_ativo (400)', async () => {
+    const conversaBot = await buscarOuCriarConversaBot(clienteAtendId);
+
+    const req = new Request(`http://localhost/api/atendimentos/${conversaBot.id}/mensagens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ texto: 'Tentando furar fila do bot' }),
+    });
+
+    const res = await postMensagemAtendimento(req, {
+      params: Promise.resolve({ id: String(conversaBot.id) }),
+    });
+
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/Assuma o atendimento/i);
+    expect(mockEnviarTexto).not.toHaveBeenCalled();
+    expect(await listarMensagens(conversaBot.id)).toHaveLength(0);
   });
 
   it('falha da Meta ao enviar mensagem de encerramento não impede encerramento nem retorna 500', async () => {

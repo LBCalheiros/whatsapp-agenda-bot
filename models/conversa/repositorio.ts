@@ -1,8 +1,48 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { pool } from '@/infra/database';
-import { enviarMensagemBotoes } from '@/infra/whatsapp';
+import {
+  enviarMensagemBotoes as enviarMensagemBotoesWhatsapp,
+  enviarMensagemTexto as enviarMensagemTextoWhatsapp,
+} from '@/infra/whatsapp';
+import { logger } from '@/infra/logger';
 import { variantesDoTelefone } from '@/infra/telefone';
+import { registrarMensagem } from '@/models/atendimento';
 import { obterConfiguracaoEmpresaSegura } from '@/models/configuracaoEmpresa';
 import { SAUDACAO_PADRAO } from '@/lib/mensagensPadrao';
+
+const contextoConversaBot = new AsyncLocalStorage<number>();
+
+export function executarComConversaBot<T>(atendimentoId: number, fn: () => Promise<T>): Promise<T> {
+  return contextoConversaBot.run(atendimentoId, fn);
+}
+
+export function obterConversaBotAtual(): number | undefined {
+  return contextoConversaBot.getStore();
+}
+
+async function registrarMensagemBotSeguro(texto: string): Promise<void> {
+  const atendimentoId = obterConversaBotAtual();
+  if (!atendimentoId) return;
+  try {
+    await registrarMensagem(atendimentoId, 'bot', texto);
+  } catch (error) {
+    logger.error({ error, atendimentoId }, 'Falha ao registrar mensagem do bot no atendimento');
+  }
+}
+
+export async function enviarTextoBot(telefone: string, texto: string) {
+  const resultado = await enviarMensagemTextoWhatsapp(telefone, texto);
+  await registrarMensagemBotSeguro(texto);
+  return resultado;
+}
+
+export async function enviarBotoesBot(params: Parameters<typeof enviarMensagemBotoesWhatsapp>[0]) {
+  const resultado = await enviarMensagemBotoesWhatsapp(params);
+  const opcoes = params.botoes.map((botao) => `• ${botao.titulo}`).join('\n');
+  const textoRegistrado = opcoes ? `${params.corpo}\n\n${opcoes}` : params.corpo;
+  await registrarMensagemBotSeguro(textoRegistrado);
+  return resultado;
+}
 
 export const TIMEOUT_MINUTOS = 10;
 export const DIAS_BUSCA_HORARIOS = 7;
@@ -29,7 +69,8 @@ export type EstadoConversa = {
   atualizado_em: string;
 };
 
-export type Entrada = { tipo: 'texto'; valor: string } | { tipo: 'botao'; id: string };
+export type Entrada =
+  { tipo: 'texto'; valor: string } | { tipo: 'botao'; id: string; titulo?: string };
 
 const MAX_CHARS_TITULO_BOTAO = 20;
 
@@ -113,7 +154,7 @@ export async function saudacaoInicial(): Promise<string> {
 }
 
 export async function enviarMenu(telefone: string, saudacao = '') {
-  await enviarMensagemBotoes({
+  await enviarBotoesBot({
     telefone,
     corpo: `${saudacao}O que você deseja fazer?`,
     botoes: BOTOES_MENU,
