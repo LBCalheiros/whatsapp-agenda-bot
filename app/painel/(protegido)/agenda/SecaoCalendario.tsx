@@ -1,0 +1,1091 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { useApiPolling } from '@/hooks/useApiPolling';
+import { Card } from '@/components/ui/Card';
+import { Badge, TomBadge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { ErrorState } from '@/components/ui/ErrorState';
+import {
+  adicionarDiasYYYYMMDD,
+  adicionarMesesYYYYMMDD,
+  calcularColunasDia,
+  calcularIntervaloHoras,
+  criarFiltrosStatusPadrao,
+  DIAS_SEMANA_CURTOS,
+  extrairDataHoraBRT,
+  FiltrosStatusCalendario,
+  formatarCabecalhoDia,
+  formatarTituloSemana,
+  gerarGradeMes,
+  gerarSemana,
+  MESES_NOMES,
+  obterHojeYYYYMMDD,
+  parsearFiltrosStatus,
+  serializarFiltrosStatus,
+  StatusAgendamentoCalendario,
+  TODOS_STATUS_CALENDARIO,
+} from '@/lib/calendario';
+
+export type { StatusAgendamentoCalendario };
+
+export type AgendamentoCalendario = {
+  id: number;
+  cliente_id: number;
+  profissional_id: number;
+  servico_id: number;
+  cliente_nome: string | null;
+  cliente_telefone: string;
+  profissional_nome: string;
+  servico_nome: string;
+  duracao_minutos: number;
+  data_hora: string;
+  status: StatusAgendamentoCalendario;
+  observacoes: string | null;
+};
+
+type ItemCalendario = AgendamentoCalendario & {
+  dataBRT: string;
+  horaBRT: string;
+  minutosInicio: number;
+};
+
+export type ModoCalendario = 'mes' | 'semana';
+type TipoTransicao = 'nenhuma' | 'zoom-in' | 'zoom-out' | 'proximo' | 'anterior';
+
+const INTERVALO_POLLING_MS = 15000;
+const ALTURA_HORA_PX = 56;
+const MAX_ITENS_CELULA_MES = 3;
+const NOME_COOKIE_FILTROS = 'agenda_calendario_filtros';
+const MAX_AGE_COOKIE_SEGUNDOS = 60 * 60 * 24 * 365;
+
+const ROTULOS_STATUS: Record<StatusAgendamentoCalendario, string> = {
+  agendado: 'Agendado',
+  confirmado: 'Confirmado',
+  cancelado: 'Cancelado',
+  completo: 'Concluído',
+  nao_compareceu: 'Não compareceu',
+};
+
+const TONS_STATUS: Record<StatusAgendamentoCalendario, TomBadge> = {
+  agendado: 'info',
+  confirmado: 'sucesso',
+  cancelado: 'neutro',
+  completo: 'acento',
+  nao_compareceu: 'perigo',
+};
+
+const ESTILO_EVENTO: Record<StatusAgendamentoCalendario, string> = {
+  agendado:
+    'border-[var(--status-info-border)] bg-[var(--status-info-bg)] text-[var(--status-info-ink)]',
+  confirmado:
+    'border-[var(--status-success-border)] bg-[var(--status-success-bg)] text-[var(--status-success-ink)]',
+  completo: 'border-acento/25 bg-acento-suave text-acento-suave-tinta',
+  nao_compareceu:
+    'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] text-[var(--status-danger-ink)]',
+  cancelado: 'border-borda bg-subtle/80 text-tinta-suave opacity-75',
+};
+
+const COR_PONTO_STATUS: Record<StatusAgendamentoCalendario, string> = {
+  agendado: 'bg-[var(--status-info-ink)]',
+  confirmado: 'bg-[var(--status-success-ink)]',
+  completo: 'bg-acento',
+  nao_compareceu: 'bg-[var(--status-danger-ink)]',
+  cancelado: 'bg-tinta-suave/60',
+};
+
+const CLASSE_TRANSICAO: Record<TipoTransicao, string> = {
+  nenhuma: '',
+  'zoom-in': 'animate-calendario-zoom-in',
+  'zoom-out': 'animate-calendario-zoom-out',
+  proximo: 'animate-calendario-proximo',
+  anterior: 'animate-calendario-anterior',
+};
+
+function rotuloCliente(nome: string | null): string {
+  return nome?.trim() || 'Cliente sem nome';
+}
+
+function lerCookieFiltros(): FiltrosStatusCalendario {
+  if (typeof document === 'undefined') return criarFiltrosStatusPadrao();
+  const partes = document.cookie.split('; ');
+  const prefixo = `${NOME_COOKIE_FILTROS}=`;
+  const encontrado = partes.find((p) => p.startsWith(prefixo));
+  if (!encontrado) return criarFiltrosStatusPadrao();
+  return parsearFiltrosStatus(decodeURIComponent(encontrado.slice(prefixo.length)));
+}
+
+function salvarCookieFiltros(filtros: FiltrosStatusCalendario) {
+  if (typeof document === 'undefined') return;
+  const valor = encodeURIComponent(serializarFiltrosStatus(filtros));
+  document.cookie = `${NOME_COOKIE_FILTROS}=${valor}; path=/; max-age=${MAX_AGE_COOKIE_SEGUNDOS}; SameSite=Lax`;
+}
+
+export function caminhoCalendarioMesAtual(agora: Date = new Date()): string {
+  const hoje = obterHojeYYYYMMDD(agora);
+  const grade = gerarGradeMes(hoje);
+  return `/api/agendamentos?dataInicio=${grade.inicio}&dataFim=${grade.fim}`;
+}
+
+export function useEstadoCalendario(ativo: boolean) {
+  const hoje = useMemo(() => obterHojeYYYYMMDD(), []);
+  const [modo, setModo] = useState<ModoCalendario>('mes');
+  const [dataReferencia, setDataReferencia] = useState<string>(hoje);
+  const [diaSelecionado, setDiaSelecionado] = useState<string>(hoje);
+  const [agendamentoDestacadoId, setAgendamentoDestacadoId] = useState<number | null>(null);
+  const [transicao, setTransicao] = useState<TipoTransicao>('nenhuma');
+  const [filtrosStatus, setFiltrosStatus] = useState<FiltrosStatusCalendario>(() =>
+    criarFiltrosStatusPadrao(),
+  );
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hidrata preferências do cookie no cliente após montagem
+    setFiltrosStatus(lerCookieFiltros());
+  }, []);
+
+  const intervalo = useMemo(
+    () => (modo === 'mes' ? gerarGradeMes(dataReferencia) : gerarSemana(dataReferencia)),
+    [modo, dataReferencia],
+  );
+
+  const caminho = useMemo(() => {
+    if (!ativo) return null;
+    return `/api/agendamentos?dataInicio=${intervalo.inicio}&dataFim=${intervalo.fim}`;
+  }, [ativo, intervalo.inicio, intervalo.fim]);
+
+  const estadoApi = useApiPolling<AgendamentoCalendario[]>(caminho, INTERVALO_POLLING_MS);
+
+  const itens = useMemo<ItemCalendario[]>(() => {
+    if (estadoApi.status !== 'sucesso') return [];
+    const resultado: ItemCalendario[] = [];
+    for (const ag of estadoApi.dados) {
+      if (!filtrosStatus[ag.status]) continue;
+      const { data, hora, minutosDoDia } = extrairDataHoraBRT(ag.data_hora);
+      resultado.push({
+        ...ag,
+        dataBRT: data,
+        horaBRT: hora,
+        minutosInicio: minutosDoDia,
+      });
+    }
+    return resultado;
+  }, [estadoApi, filtrosStatus]);
+
+  const porDia = useMemo(() => {
+    const mapa = new Map<string, ItemCalendario[]>();
+    for (const item of itens) {
+      const listaDia = mapa.get(item.dataBRT);
+      if (listaDia) {
+        listaDia.push(item);
+      } else {
+        mapa.set(item.dataBRT, [item]);
+      }
+    }
+    return mapa;
+  }, [itens]);
+
+  const agendamentosDoDia = useMemo(
+    () => porDia.get(diaSelecionado) ?? [],
+    [porDia, diaSelecionado],
+  );
+
+  function alternarFiltroStatus(status: StatusAgendamentoCalendario) {
+    setFiltrosStatus((anterior) => {
+      const proximo = { ...anterior, [status]: !anterior[status] };
+      salvarCookieFiltros(proximo);
+      return proximo;
+    });
+  }
+
+  function irParaHoje() {
+    setTransicao(
+      hoje < intervalo.inicio ? 'anterior' : hoje > intervalo.fim ? 'proximo' : 'nenhuma',
+    );
+    setDataReferencia(hoje);
+    setDiaSelecionado(hoje);
+    setAgendamentoDestacadoId(null);
+  }
+
+  function irParaMesAno(ano: number, mes: number) {
+    const alvoPrefixo = `${String(ano).padStart(4, '0')}-${String(mes).padStart(2, '0')}`;
+    const alvoData = hoje.startsWith(alvoPrefixo) ? hoje : `${alvoPrefixo}-01`;
+    if (alvoPrefixo === dataReferencia.slice(0, 7)) return;
+
+    setTransicao(alvoData > dataReferencia ? 'proximo' : 'anterior');
+    setDataReferencia(alvoData);
+    setDiaSelecionado(alvoData);
+    setAgendamentoDestacadoId(null);
+  }
+
+  function navegar(direcao: -1 | 1) {
+    setTransicao(direcao > 0 ? 'proximo' : 'anterior');
+    setAgendamentoDestacadoId(null);
+
+    if (modo === 'mes') {
+      const proximoMes = adicionarMesesYYYYMMDD(`${dataReferencia.slice(0, 7)}-01`, direcao);
+      setDataReferencia(proximoMes);
+      setDiaSelecionado(hoje.startsWith(proximoMes.slice(0, 7)) ? hoje : proximoMes);
+    } else {
+      const proximaSemana = adicionarDiasYYYYMMDD(dataReferencia, direcao * 7);
+      setDataReferencia(proximaSemana);
+      setDiaSelecionado(adicionarDiasYYYYMMDD(diaSelecionado, direcao * 7));
+    }
+  }
+
+  function alterarModo(novoModo: ModoCalendario, dataAlvo?: string) {
+    if (novoModo === modo && !dataAlvo) return;
+    const alvo = dataAlvo ?? diaSelecionado;
+    setTransicao(novoModo === 'semana' ? 'zoom-in' : 'zoom-out');
+    setModo(novoModo);
+    setDataReferencia(alvo);
+    setDiaSelecionado(alvo);
+  }
+
+  function selecionarDia(data: string, agendamentoId?: number) {
+    setDiaSelecionado(data);
+    setAgendamentoDestacadoId(agendamentoId ?? null);
+    if (modo === 'mes' && !data.startsWith(dataReferencia.slice(0, 7))) {
+      setTransicao(data > dataReferencia ? 'proximo' : 'anterior');
+      setDataReferencia(data);
+    }
+  }
+
+  return {
+    hoje,
+    modo,
+    dataReferencia,
+    diaSelecionado,
+    agendamentoDestacadoId,
+    transicao,
+    filtrosStatus,
+    intervalo,
+    estadoApi,
+    itens,
+    porDia,
+    agendamentosDoDia,
+    alternarFiltroStatus,
+    irParaHoje,
+    irParaMesAno,
+    navegar,
+    alterarModo,
+    selecionarDia,
+    setAgendamentoDestacadoId,
+  };
+}
+
+export type EstadoCalendario = ReturnType<typeof useEstadoCalendario>;
+
+export function PainelDiaCalendario({
+  calendario,
+  onAbrirAgendamento,
+  className = '',
+}: {
+  calendario: EstadoCalendario;
+  onAbrirAgendamento?: (agendamento: AgendamentoCalendario) => void;
+  className?: string;
+}) {
+  const {
+    hoje,
+    diaSelecionado,
+    agendamentoDestacadoId,
+    agendamentosDoDia,
+    irParaHoje,
+    setAgendamentoDestacadoId,
+  } = calendario;
+
+  const ehHoje = diaSelecionado === hoje;
+
+  return (
+    <div className={`flex flex-col gap-3 ${className}`}>
+      <div className="flex items-start justify-between gap-2 border-t border-borda pt-3 lg:border-t-0 lg:pt-0">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h2 className="truncate text-sm font-bold text-tinta">
+              {formatarCabecalhoDia(diaSelecionado)}
+            </h2>
+            {ehHoje && (
+              <Badge tom="acento" className="text-[10px]">
+                Hoje
+              </Badge>
+            )}
+          </div>
+          <p className="text-xs text-tinta-suave">
+            {agendamentosDoDia.length === 0
+              ? 'Nenhum horário agendado'
+              : `${agendamentosDoDia.length} ${
+                  agendamentosDoDia.length === 1 ? 'agendamento' : 'agendamentos'
+                }`}
+          </p>
+        </div>
+
+        <Button
+          variante="secundario"
+          tamanho="sm"
+          onClick={irParaHoje}
+          aria-label="Ir para hoje"
+          className="shrink-0"
+        >
+          Hoje
+        </Button>
+      </div>
+
+      {agendamentosDoDia.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-borda p-5 text-center text-xs text-tinta-suave">
+          Nenhum agendamento neste dia.
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {agendamentosDoDia.map((ag) => {
+            const destacado = agendamentoDestacadoId === ag.id;
+            const cancelado = ag.status === 'cancelado';
+            const editavelEmProximos = ag.status === 'agendado' || ag.status === 'confirmado';
+            return (
+              <li key={ag.id}>
+                <div
+                  onClick={() => setAgendamentoDestacadoId(destacado ? null : ag.id)}
+                  className={`cursor-pointer rounded-xl border p-3 transition-[background-color,border-color,box-shadow] duration-150 ${
+                    destacado
+                      ? 'border-acento bg-acento-suave/60 shadow-xs'
+                      : 'border-borda bg-elevated hover:border-borda-forte'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`font-mono text-xs font-bold tabular-nums ${
+                        cancelado ? 'text-tinta-suave line-through' : 'text-tinta'
+                      }`}
+                    >
+                      {ag.horaBRT}
+                      <span className="ml-1 font-normal text-tinta-suave">
+                        ({ag.duracao_minutos}m)
+                      </span>
+                    </span>
+                    <Badge tom={TONS_STATUS[ag.status]} className="shrink-0 text-[10px]">
+                      {ROTULOS_STATUS[ag.status]}
+                    </Badge>
+                  </div>
+
+                  <p
+                    className={`mt-1 truncate text-sm font-semibold ${
+                      cancelado ? 'text-tinta-suave line-through' : 'text-tinta'
+                    }`}
+                  >
+                    {ag.servico_nome}
+                  </p>
+
+                  <p className="mt-0.5 truncate text-xs text-tinta-secundaria">
+                    {rotuloCliente(ag.cliente_nome)} · {ag.profissional_nome}
+                  </p>
+
+                  {destacado && (
+                    <div className="mt-2.5 flex flex-col gap-2 border-t border-borda/80 pt-2.5 text-xs text-tinta-secundaria">
+                      {ag.observacoes && (
+                        <p className="rounded-lg bg-subtle/70 p-2 text-xs text-tinta-secundaria whitespace-pre-wrap">
+                          {ag.observacoes}
+                        </p>
+                      )}
+                      {onAbrirAgendamento && (
+                        <Button
+                          tamanho="sm"
+                          variante={editavelEmProximos ? 'primario' : 'secundario'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAbrirAgendamento(ag);
+                          }}
+                          className="w-full"
+                        >
+                          {editavelEmProximos ? 'Editar em Próximos' : 'Ver no Histórico'}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function SecaoCalendario({
+  calendario,
+  onAbrirAgendamento,
+}: {
+  calendario: EstadoCalendario;
+  onAbrirAgendamento?: (agendamento: AgendamentoCalendario) => void;
+}) {
+  const {
+    hoje,
+    modo,
+    dataReferencia,
+    diaSelecionado,
+    agendamentoDestacadoId,
+    transicao,
+    filtrosStatus,
+    intervalo,
+    estadoApi,
+    itens,
+    porDia,
+    alternarFiltroStatus,
+    irParaMesAno,
+    navegar,
+    alterarModo,
+    selecionarDia,
+  } = calendario;
+
+  const [minutosAgora, setMinutosAgora] = useState<number>(
+    () => extrairDataHoraBRT(new Date().toISOString()).minutosDoDia,
+  );
+
+  useEffect(() => {
+    if (modo !== 'semana') return;
+    const atualizar = () =>
+      setMinutosAgora(extrairDataHoraBRT(new Date().toISOString()).minutosDoDia);
+    const id = window.setInterval(atualizar, 60_000);
+    return () => window.clearInterval(id);
+  }, [modo]);
+
+  const anoAtualRef = Number(dataReferencia.slice(0, 4));
+  const mesAtualRef = Number(dataReferencia.slice(5, 7));
+  const anoHoje = Number(hoje.slice(0, 4));
+
+  const anosDisponiveis = useMemo(() => {
+    const inicio = Math.min(anoHoje - 3, anoAtualRef - 1);
+    const fim = Math.max(anoHoje + 3, anoAtualRef + 1);
+    const lista: number[] = [];
+    for (let a = inicio; a <= fim; a += 1) {
+      lista.push(a);
+    }
+    return lista;
+  }, [anoHoje, anoAtualRef]);
+
+  const subtituloSemana =
+    modo === 'semana' ? formatarTituloSemana(intervalo.inicio, intervalo.fim) : null;
+
+  const { horaInicio, horaFim } = useMemo(
+    () =>
+      modo === 'semana'
+        ? calcularIntervaloHoras(
+            itens.map((item) => ({
+              minutosInicio: item.minutosInicio,
+              duracaoMinutos: item.duracao_minutos,
+            })),
+          )
+        : { horaInicio: 8, horaFim: 20 },
+    [modo, itens],
+  );
+
+  const horas = useMemo(() => {
+    const lista: number[] = [];
+    for (let h = horaInicio; h < horaFim; h += 1) {
+      lista.push(h);
+    }
+    return lista;
+  }, [horaInicio, horaFim]);
+
+  const colunasPorDia = useMemo(() => {
+    if (modo !== 'semana') return new Map<string, ReturnType<typeof calcularColunasDia>>();
+    const resultado = new Map<string, ReturnType<typeof calcularColunasDia>>();
+    for (const dia of intervalo.dias) {
+      const itensDia = porDia.get(dia.data) ?? [];
+      resultado.set(
+        dia.data,
+        calcularColunasDia(
+          itensDia.map((item) => ({
+            id: item.id,
+            minutosInicio: item.minutosInicio,
+            duracaoMinutos: item.duracao_minutos,
+          })),
+        ),
+      );
+    }
+    return resultado;
+  }, [modo, intervalo.dias, porDia]);
+
+  const alturaTotalSemana = horas.length * ALTURA_HORA_PX;
+  const linhaAgoraTop =
+    minutosAgora >= horaInicio * 60 && minutosAgora <= horaFim * 60
+      ? ((minutosAgora - horaInicio * 60) / 60) * ALTURA_HORA_PX
+      : null;
+
+  const chaveAnimacao = `${modo}-${intervalo.inicio}`;
+  const classeAnimacao = CLASSE_TRANSICAO[transicao];
+  const carregando = estadoApi.status === 'carregando';
+
+  return (
+    <div className="flex flex-col gap-4 lg:h-full">
+      <Card className="flex min-h-0 flex-1 flex-col gap-4 p-4 sm:p-5">
+        {/* Barra superior: Zoom (esquerda) | < Mês Ano > (centro) */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:items-center">
+          {/* Controle de Zoom */}
+          <div className="order-2 flex w-full items-center justify-center sm:order-1 sm:w-auto sm:justify-start">
+            <div
+              role="group"
+              aria-label="Zoom do calendário"
+              className="relative grid grid-cols-2 rounded-xl border border-borda-forte/80 bg-subtle p-1 shadow-2xs"
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 'calc(50% - 0.25rem)',
+                  transform: `translateX(${modo === 'semana' ? '100%' : '0%'})`,
+                }}
+                className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-[10px] bg-acento shadow-[var(--shadow-accent-glow)] transition-transform duration-220 ease-[cubic-bezier(0.32,0.72,0,1)]"
+              />
+              <button
+                type="button"
+                aria-pressed={modo === 'mes'}
+                title="Zoom out: visão mensal"
+                onClick={() => alterarModo('mes')}
+                className={`foco-visivel relative z-10 flex cursor-pointer items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
+                  modo === 'mes' ? 'text-acento-tinta' : 'text-tinta-secundaria hover:text-tinta'
+                }`}
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  className="h-4 w-4 shrink-0"
+                >
+                  <circle cx="9" cy="9" r="5.5" />
+                  <path strokeLinecap="round" d="M6.75 9h4.5M13.2 13.2 16.5 16.5" />
+                </svg>
+                <span>Mês</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={modo === 'semana'}
+                title="Zoom in: visão semanal"
+                onClick={() => alterarModo('semana')}
+                className={`foco-visivel relative z-10 flex cursor-pointer items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
+                  modo === 'semana' ? 'text-acento-tinta' : 'text-tinta-secundaria hover:text-tinta'
+                }`}
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  className="h-4 w-4 shrink-0"
+                >
+                  <circle cx="9" cy="9" r="5.5" />
+                  <path strokeLinecap="round" d="M6.75 9h4.5M9 6.75v4.5M13.2 13.2 16.5 16.5" />
+                </svg>
+                <span>Semana</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Centro: < Mês (clicável) Ano (clicável) > */}
+          <div className="order-1 flex w-full flex-col items-center sm:order-2 sm:w-auto">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => navegar(-1)}
+                aria-label={modo === 'mes' ? 'Mês anterior' : 'Semana anterior'}
+                className="foco-visivel flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-borda bg-elevated text-tinta-secundaria transition-colors hover:border-borda-forte hover:bg-subtle hover:text-tinta active:scale-95"
+              >
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4">
+                  <path
+                    fillRule="evenodd"
+                    d="M12.79 5.23a.75.75 0 0 1-.02 1.06L8.832 10l3.938 3.71a.75.75 0 1 1-1.04 1.08l-4.5-4.25a.75.75 0 0 1 0-1.08l4.5-4.25a.75.75 0 0 1 1.06.02Z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+
+              <div className="flex items-center gap-0.5 rounded-xl px-1">
+                <select
+                  aria-label="Selecionar mês"
+                  value={mesAtualRef}
+                  onChange={(e) => irParaMesAno(anoAtualRef, Number(e.target.value))}
+                  className="foco-visivel cursor-pointer rounded-lg bg-transparent px-1.5 py-1 text-base font-bold tracking-tight text-tinta transition-colors hover:bg-subtle sm:text-lg"
+                >
+                  {MESES_NOMES.map((nomeMes, idx) => (
+                    <option key={nomeMes} value={idx + 1}>
+                      {nomeMes}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Selecionar ano"
+                  value={anoAtualRef}
+                  onChange={(e) => irParaMesAno(Number(e.target.value), mesAtualRef)}
+                  className="foco-visivel cursor-pointer rounded-lg bg-transparent px-1.5 py-1 font-mono text-base font-bold text-tinta-secundaria transition-colors hover:bg-subtle hover:text-tinta tabular-nums sm:text-lg"
+                >
+                  {anosDisponiveis.map((ano) => (
+                    <option key={ano} value={ano}>
+                      {ano}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => navegar(1)}
+                aria-label={modo === 'mes' ? 'Próximo mês' : 'Próxima semana'}
+                className="foco-visivel flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-borda bg-elevated text-tinta-secundaria transition-colors hover:border-borda-forte hover:bg-subtle hover:text-tinta active:scale-95"
+              >
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4">
+                  <path
+                    fillRule="evenodd"
+                    d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+
+              {carregando && (
+                <span
+                  aria-label="Carregando agendamentos"
+                  className="animate-ponto-vivo ml-1 h-2 w-2 rounded-full bg-acento"
+                />
+              )}
+            </div>
+
+            {subtituloSemana && (
+              <span className="mt-0.5 font-mono text-[11px] font-medium text-tinta-suave tabular-nums">
+                {subtituloSemana}
+              </span>
+            )}
+          </div>
+
+          {/* Espaçador para manter Mês/Ano centralizado */}
+          <div aria-hidden="true" className="hidden sm:order-3 sm:block" />
+        </div>
+
+        {estadoApi.status === 'erro' && <ErrorState mensagem={estadoApi.mensagem} />}
+
+        {/* Área do calendário com transição suave */}
+        <div key={chaveAnimacao} className={`flex min-h-0 flex-1 flex-col ${classeAnimacao}`}>
+          {modo === 'mes' ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              {/* Cabeçalho dos dias da semana */}
+              <div className="mb-1.5 grid grid-cols-7 gap-1 text-center">
+                {DIAS_SEMANA_CURTOS.map((dia) => (
+                  <div
+                    key={dia}
+                    className="py-1 text-[11px] font-semibold tracking-wide text-tinta-suave uppercase"
+                  >
+                    {dia}
+                  </div>
+                ))}
+              </div>
+
+              {/* Grade mensal */}
+              <div
+                className={`grid flex-1 grid-cols-7 gap-1 sm:gap-1.5 ${
+                  intervalo.dias.length > 35 ? 'grid-rows-6' : 'grid-rows-5'
+                }`}
+              >
+                {intervalo.dias.map((dia) => {
+                  const itensDia = porDia.get(dia.data) ?? [];
+                  const ehHoje = dia.data === hoje;
+                  const selecionado = dia.data === diaSelecionado;
+                  const visiveis = itensDia.slice(0, MAX_ITENS_CELULA_MES);
+                  const extras = itensDia.length - visiveis.length;
+
+                  return (
+                    <button
+                      key={dia.data}
+                      type="button"
+                      onClick={() => selecionarDia(dia.data)}
+                      onDoubleClick={() => alterarModo('semana', dia.data)}
+                      aria-current={ehHoje ? 'date' : undefined}
+                      aria-pressed={selecionado}
+                      className={`foco-visivel group flex min-h-[54px] cursor-pointer flex-col rounded-xl border p-1.5 text-left transition-[background-color,border-color,transform] duration-150 sm:min-h-[86px] sm:p-2 ${
+                        selecionado
+                          ? 'border-acento bg-acento-suave/40'
+                          : 'border-borda/80 bg-elevated hover:border-borda-forte hover:bg-subtle/60'
+                      } ${!dia.mesAtual ? 'opacity-45' : ''}`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1">
+                        <span
+                          className={`inline-flex h-6 w-6 items-center justify-center rounded-full font-mono text-xs font-semibold tabular-nums ${
+                            ehHoje
+                              ? 'bg-acento text-acento-tinta'
+                              : selecionado
+                                ? 'text-acento-suave-tinta'
+                                : 'text-tinta'
+                          }`}
+                        >
+                          {dia.diaNumero}
+                        </span>
+                        {itensDia.length > 0 && (
+                          <span className="font-mono text-[10px] font-medium text-tinta-suave tabular-nums sm:hidden">
+                            {itensDia.length}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Mobile: indicadores compactos por status */}
+                      {itensDia.length > 0 && (
+                        <div className="mt-auto flex flex-wrap items-center gap-1 pt-1 sm:hidden">
+                          {itensDia.slice(0, 4).map((item) => (
+                            <span
+                              key={item.id}
+                              aria-hidden="true"
+                              className={`h-1.5 w-1.5 rounded-full ${COR_PONTO_STATUS[item.status]}`}
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Desktop/Tablet: pílulas de horário + serviço */}
+                      {visiveis.length > 0 && (
+                        <div className="mt-1 hidden w-full flex-col gap-0.5 sm:flex">
+                          {visiveis.map((item) => {
+                            const cancelado = item.status === 'cancelado';
+                            return (
+                              <span
+                                key={item.id}
+                                className={`block truncate rounded-md border px-1.5 py-0.5 text-[11px] leading-tight font-medium ${
+                                  ESTILO_EVENTO[item.status]
+                                } ${cancelado ? 'line-through' : ''}`}
+                              >
+                                <span className="font-mono tabular-nums">{item.horaBRT}</span>{' '}
+                                {item.servico_nome}
+                              </span>
+                            );
+                          })}
+                          {extras > 0 && (
+                            <span className="px-1 text-[10px] font-semibold text-tinta-suave">
+                              +{extras} mais
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            /* Visualização Semanal (Zoom In) */
+            <div className="flex min-h-0 flex-1 flex-col">
+              {/* Mobile (< md): faixa de 7 dias + linha do tempo do dia selecionado */}
+              <div className="flex flex-col gap-3 md:hidden">
+                <div className="grid grid-cols-7 gap-1">
+                  {intervalo.dias.map((dia, indice) => {
+                    const itensDia = porDia.get(dia.data) ?? [];
+                    const ehHoje = dia.data === hoje;
+                    const selecionado = dia.data === diaSelecionado;
+                    return (
+                      <button
+                        key={dia.data}
+                        type="button"
+                        onClick={() => selecionarDia(dia.data)}
+                        aria-current={ehHoje ? 'date' : undefined}
+                        aria-pressed={selecionado}
+                        className={`foco-visivel flex cursor-pointer flex-col items-center gap-1 rounded-xl border py-2 transition-colors ${
+                          selecionado
+                            ? 'border-acento bg-acento-suave text-acento-suave-tinta'
+                            : 'border-borda/80 bg-subtle/40 text-tinta hover:bg-subtle'
+                        }`}
+                      >
+                        <span className="text-[10px] font-semibold uppercase opacity-75">
+                          {DIAS_SEMANA_CURTOS[indice]}
+                        </span>
+                        <span
+                          className={`inline-flex h-6 w-6 items-center justify-center rounded-full font-mono text-xs font-bold tabular-nums ${
+                            ehHoje ? 'bg-acento text-acento-tinta' : ''
+                          }`}
+                        >
+                          {dia.diaNumero}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            itensDia.length > 0 ? 'bg-acento' : 'bg-transparent'
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Grade horária do dia focado no mobile */}
+                <div className="max-h-[440px] overflow-y-auto rounded-xl border border-borda/80 bg-canvas/40">
+                  <div className="relative flex" style={{ height: `${alturaTotalSemana}px` }}>
+                    <div className="w-12 shrink-0 border-r border-borda/70">
+                      {horas.map((hora) => (
+                        <div
+                          key={hora}
+                          style={{ height: `${ALTURA_HORA_PX}px` }}
+                          className="pr-2 pt-1 text-right font-mono text-[10px] text-tinta-suave tabular-nums"
+                        >
+                          {String(hora).padStart(2, '0')}:00
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="relative flex-1">
+                      {horas.map((hora, idx) => (
+                        <div
+                          key={hora}
+                          style={{
+                            top: `${idx * ALTURA_HORA_PX}px`,
+                            height: `${ALTURA_HORA_PX}px`,
+                          }}
+                          className="pointer-events-none absolute inset-x-0 border-b border-borda/50"
+                        />
+                      ))}
+
+                      {diaSelecionado === hoje && linhaAgoraTop !== null && (
+                        <div
+                          aria-hidden="true"
+                          style={{ top: `${linhaAgoraTop}px` }}
+                          className="pointer-events-none absolute inset-x-0 z-20 flex items-center"
+                        >
+                          <span className="-ml-1 h-2 w-2 rounded-full bg-acento" />
+                          <span className="h-[1.5px] flex-1 bg-acento" />
+                        </div>
+                      )}
+
+                      {(porDia.get(diaSelecionado) ?? []).map((item) => {
+                        const top = ((item.minutosInicio - horaInicio * 60) / 60) * ALTURA_HORA_PX;
+                        const height = Math.max(
+                          32,
+                          (item.duracao_minutos / 60) * ALTURA_HORA_PX - 2,
+                        );
+                        const pos = colunasPorDia.get(diaSelecionado)?.get(item.id);
+                        const totalCols = pos?.totalColunas ?? 1;
+                        const col = pos?.coluna ?? 0;
+                        const larguraPct = 100 / totalCols;
+                        const destacado = agendamentoDestacadoId === item.id;
+
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => selecionarDia(diaSelecionado, item.id)}
+                            style={{
+                              top: `${top}px`,
+                              height: `${height}px`,
+                              left: `calc(${col * larguraPct}% + 3px)`,
+                              width: `calc(${larguraPct}% - 6px)`,
+                            }}
+                            className={`foco-visivel absolute z-10 flex cursor-pointer flex-col overflow-hidden rounded-lg border px-2 py-1 text-left transition-shadow ${
+                              ESTILO_EVENTO[item.status]
+                            } ${destacado ? 'ring-2 ring-acento' : ''}`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className={`truncate text-xs font-semibold ${
+                                  item.status === 'cancelado' ? 'line-through' : ''
+                                }`}
+                              >
+                                <span className="font-mono tabular-nums">{item.horaBRT}</span>{' '}
+                                {item.servico_nome}
+                              </span>
+                            </div>
+                            {height >= 42 && (
+                              <span className="truncate text-[11px] opacity-80">
+                                {rotuloCliente(item.cliente_nome)}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Desktop (md+): grade semanal completa com 7 colunas e horários */}
+              <div className="hidden min-h-0 flex-1 flex-col md:flex">
+                <div className="grid grid-cols-[3.25rem_repeat(7,minmax(0,1fr))] border-b border-borda pb-2">
+                  <div />
+                  {intervalo.dias.map((dia, indice) => {
+                    const ehHoje = dia.data === hoje;
+                    const selecionado = dia.data === diaSelecionado;
+                    return (
+                      <button
+                        key={dia.data}
+                        type="button"
+                        onClick={() => selecionarDia(dia.data)}
+                        aria-current={ehHoje ? 'date' : undefined}
+                        aria-pressed={selecionado}
+                        className={`foco-visivel mx-0.5 flex cursor-pointer flex-col items-center rounded-xl py-1.5 transition-colors ${
+                          selecionado
+                            ? 'bg-acento-suave text-acento-suave-tinta'
+                            : 'text-tinta hover:bg-subtle'
+                        }`}
+                      >
+                        <span className="text-[11px] font-semibold text-tinta-suave uppercase">
+                          {DIAS_SEMANA_CURTOS[indice]}
+                        </span>
+                        <span
+                          className={`mt-0.5 inline-flex h-7 w-7 items-center justify-center rounded-full font-mono text-xs font-bold tabular-nums ${
+                            ehHoje ? 'bg-acento text-acento-tinta' : ''
+                          }`}
+                        >
+                          {dia.diaNumero}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  <div
+                    className="grid grid-cols-[3.25rem_repeat(7,minmax(0,1fr))]"
+                    style={{ height: `${alturaTotalSemana}px` }}
+                  >
+                    {/* Coluna de horários */}
+                    <div className="border-r border-borda/70">
+                      {horas.map((hora) => (
+                        <div
+                          key={hora}
+                          style={{ height: `${ALTURA_HORA_PX}px` }}
+                          className="pr-2 pt-1 text-right font-mono text-[11px] text-tinta-suave tabular-nums"
+                        >
+                          {String(hora).padStart(2, '0')}:00
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Colunas dos 7 dias */}
+                    {intervalo.dias.map((dia) => {
+                      const itensDia = porDia.get(dia.data) ?? [];
+                      const colunas = colunasPorDia.get(dia.data);
+                      const selecionado = dia.data === diaSelecionado;
+                      const ehHoje = dia.data === hoje;
+
+                      return (
+                        <div
+                          key={dia.data}
+                          onClick={() => selecionarDia(dia.data)}
+                          className={`relative border-r border-borda/50 last:border-r-0 ${
+                            selecionado ? 'bg-acento-suave/15' : ''
+                          }`}
+                        >
+                          {horas.map((hora, idx) => (
+                            <div
+                              key={hora}
+                              style={{
+                                top: `${idx * ALTURA_HORA_PX}px`,
+                                height: `${ALTURA_HORA_PX}px`,
+                              }}
+                              className="pointer-events-none absolute inset-x-0 border-b border-borda/40"
+                            />
+                          ))}
+
+                          {ehHoje && linhaAgoraTop !== null && (
+                            <div
+                              aria-hidden="true"
+                              style={{ top: `${linhaAgoraTop}px` }}
+                              className="pointer-events-none absolute inset-x-0 z-20 flex items-center"
+                            >
+                              <span className="-ml-1 h-2 w-2 rounded-full bg-acento" />
+                              <span className="h-[1.5px] flex-1 bg-acento" />
+                            </div>
+                          )}
+
+                          {itensDia.map((item) => {
+                            const top =
+                              ((item.minutosInicio - horaInicio * 60) / 60) * ALTURA_HORA_PX;
+                            const height = Math.max(
+                              26,
+                              (item.duracao_minutos / 60) * ALTURA_HORA_PX - 2,
+                            );
+                            const pos = colunas?.get(item.id);
+                            const totalCols = pos?.totalColunas ?? 1;
+                            const col = pos?.coluna ?? 0;
+                            const larguraPct = 100 / totalCols;
+                            const destacado = agendamentoDestacadoId === item.id;
+                            const cancelado = item.status === 'cancelado';
+
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  selecionarDia(dia.data, item.id);
+                                }}
+                                title={`${item.horaBRT} · ${item.servico_nome} · ${rotuloCliente(item.cliente_nome)}`}
+                                style={{
+                                  top: `${top}px`,
+                                  height: `${height}px`,
+                                  left: `calc(${col * larguraPct}% + 2px)`,
+                                  width: `calc(${larguraPct}% - 4px)`,
+                                }}
+                                className={`foco-visivel absolute z-10 flex cursor-pointer flex-col overflow-hidden rounded-lg border px-1.5 py-0.5 text-left transition-[box-shadow,transform] duration-150 hover:z-20 hover:shadow-xs ${
+                                  ESTILO_EVENTO[item.status]
+                                } ${destacado ? 'z-20 ring-2 ring-acento' : ''}`}
+                              >
+                                <span
+                                  className={`truncate text-[11px] leading-tight font-semibold ${
+                                    cancelado ? 'line-through' : ''
+                                  }`}
+                                >
+                                  <span className="font-mono tabular-nums">{item.horaBRT}</span>{' '}
+                                  {item.servico_nome}
+                                </span>
+                                {height >= 40 && (
+                                  <span className="truncate text-[10px] leading-tight opacity-80">
+                                    {rotuloCliente(item.cliente_nome)}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Filtros de status (checkboxes salvos em cookie) */}
+        <div
+          role="group"
+          aria-label="Filtrar agendamentos por status"
+          className="flex flex-wrap items-center gap-2 border-t border-borda/80 pt-3"
+        >
+          {TODOS_STATUS_CALENDARIO.map((status) => {
+            const ativo = filtrosStatus[status];
+            return (
+              <label
+                key={status}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-[background-color,border-color,opacity] duration-150 select-none ${
+                  ativo
+                    ? 'border-borda bg-elevated text-tinta hover:border-borda-forte'
+                    : 'border-transparent bg-subtle/60 text-tinta-suave opacity-60 hover:opacity-85'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={ativo}
+                  onChange={() => alternarFiltroStatus(status)}
+                  className="h-3.5 w-3.5 cursor-pointer accent-acento"
+                />
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full ${COR_PONTO_STATUS[status]}`}
+                />
+                <span>{ROTULOS_STATUS[status]}</span>
+              </label>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* No mobile/tablet, exibe os agendamentos do dia selecionado logo abaixo do calendário */}
+      <Card className="p-4 lg:hidden">
+        <PainelDiaCalendario calendario={calendario} onAbrirAgendamento={onAbrirAgendamento} />
+      </Card>
+    </div>
+  );
+}

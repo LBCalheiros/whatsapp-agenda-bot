@@ -1,0 +1,357 @@
+// Utilitários puros de calendário em America/Sao_Paulo (sem imports de servidor).
+
+const FUSO_BRASILIA = 'America/Sao_Paulo';
+
+export const DIAS_SEMANA_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
+
+export const MESES_NOMES = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+] as const;
+
+export const TODOS_STATUS_CALENDARIO = [
+  'agendado',
+  'confirmado',
+  'completo',
+  'nao_compareceu',
+  'cancelado',
+] as const;
+
+export type StatusAgendamentoCalendario = (typeof TODOS_STATUS_CALENDARIO)[number];
+export type FiltrosStatusCalendario = Record<StatusAgendamentoCalendario, boolean>;
+
+export function criarFiltrosStatusPadrao(): FiltrosStatusCalendario {
+  return {
+    agendado: true,
+    confirmado: true,
+    completo: true,
+    nao_compareceu: true,
+    cancelado: true,
+  };
+}
+
+export function serializarFiltrosStatus(filtros: FiltrosStatusCalendario): string {
+  const ativos = TODOS_STATUS_CALENDARIO.filter((status) => filtros[status]);
+  return ativos.length > 0 ? ativos.join(',') : 'nenhum';
+}
+
+export function parsearFiltrosStatus(
+  valorBruto: string | null | undefined,
+): FiltrosStatusCalendario {
+  if (!valorBruto) return criarFiltrosStatusPadrao();
+  if (valorBruto === 'nenhum') {
+    return {
+      agendado: false,
+      confirmado: false,
+      completo: false,
+      nao_compareceu: false,
+      cancelado: false,
+    };
+  }
+  const conjunto = new Set(valorBruto.split(','));
+  const algumValido = TODOS_STATUS_CALENDARIO.some((status) => conjunto.has(status));
+  if (!algumValido) return criarFiltrosStatusPadrao();
+
+  return {
+    agendado: conjunto.has('agendado'),
+    confirmado: conjunto.has('confirmado'),
+    completo: conjunto.has('completo'),
+    nao_compareceu: conjunto.has('nao_compareceu'),
+    cancelado: conjunto.has('cancelado'),
+  };
+}
+
+export type DiaGradeCalendario = {
+  data: string; // YYYY-MM-DD
+  diaNumero: number;
+  mesAtual: boolean;
+};
+
+export type IntervaloCalendario = {
+  inicio: string;
+  fim: string;
+  dias: DiaGradeCalendario[];
+};
+
+export type DataHoraBRT = {
+  data: string; // YYYY-MM-DD
+  hora: string; // HH:mm
+  minutosDoDia: number; // 0..1439
+};
+
+export type BlocoPosicionavel = {
+  id: number;
+  minutosInicio: number;
+  duracaoMinutos: number;
+};
+
+export type PosicaoBlocoSemana = {
+  id: number;
+  coluna: number;
+  totalColunas: number;
+};
+
+function parsearYYYYMMDD(dataStr: string): { ano: number; mes: number; dia: number } {
+  const [ano, mes, dia] = dataStr.split('-').map(Number);
+  return { ano, mes, dia };
+}
+
+function formatarPartesYYYYMMDD(ano: number, mes: number, dia: number): string {
+  return `${String(ano).padStart(4, '0')}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+}
+
+function paraDataUTC(dataStr: string): Date {
+  const { ano, mes, dia } = parsearYYYYMMDD(dataStr);
+  return new Date(Date.UTC(ano, mes - 1, dia, 12, 0, 0));
+}
+
+export function obterHojeYYYYMMDD(agora: Date = new Date()): string {
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: FUSO_BRASILIA,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(agora);
+}
+
+export function adicionarDiasYYYYMMDD(dataStr: string, dias: number): string {
+  const d = paraDataUTC(dataStr);
+  d.setUTCDate(d.getUTCDate() + dias);
+  return formatarPartesYYYYMMDD(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+}
+
+export function adicionarMesesYYYYMMDD(dataStr: string, meses: number): string {
+  const { ano, mes, dia } = parsearYYYYMMDD(dataStr);
+  const primeiroAlvo = new Date(Date.UTC(ano, mes - 1 + meses, 1, 12, 0, 0));
+  const ultimoDiaAlvo = new Date(
+    Date.UTC(primeiroAlvo.getUTCFullYear(), primeiroAlvo.getUTCMonth() + 1, 0, 12, 0, 0),
+  ).getUTCDate();
+  const diaAjustado = Math.min(dia, ultimoDiaAlvo);
+  return formatarPartesYYYYMMDD(
+    primeiroAlvo.getUTCFullYear(),
+    primeiroAlvo.getUTCMonth() + 1,
+    diaAjustado,
+  );
+}
+
+export function obterDiaSemana(dataStr: string): number {
+  return paraDataUTC(dataStr).getUTCDay();
+}
+
+export function gerarGradeMes(dataReferenciaStr: string): IntervaloCalendario {
+  const { ano, mes } = parsearYYYYMMDD(dataReferenciaStr);
+  const primeiroDiaStr = formatarPartesYYYYMMDD(ano, mes, 1);
+  const ultimoDiaNumero = new Date(Date.UTC(ano, mes, 0, 12, 0, 0)).getUTCDate();
+  const diaSemanaInicio = obterDiaSemana(primeiroDiaStr);
+
+  const totalCelulas = diaSemanaInicio + ultimoDiaNumero <= 35 ? 35 : 42;
+  const inicioGrade = adicionarDiasYYYYMMDD(primeiroDiaStr, -diaSemanaInicio);
+  const mesPrefixo = primeiroDiaStr.slice(0, 7);
+
+  const dias: DiaGradeCalendario[] = [];
+  for (let i = 0; i < totalCelulas; i += 1) {
+    const data = adicionarDiasYYYYMMDD(inicioGrade, i);
+    dias.push({
+      data,
+      diaNumero: Number(data.slice(8, 10)),
+      mesAtual: data.startsWith(mesPrefixo),
+    });
+  }
+
+  return {
+    inicio: dias[0].data,
+    fim: dias[dias.length - 1].data,
+    dias,
+  };
+}
+
+export function gerarSemana(dataReferenciaStr: string): IntervaloCalendario {
+  const diaSemana = obterDiaSemana(dataReferenciaStr);
+  const inicioSemana = adicionarDiasYYYYMMDD(dataReferenciaStr, -diaSemana);
+  const mesPrefixo = dataReferenciaStr.slice(0, 7);
+
+  const dias: DiaGradeCalendario[] = [];
+  for (let i = 0; i < 7; i += 1) {
+    const data = adicionarDiasYYYYMMDD(inicioSemana, i);
+    dias.push({
+      data,
+      diaNumero: Number(data.slice(8, 10)),
+      mesAtual: data.startsWith(mesPrefixo),
+    });
+  }
+
+  return {
+    inicio: dias[0].data,
+    fim: dias[6].data,
+    dias,
+  };
+}
+
+export function extrairDataHoraBRT(iso: string): DataHoraBRT {
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: FUSO_BRASILIA,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(iso));
+
+  const obter = (tipo: Intl.DateTimeFormatPartTypes) =>
+    partes.find((p) => p.type === tipo)?.value ?? '00';
+
+  const horaStr = obter('hour') === '24' ? '00' : obter('hour');
+  const minutoStr = obter('minute');
+  const horaNum = Number(horaStr);
+  const minutoNum = Number(minutoStr);
+
+  return {
+    data: `${obter('year')}-${obter('month')}-${obter('day')}`,
+    hora: `${horaStr}:${minutoStr}`,
+    minutosDoDia: horaNum * 60 + minutoNum,
+  };
+}
+
+function capitalizar(texto: string): string {
+  if (!texto) return texto;
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+}
+
+export function formatarTituloMes(dataStr: string): string {
+  const data = paraDataUTC(dataStr);
+  const mes = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'UTC',
+    month: 'long',
+  }).format(data);
+  const ano = data.getUTCFullYear();
+  return `${capitalizar(mes)} ${ano}`;
+}
+
+export function formatarTituloSemana(inicio: string, fim: string): string {
+  const dInicio = paraDataUTC(inicio);
+  const dFim = paraDataUTC(fim);
+  const mesmoMes =
+    dInicio.getUTCFullYear() === dFim.getUTCFullYear() &&
+    dInicio.getUTCMonth() === dFim.getUTCMonth();
+  const mesmoAno = dInicio.getUTCFullYear() === dFim.getUTCFullYear();
+
+  const fmtMesCurto = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'UTC',
+    month: 'short',
+  });
+
+  const diaInicio = dInicio.getUTCDate();
+  const diaFim = dFim.getUTCDate();
+  const mesInicio = fmtMesCurto.format(dInicio);
+  const mesFim = fmtMesCurto.format(dFim);
+  const anoFim = dFim.getUTCFullYear();
+
+  if (mesmoMes) {
+    return `${diaInicio} – ${diaFim} ${mesFim} ${anoFim}`;
+  }
+  if (mesmoAno) {
+    return `${diaInicio} ${mesInicio} – ${diaFim} ${mesFim} ${anoFim}`;
+  }
+  return `${diaInicio} ${mesInicio} ${dInicio.getUTCFullYear()} – ${diaFim} ${mesFim} ${anoFim}`;
+}
+
+export function formatarCabecalhoDia(dataStr: string): string {
+  const data = paraDataUTC(dataStr);
+  const formatado = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'UTC',
+    weekday: 'long',
+    day: 'numeric',
+    month: 'short',
+  }).format(data);
+  return capitalizar(formatado);
+}
+
+export function calcularIntervaloHoras(
+  itens: { minutosInicio: number; duracaoMinutos: number }[],
+  padraoInicio = 8,
+  padraoFim = 20,
+): { horaInicio: number; horaFim: number } {
+  let horaInicio = padraoInicio;
+  let horaFim = padraoFim;
+
+  for (const item of itens) {
+    const inicioHora = Math.floor(item.minutosInicio / 60);
+    const fimHora = Math.ceil((item.minutosInicio + Math.max(item.duracaoMinutos, 15)) / 60);
+    if (inicioHora < horaInicio) horaInicio = inicioHora;
+    if (fimHora > horaFim) horaFim = fimHora;
+  }
+
+  return {
+    horaInicio: Math.max(0, horaInicio),
+    horaFim: Math.min(24, Math.max(horaInicio + 1, horaFim)),
+  };
+}
+
+// Distribui blocos sobrepostos no mesmo dia em colunas lado a lado para evitar sobreposição visual.
+export function calcularColunasDia(blocos: BlocoPosicionavel[]): Map<number, PosicaoBlocoSemana> {
+  const resultado = new Map<number, PosicaoBlocoSemana>();
+  if (blocos.length === 0) return resultado;
+
+  const ordenados = [...blocos].sort((a, b) => {
+    if (a.minutosInicio !== b.minutosInicio) return a.minutosInicio - b.minutosInicio;
+    return b.duracaoMinutos - a.duracaoMinutos;
+  });
+
+  // Agrupa em clusters de sobreposição transitiva
+  let grupoAtual: BlocoPosicionavel[] = [];
+  let fimGrupoAtual = -1;
+
+  const processarGrupo = (grupo: BlocoPosicionavel[]) => {
+    const finsPorColuna: number[] = [];
+    const alocacoes: { id: number; coluna: number }[] = [];
+
+    for (const bloco of grupo) {
+      const fimBloco = bloco.minutosInicio + Math.max(bloco.duracaoMinutos, 20);
+      let colunaEncontrada = finsPorColuna.findIndex((fim) => fim <= bloco.minutosInicio);
+      if (colunaEncontrada === -1) {
+        colunaEncontrada = finsPorColuna.length;
+        finsPorColuna.push(fimBloco);
+      } else {
+        finsPorColuna[colunaEncontrada] = fimBloco;
+      }
+      alocacoes.push({ id: bloco.id, coluna: colunaEncontrada });
+    }
+
+    const totalColunas = Math.max(1, finsPorColuna.length);
+    for (const aloc of alocacoes) {
+      resultado.set(aloc.id, { id: aloc.id, coluna: aloc.coluna, totalColunas });
+    }
+  };
+
+  for (const bloco of ordenados) {
+    const fimBloco = bloco.minutosInicio + Math.max(bloco.duracaoMinutos, 20);
+    if (grupoAtual.length === 0) {
+      grupoAtual = [bloco];
+      fimGrupoAtual = fimBloco;
+    } else if (bloco.minutosInicio < fimGrupoAtual) {
+      grupoAtual.push(bloco);
+      if (fimBloco > fimGrupoAtual) fimGrupoAtual = fimBloco;
+    } else {
+      processarGrupo(grupoAtual);
+      grupoAtual = [bloco];
+      fimGrupoAtual = fimBloco;
+    }
+  }
+
+  if (grupoAtual.length > 0) {
+    processarGrupo(grupoAtual);
+  }
+
+  return resultado;
+}
