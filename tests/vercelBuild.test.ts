@@ -61,6 +61,21 @@ describe('infra/scripts/vercel-build', () => {
     });
   });
 
+  it('normaliza sslmode=require para verify-full na URL de migrations em produção', () => {
+    expect(
+      decidirBuildVercel({
+        VERCEL_ENV: 'production',
+        DATABASE_URL_UNPOOLED:
+          'postgresql://user:pass@ep-demo.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require',
+      }),
+    ).toEqual({
+      executarMigrations: true,
+      databaseUrl:
+        'postgresql://user:pass@ep-demo.us-east-2.aws.neon.tech/neondb?sslmode=verify-full&channel_binding=require',
+      ambiente: 'production',
+    });
+  });
+
   it('lança erro claro em production se nenhuma variável de banco estiver configurada', () => {
     expect(() => decidirBuildVercel({ VERCEL_ENV: 'production' })).toThrow(
       /Nenhuma variável de banco configurada em produção/,
