@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, FormEvent } from 'react';
+import { useEffect, useRef, useState, FormEvent } from 'react';
 import Link from 'next/link';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
@@ -20,19 +20,20 @@ type Atendimento = {
   funcionario_email: string | null;
   status: StatusAtendimento;
   criado_em: string;
+  atualizado_em: string;
   agendamento_data_hora: string | null;
   agendamento_servico_nome: string | null;
 };
 
 type Mensagem = {
   id: number;
-  remetente: 'cliente' | 'funcionario';
+  remetente: 'cliente' | 'funcionario' | 'bot';
   texto: string;
   criado_em: string;
 };
 
 const ROTULOS_STATUS: Record<StatusAtendimento, string> = {
-  bot_ativo: 'Bot',
+  bot_ativo: 'Com o bot',
   aguardando_humano: 'Aguardando',
   humano_ativo: 'Em atendimento',
   encerrado: 'Encerrado',
@@ -62,10 +63,12 @@ export default function AtendimentosPage() {
   const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
   const [rascunho, setRascunho] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const [assumindo, setAssumindo] = useState(false);
   const [erroAcao, setErroAcao] = useState<string | null>(null);
   const [editandoNome, setEditandoNome] = useState(false);
   const [nomeRascunho, setNomeRascunho] = useState('');
   const [salvandoNome, setSalvandoNome] = useState(false);
+  const containerMensagensRef = useRef<HTMLDivElement | null>(null);
 
   const listaEstado = useApiPolling<Atendimento[]>('/api/atendimentos', INTERVALO_LISTA_MS);
   const mensagensEstado = useApiPolling<Mensagem[]>(
@@ -75,10 +78,18 @@ export default function AtendimentosPage() {
 
   const lista = listaEstado.status === 'sucesso' ? listaEstado.dados : [];
   const selecionado = lista.find((a) => a.id === selecionadoId) ?? null;
+  const totalMensagens = mensagensEstado.status === 'sucesso' ? mensagensEstado.dados.length : 0;
+
+  useEffect(() => {
+    const el = containerMensagensRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [selecionadoId, totalMensagens]);
 
   const grupos: { titulo: string; status: StatusAtendimento }[] = [
     { titulo: 'Aguardando', status: 'aguardando_humano' },
     { titulo: 'Em atendimento', status: 'humano_ativo' },
+    { titulo: 'Com o bot', status: 'bot_ativo' },
     { titulo: 'Encerradas', status: 'encerrado' },
   ];
 
@@ -110,10 +121,13 @@ export default function AtendimentosPage() {
   async function assumir() {
     if (!selecionadoId) return;
     setErroAcao(null);
+    setAssumindo(true);
     try {
       await apiFetch(`/api/atendimentos/${selecionadoId}/assumir`, { method: 'POST' });
     } catch (error) {
       setErroAcao(error instanceof ApiError ? error.message : 'Erro inesperado');
+    } finally {
+      setAssumindo(false);
     }
   }
 
@@ -156,7 +170,9 @@ export default function AtendimentosPage() {
       >
         <div className="mb-4">
           <h1 className="text-2xl font-bold tracking-tight text-tinta">Atendimentos</h1>
-          <p className="mt-0.5 text-xs text-tinta-suave">Conversas humanas via WhatsApp.</p>
+          <p className="mt-0.5 text-xs text-tinta-suave">
+            Conversas com o bot e atendimentos humanos via WhatsApp.
+          </p>
         </div>
 
         {listaEstado.status === 'carregando' && <LoadingState texto="Carregando atendimentos…" />}
@@ -204,11 +220,17 @@ export default function AtendimentosPage() {
                                   className="animate-ponto-vivo h-2 w-2 shrink-0 rounded-full bg-[var(--status-warning-ink)]"
                                 />
                               )}
+                              {atendimento.status === 'bot_ativo' && (
+                                <span
+                                  aria-hidden="true"
+                                  className="animate-ponto-vivo h-2 w-2 shrink-0 rounded-full bg-[var(--status-info-ink)]"
+                                />
+                              )}
                             </div>
                             <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-[11px] opacity-80 tabular-nums">
                               <span className="truncate">{atendimento.cliente_telefone}</span>
                               <span className="shrink-0">
-                                {formatarHora(atendimento.criado_em)}
+                                {formatarHora(atendimento.atualizado_em ?? atendimento.criado_em)}
                               </span>
                             </div>
                           </button>
@@ -291,7 +313,10 @@ export default function AtendimentosPage() {
                 <div className="mt-1.5 flex flex-wrap items-center gap-2">
                   <Badge
                     tom={TONS_STATUS[selecionado.status]}
-                    pulsante={selecionado.status === 'aguardando_humano'}
+                    pulsante={
+                      selecionado.status === 'aguardando_humano' ||
+                      selecionado.status === 'bot_ativo'
+                    }
                   >
                     {ROTULOS_STATUS[selecionado.status]}
                   </Badge>
@@ -323,9 +348,6 @@ export default function AtendimentosPage() {
               </div>
 
               <div className="flex shrink-0 flex-wrap gap-2">
-                {selecionado.status === 'aguardando_humano' && (
-                  <Button onClick={assumir}>Assumir atendimento</Button>
-                )}
                 {selecionado.status === 'humano_ativo' && (
                   <Button variante="secundario" onClick={encerrar}>
                     Encerrar atendimento
@@ -340,7 +362,7 @@ export default function AtendimentosPage() {
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto py-4">
+            <div ref={containerMensagensRef} className="flex-1 overflow-y-auto py-4">
               {mensagensEstado.status === 'carregando' && (
                 <LoadingState texto="Carregando mensagens…" />
               )}
@@ -356,18 +378,24 @@ export default function AtendimentosPage() {
                 <ul className="flex flex-col gap-2.5">
                   {mensagensEstado.dados.map((mensagem) => {
                     const ehFuncionario = mensagem.remetente === 'funcionario';
+                    const ehBot = mensagem.remetente === 'bot';
                     return (
                       <li
                         key={mensagem.id}
                         className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm break-words sm:max-w-[75%] ${
                           ehFuncionario
                             ? 'ml-auto rounded-br-md bg-acento text-acento-tinta'
-                            : 'rounded-bl-md border border-borda bg-subtle text-tinta'
+                            : ehBot
+                              ? 'ml-auto rounded-br-md border border-acento/25 bg-acento-suave text-acento-suave-tinta'
+                              : 'rounded-bl-md border border-borda bg-subtle text-tinta'
                         }`}
                       >
                         <p className="whitespace-pre-wrap">{mensagem.texto}</p>
-                        <div className="mt-1 text-right font-mono text-[10px] opacity-70 tabular-nums">
-                          {formatarHora(mensagem.criado_em)}
+                        <div className="mt-1 flex items-center justify-end gap-1.5 font-mono text-[10px] opacity-70 tabular-nums">
+                          {ehBot && (
+                            <span className="font-sans font-semibold uppercase">Bot ·</span>
+                          )}
+                          <span>{formatarHora(mensagem.criado_em)}</span>
                         </div>
                       </li>
                     );
@@ -393,6 +421,29 @@ export default function AtendimentosPage() {
                   {enviando ? 'Enviando…' : 'Enviar'}
                 </Button>
               </form>
+            )}
+
+            {(selecionado.status === 'bot_ativo' || selecionado.status === 'aguardando_humano') && (
+              <div className="flex flex-col items-center justify-between gap-2.5 border-t border-borda pt-3 sm:flex-row">
+                <p className="text-xs text-tinta-suave">
+                  {selecionado.status === 'bot_ativo'
+                    ? 'O bot está conduzindo esta conversa em tempo real.'
+                    : 'Cliente aguardando um atendente para responder.'}
+                </p>
+                <Button
+                  onClick={assumir}
+                  disabled={assumindo}
+                  className="w-full shrink-0 sm:w-auto"
+                >
+                  {assumindo ? 'Assumindo…' : 'Assumir atendimento'}
+                </Button>
+              </div>
+            )}
+
+            {selecionado.status === 'encerrado' && (
+              <div className="border-t border-borda pt-3 text-center text-xs text-tinta-suave">
+                Atendimento encerrado.
+              </div>
             )}
           </Card>
         )}

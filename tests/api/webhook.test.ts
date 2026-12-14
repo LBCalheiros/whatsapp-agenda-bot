@@ -197,4 +197,50 @@ describe('app/api/webhook (integração)', () => {
     expect(res.status).toBe(200);
     expect(mockProcessarMensagem).not.toHaveBeenCalled();
   });
+
+  it('repassa titulo amigável de button_reply.title e button.text quando presente', async () => {
+    const sufixo = Date.now();
+    const payload = JSON.stringify({
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                messages: [
+                  {
+                    id: `wamid.webhook-jest-title-int-${sufixo}`,
+                    from: '5511900000307',
+                    type: 'interactive',
+                    interactive: {
+                      type: 'button_reply',
+                      button_reply: { id: 'menu_agendar', title: 'Agendar horário' },
+                    },
+                  },
+                  {
+                    id: `wamid.webhook-jest-title-tpl-${sufixo}`,
+                    from: '5511900000308',
+                    type: 'button',
+                    button: { payload: 'lembrete_confirmar_10', text: 'Confirmar presença' },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await POST(criarPost(payload, assinar(payload)));
+    expect(res.status).toBe(200);
+    expect(mockProcessarMensagem).toHaveBeenNthCalledWith(1, '5511900000307', {
+      tipo: 'botao',
+      id: 'menu_agendar',
+      titulo: 'Agendar horário',
+    });
+    expect(mockProcessarMensagem).toHaveBeenNthCalledWith(2, '5511900000308', {
+      tipo: 'botao',
+      id: 'lembrete_confirmar_10',
+      titulo: 'Confirmar presença',
+    });
+  });
 });

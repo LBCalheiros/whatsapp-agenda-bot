@@ -29,8 +29,8 @@ type MensagemWhatsapp = {
   from: string;
   type: string;
   text?: { body: string };
-  interactive?: { type: string; button_reply?: { id: string } };
-  button?: { payload: string };
+  interactive?: { type: string; button_reply?: { id: string; title?: string } };
+  button?: { payload: string; text?: string };
 };
 
 type StatusEntrega = {
@@ -61,14 +61,18 @@ async function processarConteudo(numeroCliente: string, message: MensagemWhatsap
     message.interactive?.type === 'button_reply' &&
     message.interactive.button_reply?.id
   ) {
+    const titulo = message.interactive.button_reply.title;
     await processarMensagem(numeroCliente, {
       tipo: 'botao',
       id: message.interactive.button_reply.id,
+      ...(titulo ? { titulo } : {}),
     });
   } else if (tipoMensagem === 'button' && message.button?.payload) {
+    const titulo = message.button.text;
     await processarMensagem(numeroCliente, {
       tipo: 'botao',
       id: message.button.payload,
+      ...(titulo ? { titulo } : {}),
     });
   }
 }

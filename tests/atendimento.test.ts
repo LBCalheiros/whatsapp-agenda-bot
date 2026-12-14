@@ -8,7 +8,9 @@ import {
   assumirAtendimento,
   buscarAtendimentoAbertoPorTelefone,
   buscarAtendimentoPorId,
+  buscarOuCriarConversaBot,
   encerrarAtendimento,
+  encerrarConversaBot,
   iniciarAtendimento,
   listarAtendimentos,
   listarMensagens,
@@ -223,5 +225,122 @@ describe('models/atendimento (integração)', () => {
       ]);
       await pool.query(`DELETE FROM clientes WHERE id = $1`, [clienteCelularId]);
     }
+  });
+
+  it('promove conversa bot_ativo para aguardando_humano mantendo histórico, permite assumir direto e expira após 10 min', async () => {
+    const bot = await buscarOuCriarConversaBot(clienteId);
+    expect(bot.status).toBe('bot_ativo');
+    await registrarMensagem(bot.id, 'cliente', 'Oi');
+    await registrarMensagem(bot.id, 'bot', 'Olá! O que você deseja fazer?');
+
+    // Reutiliza a mesma conversa bot_ativo enquanto ativa
+    const mesmoBot = await buscarOuCriarConversaBot(clienteId);
+    expect(mesmoBot.id).toBe(bot.id);
+
+    // Promove bot_ativo -> aguardando_humano mantendo o mesmo ID e mensagens
+    const promovido = await iniciarAtendimento(clienteId);
+    expect(promovido.id).toBe(bot.id);
+    expect(promovido.status).toBe('aguardando_humano');
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE_NOTIF,
+      expect.stringContaining('Cliente Atendimento Jest'),
+    );
+
+    const msgs = await listarMensagens(promovido.id);
+    expect(msgs.map((m) => ({ remetente: m.remetente, texto: m.texto }))).toEqual([
+      { remetente: 'cliente', texto: 'Oi' },
+      { remetente: 'bot', texto: 'Olá! O que você deseja fazer?' },
+    ]);
+
+    await encerrarAtendimento(promovido.id);
+
+    // Assumir diretamente a partir de bot_ativo
+    const bot2 = await buscarOuCriarConversaBot(clienteId);
+    const assumidoDireto = await assumirAtendimento(bot2.id, funcionarioId);
+    expect(assumidoDireto.status).toBe('humano_ativo');
+    expect(assumidoDireto.funcionario_id).toBe(funcionarioId);
+    await encerrarAtendimento(bot2.id);
+
+    // Expiração automática após 10 min ao listar atendimentos
+    const bot3 = await buscarOuCriarConversaBot(clienteId);
+    await pool.query(
+      `UPDATE conversas_atendimento SET atualizado_em = now() - interval '11 minutes' WHERE id = $1`,
+      [bot3.id],
+    );
+    const ativosBot = await listarAtendimentos({ status: 'bot_ativo' });
+    expect(ativosBot.some((a) => a.id === bot3.id)).toBe(false);
+
+    const bot3Atualizado = await buscarAtendimentoPorId(bot3.id);
+    expect(bot3Atualizado.status).toBe('encerrado');
+
+    // Encerramento explícito de bot_ativo
+    const bot4 = await buscarOuCriarConversaBot(clienteId);
+    const bot4Encerrado = await encerrarConversaBot(bot4.id);
+    expect(bot4Encerrado?.status).toBe('encerrado');
+  });
+
+  it('resiste a corrida de dois funcionários assumindo bot_ativo simultaneamente e protege encerrarConversaBot', async () => {
+    const outroFunc = await criarUsuarioAdmin(
+      `jest-atend-corrida-${Date.now()}@teste.local`,
+      'senhaSegura123',
+      null,
+      'funcionario',
+    );
+
+    try {
+      const bot = await buscarOuCriarConversaBot(clienteId);
+      const resultados = await Promise.allSettled([
+        assumirAtendimento(bot.id, funcionarioId),
+        assumirAtendimento(bot.id, outroFunc.id),
+      ]);
+
+      const sucessos = resultados.filter((r) => r.status === 'fulfilled');
+      const falhas = resultados.filter((r) => r.status === 'rejected');
+      expect(sucessos).toHaveLength(1);
+      expect(falhas).toHaveLength(1);
+
+      // encerrarConversaBot NÃO pode encerrar uma conversa que já foi assumida por humano
+      const tentativaEncerrarBot = await encerrarConversaBot(bot.id);
+      expect(tentativaEncerrarBot).toBeNull();
+      const atual = await buscarAtendimentoPorId(bot.id);
+      expect(atual.status).toBe('humano_ativo');
+
+      // Expiração automática NÃO encerra atendimento humano_ativo mesmo após 60 min
+      await pool.query(
+        `UPDATE conversas_atendimento SET atualizado_em = now() - interval '60 minutes' WHERE id = $1`,
+        [bot.id],
+      );
+      await listarAtendimentos();
+      const aposListar = await buscarAtendimentoPorId(bot.id);
+      expect(aposListar.status).toBe('humano_ativo');
+    } finally {
+      await pool.query(`DELETE FROM conversas_atendimento WHERE cliente_id = $1`, [clienteId]);
+      await pool.query(`DELETE FROM usuarios_admin WHERE id = $1`, [outroFunc.id]);
+    }
+  });
+
+  it('não expira bot_ativo antes de 10 min e abre nova sessão após expirar ao receber nova mensagem', async () => {
+    const bot1 = await buscarOuCriarConversaBot(clienteId);
+
+    // 9 minutos: ainda ativa, NÃO expira
+    await pool.query(
+      `UPDATE conversas_atendimento SET atualizado_em = now() - interval '9 minutes' WHERE id = $1`,
+      [bot1.id],
+    );
+    const aindaAtivo = await buscarOuCriarConversaBot(clienteId);
+    expect(aindaAtivo.id).toBe(bot1.id);
+    expect(aindaAtivo.status).toBe('bot_ativo');
+
+    // 11 minutos: expira a anterior e cria uma nova conversa bot_ativo
+    await pool.query(
+      `UPDATE conversas_atendimento SET atualizado_em = now() - interval '11 minutes' WHERE id = $1`,
+      [bot1.id],
+    );
+    const bot2 = await buscarOuCriarConversaBot(clienteId);
+    expect(bot2.id).not.toBe(bot1.id);
+    expect(bot2.status).toBe('bot_ativo');
+
+    const bot1Depois = await buscarAtendimentoPorId(bot1.id);
+    expect(bot1Depois.status).toBe('encerrado');
   });
 });

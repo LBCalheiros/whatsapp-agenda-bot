@@ -573,8 +573,18 @@ describe('models/conversa (integração)', () => {
       [atendimentoId],
     );
     expect(mensagens).toEqual([
+      { remetente: 'cliente', texto: 'oi' },
+      {
+        remetente: 'bot',
+        texto: expect.stringContaining('O que você deseja fazer?'),
+      },
+      { remetente: 'cliente', texto: 'Falar com atendente' },
+      {
+        remetente: 'bot',
+        texto: 'Ok, um atendente vai falar com você em breve. Pode mandar sua mensagem por aqui.',
+      },
       { remetente: 'cliente', texto: 'Preciso mudar meu horário' },
-      { remetente: 'cliente', texto: '[cliente tocou em um botão: menu_agendar]' },
+      { remetente: 'cliente', texto: 'Agendar horário' },
     ]);
 
     // após encerrar o atendimento, o bot volta a responder o cliente
@@ -583,6 +593,119 @@ describe('models/conversa (integração)', () => {
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
       expect.objectContaining({ corpo: 'O que você deseja fazer?' }),
     );
+  });
+
+  it('acompanha conversa do bot em tempo real, permite assumir antes de pedir atendente e encerra ao concluir agendamento', async () => {
+    // 1) Cliente interage com o bot: cria conversa bot_ativo registrando cliente + bot
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: 'menu_agendar',
+      titulo: 'Agendar horário',
+    });
+
+    const { rows: conversasBot } = await pool.query(
+      `SELECT ca.id, ca.status FROM conversas_atendimento ca
+       JOIN clientes c ON c.id = ca.cliente_id
+       WHERE c.telefone = $1
+       ORDER BY ca.id ASC`,
+      [TELEFONE],
+    );
+    expect(conversasBot).toHaveLength(1);
+    expect(conversasBot[0].status).toBe('bot_ativo');
+
+    const { rows: mensagensBot } = await pool.query(
+      `SELECT remetente, texto FROM mensagens_atendimento
+       WHERE conversa_atendimento_id = $1 ORDER BY id`,
+      [conversasBot[0].id],
+    );
+    expect(mensagensBot.map((m) => m.remetente)).toEqual(['cliente', 'bot', 'cliente', 'bot']);
+    expect(mensagensBot[0].texto).toBe('oi');
+    expect(mensagensBot[2].texto).toBe('Agendar horário');
+
+    // 2) Ao concluir um agendamento pelo bot, a conversa bot_ativo é encerrada automaticamente e vinculada ao agendamento
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+    const slotId = mockEnviarBotoes.mock.calls[0][0].botoes[0].id as string;
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: slotId });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_agendamento' });
+
+    const { rows: aposAgendar } = await pool.query(
+      `SELECT status, agendamento_id FROM conversas_atendimento WHERE id = $1`,
+      [conversasBot[0].id],
+    );
+    expect(aposAgendar[0].status).toBe('encerrado');
+    expect(aposAgendar[0].agendamento_id).toBeTruthy();
+
+    // 3) Nova mensagem abre nova conversa bot_ativo; se um atendente assumir, o bot silencia imediatamente
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'tenho uma dúvida' });
+    const { rows: novaConversa } = await pool.query(
+      `SELECT ca.id, ca.status FROM conversas_atendimento ca
+       JOIN clientes c ON c.id = ca.cliente_id
+       WHERE c.telefone = $1 AND ca.status = 'bot_ativo'`,
+      [TELEFONE],
+    );
+    expect(novaConversa).toHaveLength(1);
+    expect(novaConversa[0].id).not.toBe(conversasBot[0].id);
+
+    await pool.query(`UPDATE conversas_atendimento SET status = 'humano_ativo' WHERE id = $1`, [
+      novaConversa[0].id,
+    ]);
+
+    mockEnviarTexto.mockClear();
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'vocês atendem sábado?' });
+    expect(mockEnviarTexto).not.toHaveBeenCalled();
+    expect(mockEnviarBotoes).not.toHaveBeenCalled();
+
+    const { rows: msgsAssumida } = await pool.query(
+      `SELECT remetente, texto FROM mensagens_atendimento
+       WHERE conversa_atendimento_id = $1 ORDER BY id`,
+      [novaConversa[0].id],
+    );
+    expect(msgsAssumida[msgsAssumida.length - 1]).toEqual({
+      remetente: 'cliente',
+      texto: 'vocês atendem sábado?',
+    });
+  });
+
+  it('rajada concorrente de mensagens do mesmo telefone cria apenas uma conversa bot_ativo e não grava resposta fantasma se Meta falhar', async () => {
+    await Promise.all([
+      processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi 1' }),
+      processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi 2' }),
+      processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi 3' }),
+    ]);
+
+    const { rows: conversas } = await pool.query(
+      `SELECT ca.id, ca.status FROM conversas_atendimento ca
+       JOIN clientes c ON c.id = ca.cliente_id
+       WHERE c.telefone = $1`,
+      [TELEFONE],
+    );
+    expect(conversas).toHaveLength(1);
+    expect(conversas[0].status).toBe('bot_ativo');
+
+    const { rows: antesFalha } = await pool.query(
+      `SELECT remetente, texto FROM mensagens_atendimento
+       WHERE conversa_atendimento_id = $1 ORDER BY id`,
+      [conversas[0].id],
+    );
+    const totalBotAntes = antesFalha.filter((m) => m.remetente === 'bot').length;
+    expect(totalBotAntes).toBeGreaterThan(0);
+
+    // Simula falha da API da Meta: mensagem da cliente é registrada, mas bot NÃO grava mensagem fantasma
+    mockEnviarTexto.mockRejectedValueOnce(new Error('Meta 502'));
+    await expect(
+      processarMensagem(TELEFONE, { tipo: 'texto', valor: 'texto qualquer' }),
+    ).rejects.toThrow('Meta 502');
+
+    const { rows: aposFalha } = await pool.query(
+      `SELECT remetente, texto FROM mensagens_atendimento
+       WHERE conversa_atendimento_id = $1 ORDER BY id`,
+      [conversas[0].id],
+    );
+    const totalBotDepois = aposFalha.filter((m) => m.remetente === 'bot').length;
+    expect(totalBotDepois).toBe(totalBotAntes);
   });
 
   it('botão voltar_menu retorna ao menu a partir de estado intermediário', async () => {
