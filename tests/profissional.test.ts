@@ -4,6 +4,7 @@ import {
   atualizarProfissional,
   buscarAntecedenciaMinima,
   criarProfissional,
+  definirAtivoProfissional,
   definirServicosDoProfissional,
   excluirProfissional,
   listarServicoIdsDoProfissional,
@@ -13,29 +14,37 @@ describe('models/profissional (integração)', () => {
   let profissionalExcluivelId: number;
   let profissionalComAgendamentoId: number;
   let profissionalApoioId: number;
+  let profissionalPadraoId: number;
+  let profissionalPadraoAtivoOriginal: boolean;
   let servicoId: number;
   let segundoServicoId: number;
   let clienteId: number;
   const profissionaisExtrasIds: number[] = [];
 
   beforeAll(async () => {
+    const padrao = await pool.query(
+      `SELECT id, ativo FROM profissionais WHERE padrao = true LIMIT 1`,
+    );
+    profissionalPadraoId = padrao.rows[0].id;
+    profissionalPadraoAtivoOriginal = padrao.rows[0].ativo;
+
     const apoio = await pool.query(
-      `INSERT INTO profissionais (nome, telefone_contato, ativo)
-       VALUES ('Profissional apoio Jest', '5511900000011', true)
+      `INSERT INTO profissionais (nome, ativo)
+       VALUES ('Profissional apoio Jest', true)
        RETURNING id`,
     );
     profissionalApoioId = apoio.rows[0].id;
 
     const excluivel = await pool.query(
-      `INSERT INTO profissionais (nome, telefone_contato, ativo)
-       VALUES ('Profissional excluível Jest', '5511900000012', true)
+      `INSERT INTO profissionais (nome, ativo)
+       VALUES ('Profissional excluível Jest', true)
        RETURNING id`,
     );
     profissionalExcluivelId = excluivel.rows[0].id;
 
     const comAgendamento = await pool.query(
-      `INSERT INTO profissionais (nome, telefone_contato, ativo)
-       VALUES ('Profissional com agendamento Jest', '5511900000013', true)
+      `INSERT INTO profissionais (nome, ativo)
+       VALUES ('Profissional com agendamento Jest', true)
        RETURNING id`,
     );
     profissionalComAgendamentoId = comAgendamento.rows[0].id;
@@ -82,10 +91,14 @@ describe('models/profissional (integração)', () => {
     ]);
     await pool.query(
       `UPDATE profissionais
-       SET nome = 'Profissional apoio Jest', telefone_contato = '5511900000011', antecedencia_minima_horas = 2
+       SET nome = 'Profissional apoio Jest', ativo = true, antecedencia_minima_horas = 2
        WHERE id = $1`,
       [profissionalApoioId],
     );
+    await pool.query(`UPDATE profissionais SET ativo = $1 WHERE id = $2`, [
+      profissionalPadraoAtivoOriginal,
+      profissionalPadraoId,
+    ]);
     if (profissionaisExtrasIds.length > 0) {
       await pool.query(`DELETE FROM profissionais WHERE id = ANY($1::int[])`, [
         profissionaisExtrasIds,
@@ -137,10 +150,22 @@ describe('models/profissional (integração)', () => {
     });
   });
 
+  it('impede exclusão do profissional padrão, mas permite desativá-lo quando há outro ativo', async () => {
+    await expect(excluirProfissional(profissionalPadraoId)).rejects.toMatchObject({
+      message: expect.stringContaining('profissional padrão'),
+      statusCode: 409,
+    });
+
+    const desativado = await definirAtivoProfissional(profissionalPadraoId, false);
+    expect(desativado).toMatchObject({ id: profissionalPadraoId, ativo: false, padrao: true });
+
+    const reativado = await definirAtivoProfissional(profissionalPadraoId, true);
+    expect(reativado).toMatchObject({ id: profissionalPadraoId, ativo: true, padrao: true });
+  });
+
   it('cria profissional e vínculos de serviços na mesma transação', async () => {
     const profissional = await criarProfissional({
       nome: 'Profissional vínculo Jest',
-      telefoneContato: '5511900000015',
       servicoIds: [servicoId],
     });
     profissionaisExtrasIds.push(profissional.id);
@@ -161,7 +186,6 @@ describe('models/profissional (integração)', () => {
     await expect(
       criarProfissional({
         nome,
-        telefoneContato: '5511900000099',
         servicoIds: [servicoId, 999999999],
       }),
     ).rejects.toMatchObject({ statusCode: 404 });
@@ -174,13 +198,11 @@ describe('models/profissional (integração)', () => {
   it('atualiza dados e substitui vínculos de serviços com sucesso na mesma transação', async () => {
     const atualizado = await atualizarProfissional(profissionalApoioId, {
       nome: '  Profissional atualizado Jest  ',
-      telefoneContato: '5511988880000',
       servicoIds: [servicoId, segundoServicoId, servicoId],
     });
 
     expect(atualizado).toMatchObject({
       nome: 'Profissional atualizado Jest',
-      telefone_contato: '5511988880000',
     });
 
     const vinculos = await listarServicoIdsDoProfissional(profissionalApoioId);
@@ -193,20 +215,18 @@ describe('models/profissional (integração)', () => {
     await expect(
       atualizarProfissional(profissionalApoioId, {
         nome: 'Nome que deve sofrer rollback',
-        telefoneContato: '5511900099999',
         servicoIds: [servicoId, 999999999],
       }),
     ).rejects.toMatchObject({ statusCode: 404 });
 
     const { rows: profissional } = await pool.query(
-      `SELECT nome, telefone_contato
+      `SELECT nome
        FROM profissionais WHERE id = $1`,
       [profissionalApoioId],
     );
 
     expect(profissional[0]).toMatchObject({
       nome: 'Profissional apoio Jest',
-      telefone_contato: '5511900000011',
     });
 
     const vinculos = await listarServicoIdsDoProfissional(profissionalApoioId);

@@ -14,7 +14,6 @@ const MAX_INT4 = 2_147_483_647;
 
 const schemaCriarProfissional = z.object({
   nome: z.string().trim().min(1, 'Nome é obrigatório').max(100),
-  telefoneContato: z.string().max(30).nullable().optional(),
   servicoIds: z.array(z.number().int().positive().max(MAX_INT4)).max(200).optional(),
 });
 
@@ -57,7 +56,6 @@ export async function POST(request: Request) {
 
     const profissional = await criarProfissional({
       nome: dados.nome,
-      telefoneContato: dados.telefoneContato,
       servicoIds: dados.servicoIds,
     });
 

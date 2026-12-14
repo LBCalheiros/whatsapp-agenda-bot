@@ -14,8 +14,8 @@ import { ErrorState } from '@/components/ui/ErrorState';
 type Profissional = {
   id: number;
   nome: string;
-  telefone_contato: string | null;
   ativo: boolean;
+  padrao: boolean;
   antecedencia_minima_horas: number;
 };
 
@@ -91,7 +91,6 @@ function FormularioProfissional({
   onVoltar: () => void;
 }) {
   const [nome, setNome] = useState(profissional.nome);
-  const [telefoneContato, setTelefoneContato] = useState(profissional.telefone_contato ?? '');
   const [servicoIds, setServicoIds] = useState<number[]>(profissional.servicoIds);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -105,7 +104,6 @@ function FormularioProfissional({
         method: 'PATCH',
         body: JSON.stringify({
           nome,
-          telefoneContato: telefoneContato.trim() || null,
           servicoIds,
         }),
       });
@@ -169,9 +167,12 @@ function FormularioProfissional({
 
       <div className="mb-4 flex items-center justify-between gap-2 border-b border-borda pb-3">
         <h2 className="truncate text-base font-semibold text-tinta">{profissional.nome}</h2>
-        <Badge tom={profissional.ativo ? 'sucesso' : 'neutro'}>
-          {profissional.ativo ? 'Ativo' : 'Desativado'}
-        </Badge>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {profissional.padrao && <Badge tom="neutro">Padrão</Badge>}
+          <Badge tom={profissional.ativo ? 'sucesso' : 'neutro'}>
+            {profissional.ativo ? 'Ativo' : 'Desativado'}
+          </Badge>
+        </div>
       </div>
 
       <form onSubmit={salvar} className="flex flex-col gap-4">
@@ -184,19 +185,6 @@ function FormularioProfissional({
             onChange={(e) => setNome(e.target.value)}
             required
             className="campo-base w-full"
-          />
-        </label>
-
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
-          Telefone de contato (opcional)
-          <input
-            name="telefoneContato"
-            type="tel"
-            spellCheck={false}
-            value={telefoneContato}
-            onChange={(e) => setTelefoneContato(e.target.value)}
-            placeholder="5511999999999…"
-            className="campo-base w-full font-mono tabular-nums"
           />
         </label>
 
@@ -221,6 +209,13 @@ function FormularioProfissional({
           </p>
         )}
 
+        {profissional.padrao && (
+          <p className="rounded-xl border border-borda bg-subtle px-3.5 py-2.5 text-xs text-tinta-suave">
+            Este é o profissional padrão do sistema e não pode ser excluído. Se não quiser usá-lo,
+            você pode desativá-lo.
+          </p>
+        )}
+
         {erro && <ErrorState mensagem={erro} />}
 
         <div className="mt-1 flex flex-wrap items-center justify-between gap-3 border-t border-borda pt-4">
@@ -231,9 +226,11 @@ function FormularioProfissional({
             <Button variante="secundario" tamanho="sm" onClick={alternarAtivo} disabled={salvando}>
               {profissional.ativo ? 'Desativar' : 'Reativar'}
             </Button>
-            <Button variante="perigo" tamanho="sm" onClick={excluir} disabled={salvando}>
-              Excluir
-            </Button>
+            {!profissional.padrao && (
+              <Button variante="perigo" tamanho="sm" onClick={excluir} disabled={salvando}>
+                Excluir
+              </Button>
+            )}
           </div>
         </div>
       </form>
@@ -286,7 +283,6 @@ function FormularioNovoProfissional({
   onCriado: () => void;
 }) {
   const [nome, setNome] = useState('');
-  const [telefoneContato, setTelefoneContato] = useState('');
   const [servicoIds, setServicoIds] = useState<number[]>([]);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -300,12 +296,10 @@ function FormularioNovoProfissional({
         method: 'POST',
         body: JSON.stringify({
           nome,
-          telefoneContato: telefoneContato.trim() || null,
           servicoIds,
         }),
       });
       setNome('');
-      setTelefoneContato('');
       setServicoIds([]);
       onCriado();
     } catch (error) {
@@ -321,32 +315,18 @@ function FormularioNovoProfissional({
         Novo profissional
       </h2>
       <form onSubmit={criar} className="flex flex-col gap-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
-            Nome
-            <input
-              name="nome"
-              type="text"
-              value={nome}
-              onChange={(e) => setNome(e.target.value)}
-              placeholder="Ex: Ana Souza…"
-              required
-              className="campo-base w-full"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
-            Telefone de contato (opcional)
-            <input
-              name="telefoneContato"
-              type="tel"
-              spellCheck={false}
-              value={telefoneContato}
-              onChange={(e) => setTelefoneContato(e.target.value)}
-              placeholder="5511999999999…"
-              className="campo-base w-full font-mono tabular-nums"
-            />
-          </label>
-        </div>
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
+          Nome
+          <input
+            name="nome"
+            type="text"
+            value={nome}
+            onChange={(e) => setNome(e.target.value)}
+            placeholder="Ex: Ana Souza…"
+            required
+            className="campo-base w-full"
+          />
+        </label>
 
         <ListaServicosCheckbox
           servicos={servicos}
@@ -437,10 +417,10 @@ export default function ProfissionaisPage() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate font-semibold">{profissional.nome}</span>
-                        {!profissional.ativo && <Badge tom="neutro">Inativo</Badge>}
-                      </div>
-                      <div className="mt-1 truncate font-mono text-xs opacity-80 tabular-nums">
-                        {profissional.telefone_contato ?? 'Sem telefone'}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {profissional.padrao && <Badge tom="neutro">Padrão</Badge>}
+                          {!profissional.ativo && <Badge tom="neutro">Inativo</Badge>}
+                        </div>
                       </div>
                     </button>
                   </li>

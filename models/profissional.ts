@@ -6,14 +6,14 @@ import { comLockDeProfissional } from '@/infra/lockProfissional';
 export type Profissional = {
   id: number;
   nome: string;
-  telefone_contato: string | null;
   ativo: boolean;
+  padrao: boolean;
   antecedencia_minima_horas: number;
 };
 
 export async function listarProfissionaisAtivos() {
   const { rows } = await pool.query(
-    `SELECT id, nome, telefone_contato, ativo, antecedencia_minima_horas
+    `SELECT id, nome, ativo, padrao, antecedencia_minima_horas
      FROM profissionais WHERE ativo = true ORDER BY nome`,
   );
   return rows as Profissional[];
@@ -22,7 +22,7 @@ export async function listarProfissionaisAtivos() {
 // Para telas que precisam saber quem atende cada serviço (ex.: agendamento manual).
 export async function listarProfissionaisAtivosComServicos() {
   const { rows } = await pool.query(
-    `SELECT p.id, p.nome, p.telefone_contato, p.ativo, p.antecedencia_minima_horas,
+    `SELECT p.id, p.nome, p.ativo, p.padrao, p.antecedencia_minima_horas,
             ARRAY(
               SELECT ps.servico_id FROM profissional_servicos ps
               WHERE ps.profissional_id = p.id ORDER BY ps.servico_id
@@ -35,7 +35,7 @@ export async function listarProfissionaisAtivosComServicos() {
 // Usada pela tela de gestão — mostra inativos também, pra dar pra reativar.
 export async function listarTodosProfissionais() {
   const { rows } = await pool.query(
-    `SELECT id, nome, telefone_contato, ativo, antecedencia_minima_horas
+    `SELECT id, nome, ativo, padrao, antecedencia_minima_horas
      FROM profissionais ORDER BY ativo DESC, nome`,
   );
   return rows as Profissional[];
@@ -43,7 +43,7 @@ export async function listarTodosProfissionais() {
 
 export async function buscarProfissionalPorId(id: number) {
   const { rows } = await pool.query(
-    `SELECT id, nome, telefone_contato, ativo, antecedencia_minima_horas
+    `SELECT id, nome, ativo, padrao, antecedencia_minima_horas
      FROM profissionais WHERE id = $1`,
     [id],
   );
@@ -136,19 +136,15 @@ export async function definirServicosDoProfissional(profissionalId: number, serv
   });
 }
 
-export async function criarProfissional(input: {
-  nome: string;
-  telefoneContato?: string | null;
-  servicoIds?: number[];
-}) {
+export async function criarProfissional(input: { nome: string; servicoIds?: number[] }) {
   validarNome(input.nome);
 
   return withTransaction(async (client) => {
     const { rows } = await client.query(
-      `INSERT INTO profissionais (nome, telefone_contato)
-       VALUES ($1, $2)
-       RETURNING id, nome, telefone_contato, ativo, antecedencia_minima_horas`,
-      [input.nome.trim(), input.telefoneContato ?? null],
+      `INSERT INTO profissionais (nome)
+       VALUES ($1)
+       RETURNING id, nome, ativo, padrao, antecedencia_minima_horas`,
+      [input.nome.trim()],
     );
     const profissional = rows[0] as Profissional;
 
@@ -164,7 +160,6 @@ export async function atualizarProfissional(
   id: number,
   dados: {
     nome?: string;
-    telefoneContato?: string | null;
     servicoIds?: number[];
     ativo?: boolean;
   },
@@ -178,7 +173,7 @@ export async function atualizarProfissional(
       }
 
       const { rows: atuais } = await client.query(
-        `SELECT id, nome, telefone_contato, ativo, antecedencia_minima_horas
+        `SELECT id, nome, ativo, padrao, antecedencia_minima_horas
          FROM profissionais
          WHERE id = $1
          FOR UPDATE`,
@@ -203,15 +198,10 @@ export async function atualizarProfissional(
 
       const { rows } = await client.query(
         `UPDATE profissionais
-         SET nome = $1, telefone_contato = $2, ativo = $3
-         WHERE id = $4
-         RETURNING id, nome, telefone_contato, ativo, antecedencia_minima_horas`,
-        [
-          nome.trim(),
-          dados.telefoneContato !== undefined ? dados.telefoneContato : atual.telefone_contato,
-          dados.ativo !== undefined ? dados.ativo : atual.ativo,
-          id,
-        ],
+         SET nome = $1, ativo = $2
+         WHERE id = $3
+         RETURNING id, nome, ativo, padrao, antecedencia_minima_horas`,
+        [nome.trim(), dados.ativo !== undefined ? dados.ativo : atual.ativo, id],
       );
 
       if (dados.servicoIds !== undefined) {
@@ -251,7 +241,7 @@ export async function definirAtivoProfissional(id: number, ativo: boolean) {
       ]);
 
       const { rows } = await client.query(
-        `SELECT id, nome, telefone_contato, ativo, antecedencia_minima_horas
+        `SELECT id, nome, ativo, padrao, antecedencia_minima_horas
          FROM profissionais
          WHERE id = $1
          FOR UPDATE`,
@@ -270,7 +260,7 @@ export async function definirAtivoProfissional(id: number, ativo: boolean) {
 
       const { rows: atualizadas } = await client.query(
         `UPDATE profissionais SET ativo = $1 WHERE id = $2
-         RETURNING id, nome, telefone_contato, ativo, antecedencia_minima_horas`,
+         RETURNING id, nome, ativo, padrao, antecedencia_minima_horas`,
         [ativo, id],
       );
 
@@ -287,7 +277,7 @@ export async function excluirProfissional(id: number): Promise<void> {
       ]);
 
       const { rows } = await client.query(
-        `SELECT id, ativo
+        `SELECT id, ativo, padrao
          FROM profissionais
          WHERE id = $1
          FOR UPDATE`,
@@ -295,6 +285,13 @@ export async function excluirProfissional(id: number): Promise<void> {
       );
       if (rows.length === 0) {
         throw new AppError('Profissional não encontrado', 404);
+      }
+
+      if (rows[0].padrao) {
+        throw new AppError(
+          'O profissional padrão não pode ser excluído. Desative-o se não quiser usá-lo.',
+          409,
+        );
       }
 
       const total = await contarProfissionais(client);

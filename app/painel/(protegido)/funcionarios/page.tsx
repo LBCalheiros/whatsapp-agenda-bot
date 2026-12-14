@@ -25,7 +25,6 @@ type Funcionario = {
 type Profissional = {
   id: number;
   nome: string;
-  telefone_contato: string | null;
 };
 
 const ROTULOS_PAPEL: Record<Papel, string> = {
@@ -59,16 +58,6 @@ function FormularioPerfil({
   );
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-
-  function selecionarProfissional(novoId: string) {
-    setProfissionalId(novoId);
-    if (!telefoneNotificacao.trim()) {
-      const escolhido = profissionais.find((p) => String(p.id) === novoId);
-      if (escolhido?.telefone_contato) {
-        setTelefoneNotificacao(escolhido.telefone_contato);
-      }
-    }
-  }
 
   async function salvar(evento: FormEvent) {
     evento.preventDefault();
@@ -222,7 +211,7 @@ function FormularioPerfil({
               <select
                 name="profissionalId"
                 value={profissionalId}
-                onChange={(e) => selecionarProfissional(e.target.value)}
+                onChange={(e) => setProfissionalId(e.target.value)}
                 className="campo-base w-full"
               >
                 <option value="">Nenhum</option>
@@ -278,16 +267,6 @@ function FormularioNovoFuncionario({
   const [profissionalId, setProfissionalId] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-
-  function selecionarProfissional(novoId: string) {
-    setProfissionalId(novoId);
-    if (!telefoneNotificacao.trim()) {
-      const escolhido = profissionais.find((p) => String(p.id) === novoId);
-      if (escolhido?.telefone_contato) {
-        setTelefoneNotificacao(escolhido.telefone_contato);
-      }
-    }
-  }
 
   async function criar(evento: FormEvent) {
     evento.preventDefault();
@@ -379,7 +358,7 @@ function FormularioNovoFuncionario({
           <select
             name="profissionalId"
             value={profissionalId}
-            onChange={(e) => selecionarProfissional(e.target.value)}
+            onChange={(e) => setProfissionalId(e.target.value)}
             className="campo-base w-full"
           >
             <option value="">Sem profissional vinculado</option>
