@@ -291,3 +291,33 @@ export async function enviarMensagemBotoes(input: {
 
   return processarResposta(response);
 }
+
+export async function enviarMensagemLista(input: {
+  telefone: string;
+  corpo: string;
+  tituloBotao: string;
+  secoes: { titulo: string; linhas: { id: string; titulo: string; descricao?: string }[] }[];
+}) {
+  const { telefone, corpo, tituloBotao, secoes } = input;
+  const response = await chamarApiComRetry({
+    messaging_product: 'whatsapp',
+    to: telefone,
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      body: { text: corpo },
+      action: {
+        button: tituloBotao,
+        sections: secoes.map((secao) => ({
+          title: secao.titulo,
+          rows: secao.linhas.map((linha) => ({
+            id: linha.id,
+            title: linha.titulo,
+            ...(linha.descricao ? { description: linha.descricao } : {}),
+          })),
+        })),
+      },
+    },
+  });
+  return processarResposta(response);
+}

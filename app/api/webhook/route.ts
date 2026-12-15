@@ -29,7 +29,11 @@ type MensagemWhatsapp = {
   from: string;
   type: string;
   text?: { body: string };
-  interactive?: { type: string; button_reply?: { id: string; title?: string } };
+  interactive?: {
+    type: string;
+    button_reply?: { id: string; title?: string };
+    list_reply?: { id: string; title?: string; description?: string };
+  };
   button?: { payload: string; text?: string };
 };
 
@@ -44,7 +48,7 @@ type StatusEntrega = {
 function resumirMensagem(message: MensagemWhatsapp) {
   const resumo: Record<string, unknown> = { id: message.id, tipo: message.type };
   if (message.type === 'interactive') {
-    resumo.botao = message.interactive?.button_reply?.id;
+    resumo.botao = message.interactive?.button_reply?.id ?? message.interactive?.list_reply?.id;
   } else if (message.type === 'button') {
     resumo.botao = message.button?.payload;
   }
@@ -65,6 +69,17 @@ async function processarConteudo(numeroCliente: string, message: MensagemWhatsap
     await processarMensagem(numeroCliente, {
       tipo: 'botao',
       id: message.interactive.button_reply.id,
+      ...(titulo ? { titulo } : {}),
+    });
+  } else if (
+    tipoMensagem === 'interactive' &&
+    message.interactive?.type === 'list_reply' &&
+    message.interactive.list_reply?.id
+  ) {
+    const titulo = message.interactive.list_reply.title;
+    await processarMensagem(numeroCliente, {
+      tipo: 'botao',
+      id: message.interactive.list_reply.id,
       ...(titulo ? { titulo } : {}),
     });
   } else if (tipoMensagem === 'button' && message.button?.payload) {

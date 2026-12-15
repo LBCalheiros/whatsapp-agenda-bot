@@ -243,4 +243,23 @@ describe('app/api/webhook (integração)', () => {
       titulo: 'Confirmar presença',
     });
   });
+
+  it('roteia list_reply como escolha interativa com id e título', async () => {
+    const payload = payloadComMensagem({
+      id: `wamid.webhook-jest-list-${Date.now()}`,
+      from: '5511900000308',
+      type: 'interactive',
+      interactive: {
+        type: 'list_reply',
+        list_reply: { id: 'slot_2026-12-16T12:00:00.000Z', title: '09:00' },
+      },
+    });
+    const res = await POST(criarPost(payload, assinar(payload)));
+    expect(res.status).toBe(200);
+    expect(mockProcessarMensagem).toHaveBeenCalledWith('5511900000308', {
+      tipo: 'botao',
+      id: 'slot_2026-12-16T12:00:00.000Z',
+      titulo: '09:00',
+    });
+  });
 });
