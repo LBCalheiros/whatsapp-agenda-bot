@@ -142,11 +142,13 @@ export async function atualizarEstado(
 // esperando, então um clique atrasado neles ainda deve ser processado normalmente.
 const ESTADOS_COM_CONTEXTO_TEMPORAL = [
   'fluxo_agendamento_escolhendo_servico',
+  'fluxo_agendamento_escolhendo_data',
   'fluxo_agendamento_escolhendo_horario',
   'fluxo_agendamento_confirmando',
   'fluxo_ver_agendamentos',
   'fluxo_agendamento_acao',
   'fluxo_cancelamento_confirmando',
+  'fluxo_remarcar_escolhendo_data',
   'fluxo_remarcar_escolhendo_horario',
   'fluxo_remarcar_confirmando',
 ];
