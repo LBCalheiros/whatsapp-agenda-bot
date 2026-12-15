@@ -150,6 +150,7 @@ export async function consultarHorariosDisponiveis(
   data: Date,
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
+  passoMinutos?: number,
 ): Promise<Date[]> {
   const dataLocal = paraHorarioLocal(data);
   const diaSemana = dataLocal.getUTCDay();
@@ -180,7 +181,7 @@ export async function consultarHorariosDisponiveis(
   let cursor = new Date(inicioExpediente);
   while (cursor.getTime() + duracaoMinutos * 60_000 <= fimExpediente.getTime()) {
     candidatos.push(new Date(cursor));
-    cursor = new Date(cursor.getTime() + regra.intervalo_minutos * 60_000);
+    cursor = new Date(cursor.getTime() + (passoMinutos ?? regra.intervalo_minutos) * 60_000);
   }
 
   const antecedenciaMinimaMs = regra.antecedencia_minima_horas * 60 * 60 * 1000;
@@ -380,6 +381,7 @@ export async function consultarHorariosDisponiveisParaServico(
   data: Date,
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
+  passoMinutos?: number,
 ): Promise<Date[]> {
   const { rows: profissionais } = await pool.query(
     `SELECT p.id FROM profissionais p
@@ -395,6 +397,7 @@ export async function consultarHorariosDisponiveisParaServico(
       data,
       duracaoMinutos,
       agendamentoIdIgnorado,
+      passoMinutos,
     );
     for (const horario of horarios) {
       conjunto.set(horario.getTime(), horario);

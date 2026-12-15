@@ -46,6 +46,7 @@ export async function enviarBotoesBot(params: Parameters<typeof enviarMensagemBo
 
 export const TIMEOUT_MINUTOS = 10;
 export const DIAS_BUSCA_HORARIOS = 7;
+export const PASSO_HORARIOS_MINUTOS = 30; // slots de 30 em 30 minutos
 export const MAX_HORARIOS_EXIBIDOS = 3; // limite de botões por mensagem interativa do WhatsApp
 export const MAX_AGENDAMENTOS_LISTADOS = 2; // + botão Voltar = 3, limite de botões do WhatsApp
 

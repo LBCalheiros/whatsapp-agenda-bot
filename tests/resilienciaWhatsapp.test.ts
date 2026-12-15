@@ -253,7 +253,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     expect(mockEnviarBotoes).toHaveBeenCalledTimes(2);
 
     // Reentrega do lote completo pela Meta: m1 já está 'concluida', m2 foi liberada, m3 é nova
-    mockEnviarBotoes.mockReset().mockResolvedValue({ messages: [{ id: 'ok' }] });
+    mockEnviarTexto.mockReset().mockResolvedValue({ messages: [{ id: 'ok' }] });
     const res2 = await postWebhook(criarWebhookPost(payload));
     expect(res2.status).toBe(200);
 
@@ -467,7 +467,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     expect(mockEnviarBotoes).not.toHaveBeenCalled();
   });
 
-  it('falha no enviarMenu (2o envio) após confirmar agendamento + reentrega do webhook não duplica agendamento', async () => {
+  it('falha no envio da confirmação + reentrega do webhook não duplica agendamento', async () => {
     // Avança o bot até a tela de confirmação
     await processarMensagem(TELEFONE_BOT, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: 'menu_agendar' });
@@ -478,7 +478,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: slotId });
 
     // Agora simula webhook recebendo o clique em confirmar_agendamento:
-    // enviarMensagemTexto ("Agendamento confirmado") passa, mas enviarMenu falha!
+    // o envio do texto de confirmação falha (e o bot não envia menu depois dele)
     const id = `wamid.resiliencia-confirm-${Date.now()}`;
     const payload = JSON.stringify({
       entry: [
@@ -504,8 +504,8 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
       ],
     });
 
-    mockEnviarTexto.mockClear();
-    mockEnviarBotoes.mockReset().mockRejectedValueOnce(new Error('Timeout no enviarMenu'));
+    mockEnviarTexto.mockReset().mockRejectedValueOnce(new Error('Timeout na confirmação'));
+    mockEnviarBotoes.mockReset().mockResolvedValue({ messages: [{ id: 'ok' }] });
 
     const res1 = await postWebhook(criarWebhookPost(payload));
     expect(res1.status).toBe(500);
