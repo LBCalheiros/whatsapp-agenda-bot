@@ -378,6 +378,29 @@ function AgendaConteudo() {
     }
   }
 
+  async function excluir() {
+    if (!selecionado) return;
+    if (
+      !confirm(
+        `Excluir definitivamente o agendamento de ${selecionado.cliente_nome ?? selecionado.cliente_telefone}?\n\nEssa ação não pode ser desfeita.`,
+      )
+    ) {
+      return;
+    }
+
+    setErroAcao(null);
+    setSalvando(true);
+    try {
+      await apiFetch(`/api/agendamentos/${selecionado.id}`, { method: 'DELETE' });
+      setSelecionadoId(null);
+      forcarAtualizacao();
+    } catch (error) {
+      setErroAcao(error instanceof ApiError ? error.message : 'Erro inesperado');
+    } finally {
+      setSalvando(false);
+    }
+  }
+
   const abasVisiveis: { id: Aba; label: string }[] = souGerente
     ? [
         { id: 'proximos', label: 'Próximos' },
@@ -762,9 +785,9 @@ function AgendaConteudo() {
                   </form>
                 </div>
 
-                {['agendado', 'confirmado'].includes(selecionado.status) && (
-                  <div className="mt-auto flex flex-wrap gap-2 border-t border-borda pt-4">
-                    {new Date(selecionado.data_hora) <= new Date() ? (
+                <div className="mt-auto flex flex-wrap gap-2 border-t border-borda pt-4">
+                  {['agendado', 'confirmado'].includes(selecionado.status) &&
+                    (new Date(selecionado.data_hora) <= new Date() ? (
                       <>
                         <Button onClick={concluir} disabled={salvando}>
                           Marcar como concluído
@@ -784,9 +807,11 @@ function AgendaConteudo() {
                           Cancelar agendamento
                         </Button>
                       </>
-                    )}
-                  </div>
-                )}
+                    ))}
+                  <Button variante="perigo" onClick={excluir} disabled={salvando}>
+                    Excluir agendamento
+                  </Button>
+                </div>
               </>
             )}
 
@@ -799,20 +824,21 @@ function AgendaConteudo() {
                 <p className="text-xs text-tinta-suave">
                   Agendamentos no histórico não podem ser reagendados nem ter observações editadas.
                 </p>
-                {selecionado.status === 'completo' && (
-                  <div className="mt-auto border-t border-borda pt-4">
+                <div className="mt-auto flex flex-wrap gap-2 border-t border-borda pt-4">
+                  {selecionado.status === 'completo' && (
                     <Button variante="secundario" onClick={naoCompareceu} disabled={salvando}>
                       Alterar para não compareceu
                     </Button>
-                  </div>
-                )}
-                {selecionado.status === 'nao_compareceu' && (
-                  <div className="mt-auto border-t border-borda pt-4">
+                  )}
+                  {selecionado.status === 'nao_compareceu' && (
                     <Button variante="secundario" onClick={concluir} disabled={salvando}>
                       Alterar para concluído
                     </Button>
-                  </div>
-                )}
+                  )}
+                  <Button variante="perigo" onClick={excluir} disabled={salvando}>
+                    Excluir agendamento
+                  </Button>
+                </div>
               </div>
             )}
           </Card>
