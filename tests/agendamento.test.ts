@@ -15,6 +15,7 @@ import {
   listarAgendamentos,
   calcularReceita,
   contarAgendamentosAntigos,
+  excluirAgendamento,
   limparAgendamentosAntigos,
 } from '@/models/agendamento';
 import { criarDataBRT, paraHorarioLocal } from '@/infra/data';
@@ -795,6 +796,40 @@ describe('models/agendamento (integração)', () => {
       await client.query('ROLLBACK');
       client.release();
     }
+  });
+
+  it('excluirAgendamento remove agendamentos (ativos ou do histórico), limpa histórico em cascata e retorna 404 se inexistente', async () => {
+    const idAtivo = await inserirAgendamentoEm(60 * 24 * 6);
+    await pool.query(
+      `INSERT INTO historico_agendamentos (agendamento_id, status_anterior, status_novo)
+       VALUES ($1, NULL, 'agendado')`,
+      [idAtivo],
+    );
+
+    await expect(excluirAgendamento(idAtivo)).resolves.toEqual({ id: idAtivo });
+    const { rows: restanteAtivo } = await pool.query(`SELECT id FROM agendamentos WHERE id = $1`, [
+      idAtivo,
+    ]);
+    expect(restanteAtivo).toHaveLength(0);
+
+    const { rows: histRestante } = await pool.query(
+      `SELECT id FROM historico_agendamentos WHERE agendamento_id = $1`,
+      [idAtivo],
+    );
+    expect(histRestante).toHaveLength(0);
+
+    const idHistorico = await inserirAgendamentoEm(-60 * 24 * 5);
+    await pool.query(`UPDATE agendamentos SET status = 'completo' WHERE id = $1`, [idHistorico]);
+    await expect(excluirAgendamento(idHistorico)).resolves.toEqual({ id: idHistorico });
+    const { rows: restanteHist } = await pool.query(`SELECT id FROM agendamentos WHERE id = $1`, [
+      idHistorico,
+    ]);
+    expect(restanteHist).toHaveLength(0);
+
+    await expect(excluirAgendamento(idHistorico)).rejects.toMatchObject({
+      statusCode: 404,
+      message: expect.stringContaining('não encontrado'),
+    });
   });
 
   it('troca o serviço antes da confirmação e passa a usar duração e preço do novo serviço', async () => {

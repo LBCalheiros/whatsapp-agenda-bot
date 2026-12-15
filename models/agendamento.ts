@@ -201,6 +201,7 @@ export {
 } from '@/models/agendamento/consultas';
 export {
   contarAgendamentosAntigos,
+  excluirAgendamento,
   limparAgendamentosAntigos,
 } from '@/models/agendamento/retencao';
 

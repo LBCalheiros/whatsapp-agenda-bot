@@ -1,4 +1,6 @@
 import { pool } from '@/infra/database';
+import { AppError } from '@/infra/errors';
+import { comLockDeAgendamento } from '@/infra/lockAgendamento';
 import { DIAS_HISTORICO } from './consultas';
 
 // Agendamentos que já saíram da janela do Histórico (últimos DIAS_HISTORICO dias), com a
@@ -42,4 +44,17 @@ export async function limparAgendamentosAntigos(): Promise<{ removidos: number; 
   );
 
   return { removidos: rowCount ?? 0, limite };
+}
+
+// Exclui manualmente um agendamento específico (de qualquer status ou idade).
+// O histórico de status sai junto (ON DELETE CASCADE) e conversas associadas têm
+// agendamento_id definido como NULL (ON DELETE SET NULL).
+export async function excluirAgendamento(id: number): Promise<{ id: number }> {
+  return comLockDeAgendamento(id, async () => {
+    const { rows } = await pool.query(`DELETE FROM agendamentos WHERE id = $1 RETURNING id`, [id]);
+    if (rows.length === 0) {
+      throw new AppError('Agendamento não encontrado', 404);
+    }
+    return { id: rows[0].id as number };
+  });
 }
