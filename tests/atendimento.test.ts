@@ -165,7 +165,9 @@ describe('models/atendimento (integração)', () => {
         await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: `servico_${servicoId}` });
         botoes = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes;
       }
-      const dataId = botoes.find((botao: { id: string }) => botao.id.startsWith('data_')).id;
+      const dataId = botoes
+        .filter((botao: { id: string }) => botao.id.startsWith('data_'))
+        .at(-1).id;
       await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: dataId });
       botoes = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes;
       const slotId = botoes[1].id as string;
@@ -382,7 +384,7 @@ describe('models/atendimento (integração)', () => {
     const bot = await buscarOuCriarConversaBot(clienteId);
     expect(bot.status).toBe('bot_ativo');
     await registrarMensagem(bot.id, 'cliente', 'Oi');
-    await registrarMensagem(bot.id, 'bot', 'Olá! O que você deseja fazer?');
+    await registrarMensagem(bot.id, 'bot', 'Olá!');
 
     // Reutiliza a mesma conversa bot_ativo enquanto ativa
     const mesmoBot = await buscarOuCriarConversaBot(clienteId);
@@ -400,7 +402,7 @@ describe('models/atendimento (integração)', () => {
     const msgs = await listarMensagens(promovido.id);
     expect(msgs.map((m) => ({ remetente: m.remetente, texto: m.texto }))).toEqual([
       { remetente: 'cliente', texto: 'Oi' },
-      { remetente: 'bot', texto: 'Olá! O que você deseja fazer?' },
+      { remetente: 'bot', texto: 'Olá!' },
     ]);
 
     await encerrarAtendimento(promovido.id);

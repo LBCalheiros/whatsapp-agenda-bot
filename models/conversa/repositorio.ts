@@ -55,8 +55,9 @@ export async function enviarListaBot(params: Parameters<typeof enviarMensagemLis
 
 export const TIMEOUT_MINUTOS = 10;
 export const DIAS_BUSCA_HORARIOS = 7;
+export const DIAS_MAXIMOS_AGENDAMENTO = 30;
 export const PASSO_HORARIOS_MINUTOS = 30; // slots de 30 em 30 minutos
-export const MAX_HORARIOS_EXIBIDOS = 8;
+export const MAX_HORARIOS_EXIBIDOS = 7;
 export const MAX_BOTOES_WHATSAPP = 3;
 export const MAX_AGENDAMENTOS_LISTADOS = 2; // + botão Voltar = 3, limite de botões do WhatsApp
 
@@ -162,17 +163,16 @@ export function conversaExpirou(conversa: EstadoConversa): boolean {
   return minutosSemInteracao > TIMEOUT_MINUTOS;
 }
 
-// mensagem inicial personalizada pela empresa (vai sozinha numa linha antes da pergunta
-// do menu); sem personalização, mantém o "Olá!" de sempre
+// mensagem inicial personalizada pela empresa; sem personalização, mantém o "Olá!" de sempre
 export async function saudacaoInicial(): Promise<string> {
   const { mensagem_inicial } = await obterConfiguracaoEmpresaSegura();
-  return mensagem_inicial ? `${mensagem_inicial}\n\n` : `${SAUDACAO_PADRAO} `;
+  return mensagem_inicial || SAUDACAO_PADRAO;
 }
 
 export async function enviarMenu(telefone: string, saudacao = '') {
   await enviarBotoesBot({
     telefone,
-    corpo: `${saudacao}O que você deseja fazer?`,
+    corpo: saudacao.trim() || SAUDACAO_PADRAO,
     botoes: BOTOES_MENU,
   });
 }
