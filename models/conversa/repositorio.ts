@@ -104,6 +104,8 @@ export async function buscarOuCriarConversa(
   );
 
   if (rows.length > 0) {
+    // Uma conversa encerrada continua sendo a mesma conversa; só o INSERT abaixo
+    // pode sinalizar novaConversa e iniciar uma saudação.
     return { conversa: rows[0], novaConversa: false };
   }
 
@@ -154,6 +156,7 @@ const ESTADOS_COM_CONTEXTO_TEMPORAL = [
 ];
 
 export function conversaExpirou(conversa: EstadoConversa): boolean {
+  if (conversa.estado === 'encerrada') return false;
   if (!ESTADOS_COM_CONTEXTO_TEMPORAL.includes(conversa.estado)) return false;
   const minutosSemInteracao = (Date.now() - new Date(conversa.atualizado_em).getTime()) / 1000 / 60;
   return minutosSemInteracao > TIMEOUT_MINUTOS;

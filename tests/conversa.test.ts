@@ -15,6 +15,7 @@ import { pool } from '@/infra/database';
 import { AppError } from '@/infra/errors';
 import { enviarMensagemBotoes, enviarMensagemTexto } from '@/infra/whatsapp';
 import { processarMensagem } from '@/models/conversa';
+import { buscarOuCriarConversa, conversaExpirou } from '@/models/conversa/repositorio';
 import { encerrarAtendimento, marcarConversaEncerrada } from '@/models/atendimento';
 import { atualizarConfiguracaoEmpresa } from '@/models/configuracaoEmpresa';
 
@@ -230,6 +231,29 @@ describe('models/conversa (integração)', () => {
     );
     expect(conversasEncerradas).toEqual([{ status: 'encerrado' }]);
 
+    const conversaPersistida = await buscarOuCriarConversa(TELEFONE);
+    expect(conversaPersistida.novaConversa).toBe(false);
+    expect(conversaPersistida.conversa.estado).toBe('encerrada');
+    expect(
+      conversaExpirou({
+        ...conversaPersistida.conversa,
+        atualizado_em: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      }),
+    ).toBe(false);
+
+    // Um clique de confirmação atrasado não reabre a conversa nem cria outro ticket bot ativo.
+    mockEnviarTexto.mockClear();
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_agendamento' });
+    expect(mockEnviarTexto).not.toHaveBeenCalled();
+    expect(mockEnviarBotoes).not.toHaveBeenCalled();
+    const { rows: ticketsAposCliqueAtrasado } = await pool.query(
+      `SELECT ca.status FROM conversas_atendimento ca
+       JOIN clientes c ON c.id = ca.cliente_id WHERE c.telefone = $1 ORDER BY ca.criado_em`,
+      [TELEFONE],
+    );
+    expect(ticketsAposCliqueAtrasado).toEqual([{ status: 'encerrado' }]);
+
     // só uma nova mensagem explícita do cliente reabre o atendimento com a saudação configurada
     await atualizarConfiguracaoEmpresa({ mensagem_inicial: 'Olá de volta à Barbearia Jest!' });
     mockEnviarTexto.mockClear();
@@ -240,6 +264,12 @@ describe('models/conversa (integração)', () => {
         corpo: 'Olá de volta à Barbearia Jest!\n\nO que você deseja fazer?',
       }),
     );
+    const { rows: ticketsAposNovaMensagem } = await pool.query(
+      `SELECT ca.status FROM conversas_atendimento ca
+       JOIN clientes c ON c.id = ca.cliente_id WHERE c.telefone = $1 ORDER BY ca.criado_em`,
+      [TELEFONE],
+    );
+    expect(ticketsAposNovaMensagem).toEqual([{ status: 'encerrado' }, { status: 'bot_ativo' }]);
 
     const { rows: agendamentos } = await pool.query(
       `SELECT a.status, a.servico_id FROM agendamentos a
@@ -285,6 +315,42 @@ describe('models/conversa (integração)', () => {
         [profissionalId],
       );
     }
+  });
+
+  it('mantém a seleção de datas em janelas de 7 dias com opção de avançar', async () => {
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+
+    const primeiraPagina = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+      id: string;
+      titulo: string;
+    }[];
+    const datasPrimeiraPagina = primeiraPagina.filter((botao) => botao.id.startsWith('data_'));
+    expect(datasPrimeiraPagina.length).toBeGreaterThan(0);
+    expect(datasPrimeiraPagina.length).toBeLessThanOrEqual(7);
+    const abreviacoesDias = ['dom', 'seg', 'ter', 'quar', 'qui', 'sex', 'sab'];
+    const dataNumerica = datasPrimeiraPagina[0].id.slice('data_'.length);
+    const diaSemana = abreviacoesDias[new Date(`${dataNumerica}T00:00:00Z`).getUTCDay()];
+    expect(datasPrimeiraPagina[0].titulo).toBe(
+      `${dataNumerica.slice(8, 10)}/${dataNumerica.slice(5, 7)} (${diaSemana})`,
+    );
+    expect(primeiraPagina.at(-1)).toMatchObject({
+      id: 'proxima_pagina_datas',
+      titulo: 'Próximo',
+    });
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'proxima_pagina_datas' });
+
+    const segundaPagina = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+      id: string;
+      titulo: string;
+    }[];
+    const datasSegundaPagina = segundaPagina.filter((botao) => botao.id.startsWith('data_'));
+    expect(datasSegundaPagina.length).toBeGreaterThan(0);
+    expect(datasSegundaPagina[0].id).not.toBe(datasPrimeiraPagina[0].id);
+    expect(segundaPagina.some((botao) => botao.id === 'proxima_pagina_datas')).toBe(true);
   });
 
   it('ao sofrer conflito na confirmação, informa o cliente e reexibe horários disponíveis', async () => {
@@ -452,7 +518,7 @@ describe('models/conversa (integração)', () => {
     expect(estado[0].estado).toBe('encerrada');
   });
 
-  it('seleciona data antes dos horários e mantém paginação intra-dia', async () => {
+  it('pagina horários até o último slot disponível do dia', async () => {
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
     mockEnviarBotoes.mockClear();
@@ -471,9 +537,9 @@ describe('models/conversa (integração)', () => {
     expect(horarios.length).toBeLessThanOrEqual(10);
     expect(horarios[0].id).toMatch(/^slot_/);
 
-    const h1 = new Date(horarios[0].id.slice('slot_'.length)).getTime();
-    const h2 = new Date(horarios[1].id.slice('slot_'.length)).getTime();
-    expect(h2 - h1).toBe(30 * 60_000);
+    const primeiroHorario = new Date(horarios[0].id.slice('slot_'.length)).getTime();
+    const segundoHorario = new Date(horarios[1].id.slice('slot_'.length)).getTime();
+    expect(segundoHorario - primeiroHorario).toBe(30 * 60_000);
 
     const { rows: antes } = await pool.query(`SELECT contexto FROM conversas WHERE telefone = $1`, [
       TELEFONE,
@@ -481,11 +547,32 @@ describe('models/conversa (integração)', () => {
     const dataAntes = antes[0].contexto.data as string;
     expect(dataAntes).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
-    mockEnviarBotoes.mockClear();
-    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'mais_horarios' });
-    const segunda = mockEnviarBotoes.mock.calls[0][0].botoes as { id: string }[];
-    expect(segunda[0].id).toMatch(/^slot_/);
-    expect(new Date(segunda[0].id.slice('slot_'.length)).getTime()).toBeGreaterThan(h2);
+    const slots = [
+      ...horarios.filter((item) => item.id.startsWith('slot_')).map((item) => item.id),
+    ];
+    let pagina = horarios;
+    let quantidadePaginas = 0;
+    while (pagina.some((item) => item.id === 'mais_horarios')) {
+      expect(pagina).toHaveLength(10);
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'mais_horarios' });
+      pagina = mockEnviarBotoes.mock.calls[0][0].botoes as { id: string; titulo: string }[];
+      slots.push(...pagina.filter((item) => item.id.startsWith('slot_')).map((item) => item.id));
+      quantidadePaginas += 1;
+      expect(quantidadePaginas).toBeLessThan(10);
+    }
+
+    expect(quantidadePaginas).toBeGreaterThan(1);
+    expect(new Set(slots).size).toBe(slots.length);
+    expect(slots).toHaveLength(47);
+    expect(
+      new Date(slots.at(-1)!.slice('slot_'.length)).toLocaleTimeString('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }),
+    ).toBe('23:00');
 
     const { rows: depois } = await pool.query(
       `SELECT contexto FROM conversas WHERE telefone = $1`,

@@ -6,6 +6,7 @@ import { variantesDoTelefone } from '@/infra/telefone';
 
 export type StatusAtendimento = 'bot_ativo' | 'aguardando_humano' | 'humano_ativo' | 'encerrado';
 export type RemetenteMensagem = 'cliente' | 'funcionario' | 'bot';
+type ConversaAtendimentoBot = { id: number; cliente_id: number; status: StatusAtendimento };
 
 export const TIMEOUT_CONVERSA_BOT_MINUTOS = 10;
 export const TIMEOUT_ATENDIMENTO_MINUTOS = 10;
@@ -66,7 +67,12 @@ export async function encerrarAtendimentosExpirados(
   return encerrados.length;
 }
 
-export async function buscarOuCriarConversaBot(clienteId: number) {
+export function buscarOuCriarConversaBot(clienteId: number): Promise<ConversaAtendimentoBot>;
+export function buscarOuCriarConversaBot(
+  clienteId: number,
+  criarSeNecessario: boolean,
+): Promise<ConversaAtendimentoBot | null>;
+export async function buscarOuCriarConversaBot(clienteId: number, criarSeNecessario = true) {
   await pool.query(
     `UPDATE conversas_atendimento
      SET status = 'encerrado', atualizado_em = now()
@@ -83,6 +89,7 @@ export async function buscarOuCriarConversaBot(clienteId: number) {
     [clienteId],
   );
   if (existentes.length > 0) return existentes[0];
+  if (!criarSeNecessario) return null;
 
   try {
     const { rows } = await pool.query(
