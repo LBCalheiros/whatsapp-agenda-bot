@@ -581,7 +581,7 @@ describe('models/conversa (integração)', () => {
       { remetente: 'cliente', texto: 'Falar com atendente' },
       {
         remetente: 'bot',
-        texto: 'Ok, um atendente vai falar com você em breve. Pode mandar sua mensagem por aqui.',
+        texto: 'Ok, um atendente vai falar com você em breve. Em que posso te ajudar?',
       },
       { remetente: 'cliente', texto: 'Preciso mudar meu horário' },
       { remetente: 'cliente', texto: 'Agendar horário' },

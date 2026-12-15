@@ -272,6 +272,28 @@ export async function encerrarAtendimento(id: number) {
   return rows[0];
 }
 
+// Exclui manualmente um atendimento do histórico (qualquer idade). Só atendimentos já
+// encerrados podem ser excluídos: conversas abertas (bot/aguardando/humano) são operacionais.
+// As mensagens são removidas junto (ON DELETE CASCADE).
+export async function excluirAtendimentoEncerrado(id: number) {
+  const { rows } = await pool.query(
+    `DELETE FROM conversas_atendimento
+     WHERE id = $1 AND status = 'encerrado'
+     RETURNING id`,
+    [id],
+  );
+
+  if (rows.length === 0) {
+    const atendimento = await buscarAtendimentoPorId(id);
+    throw new AppError(
+      `Só é possível excluir atendimentos encerrados (status atual: ${atendimento.status})`,
+      409,
+    );
+  }
+
+  return { id: rows[0].id as number };
+}
+
 export async function listarMensagens(atendimentoId: number) {
   const { rows } = await pool.query(
     `SELECT * FROM mensagens_atendimento
