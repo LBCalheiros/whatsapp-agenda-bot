@@ -478,9 +478,9 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: 'menu_agendar' });
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: `servico_${servicoId}` });
 
-    const escolhaData = mockEnviarLista.mock.calls.at(-1)?.[0].secoes[0].linhas.find(
-      (linha: { id: string }) => linha.id.startsWith('data_'),
-    ).id;
+    const escolhaData = mockEnviarLista.mock.calls
+      .at(-1)?.[0]
+      .secoes[0].linhas.find((linha: { id: string }) => linha.id.startsWith('data_')).id;
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: escolhaData });
 
     const chamadaHorarios = mockEnviarLista.mock.calls.at(-1)?.[0];

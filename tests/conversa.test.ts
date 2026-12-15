@@ -112,9 +112,9 @@ describe('models/conversa (integração)', () => {
 
   async function selecionarPrimeiraData(prefixo = 'data_') {
     const chamadas = mockEnviarBotoes.mock.calls;
-    const linhaData = chamadas.at(-1)?.[0].botoes.find((botao: { id: string }) =>
-      botao.id.startsWith(prefixo),
-    );
+    const linhaData = chamadas
+      .at(-1)?.[0]
+      .botoes.find((botao: { id: string }) => botao.id.startsWith(prefixo));
     if (!linhaData) throw new Error(`Lista sem data com prefixo ${prefixo}`);
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: linhaData.id });
@@ -507,15 +507,13 @@ describe('models/conversa (integração)', () => {
       tipo: 'botao',
       id: `lembrete_remarcar_${agendamento.id}`,
     });
-    const primeira = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string; titulo: string }[];
+    const primeira = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+      id: string;
+      titulo: string;
+    }[];
     expect(primeira.length).toBeGreaterThan(0);
     expect(primeira.length).toBeLessThanOrEqual(10);
     expect(primeira[0].id).toMatch(/^remarcar_data_/);
-
-    const { rows: antes } = await pool.query(`SELECT contexto FROM conversas WHERE telefone = $1`, [
-      TELEFONE,
-    ]);
-    const dataAntes = primeira[0].id.slice('remarcar_data_'.length);
 
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: primeira[0].id });
@@ -525,7 +523,9 @@ describe('models/conversa (integração)', () => {
 
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'remarcar_escolher_outra_data' });
-    expect((mockEnviarBotoes.mock.calls[0][0].botoes as { id: string }[])[0].id).toMatch(/^remarcar_data_/);
+    expect((mockEnviarBotoes.mock.calls[0][0].botoes as { id: string }[])[0].id).toMatch(
+      /^remarcar_data_/,
+    );
 
     const { rows: depois } = await pool.query(
       `SELECT contexto FROM conversas WHERE telefone = $1`,
