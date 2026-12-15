@@ -1,9 +1,18 @@
 jest.mock('@/infra/whatsapp', () => ({
   enviarMensagemTexto: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-notif' }] }),
+  enviarMensagemBotoes: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-btn' }] }),
+  enviarMensagemLista: jest.fn().mockImplementation((input) => {
+    const botoes = input.secoes.flatMap((secao: { linhas: { id: string; titulo: string }[] }) =>
+      secao.linhas.map((linha) => ({ id: linha.id, titulo: linha.titulo })),
+    );
+    const { enviarMensagemBotoes } = jest.requireMock('@/infra/whatsapp');
+    enviarMensagemBotoes({ telefone: input.telefone, corpo: input.corpo, botoes });
+    return Promise.resolve({ messages: [{ id: 'mock-list' }] });
+  }),
 }));
 
 import { pool } from '@/infra/database';
-import { enviarMensagemTexto } from '@/infra/whatsapp';
+import { enviarMensagemBotoes, enviarMensagemTexto } from '@/infra/whatsapp';
 import {
   assumirAtendimento,
   buscarAtendimentoAbertoPorTelefone,
@@ -22,12 +31,16 @@ import { criarUsuarioAdmin } from '@/models/usuarioAdmin';
 import { processarMensagem } from '@/models/conversa';
 
 const mockEnviarTexto = enviarMensagemTexto as jest.Mock;
+const mockEnviarBotoes = enviarMensagemBotoes as jest.Mock;
 
 describe('models/atendimento (integração)', () => {
   const TELEFONE_CLIENTE = '5511900000601';
   const TELEFONE_NOTIF = '5511900000602';
+  const TELEFONE_BOT = '5511900000603';
   let clienteId: number;
   let funcionarioId: number;
+  let profissionalId: number;
+  let servicoId: number;
 
   beforeAll(async () => {
     clienteId = (
@@ -45,10 +58,34 @@ describe('models/atendimento (integração)', () => {
       'funcionario',
     );
     funcionarioId = func.id;
+
+    profissionalId = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo, antecedencia_minima_horas)
+         VALUES ('Prof Bot Atendimento Jest', true, 2) RETURNING id`,
+      )
+    ).rows[0].id;
+    servicoId = (
+      await pool.query(
+        `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+         VALUES ('000 Serviço Bot Atendimento Jest', 30, 50, true) RETURNING id`,
+      )
+    ).rows[0].id;
+    await pool.query(
+      `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+      [profissionalId, servicoId],
+    );
+    await pool.query(
+      `INSERT INTO regras_disponibilidade
+       (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
+       SELECT $1, dia, '00:00', '23:59', 45 FROM generate_series(0, 6) AS dia`,
+      [profissionalId],
+    );
   });
 
   beforeEach(async () => {
     mockEnviarTexto.mockReset().mockResolvedValue({ messages: [{ id: 'mock-notif' }] });
+    mockEnviarBotoes.mockClear();
     await pool.query(
       `DELETE FROM mensagens_atendimento
        WHERE conversa_atendimento_id IN (
@@ -70,6 +107,14 @@ describe('models/atendimento (integração)', () => {
     await pool.query(`DELETE FROM conversas_atendimento WHERE cliente_id = $1`, [clienteId]);
     await pool.query(`DELETE FROM usuarios_admin WHERE id = $1`, [funcionarioId]);
     await pool.query(`DELETE FROM clientes WHERE id = $1`, [clienteId]);
+    await pool.query(`DELETE FROM regras_disponibilidade WHERE profissional_id = $1`, [
+      profissionalId,
+    ]);
+    await pool.query(`DELETE FROM profissional_servicos WHERE profissional_id = $1`, [
+      profissionalId,
+    ]);
+    await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoId]);
+    await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profissionalId]);
     await pool.end();
   });
 
@@ -104,6 +149,56 @@ describe('models/atendimento (integração)', () => {
 
     const mensagens = await listarMensagens(atendimento.id);
     expect(mensagens.at(-1)).toMatchObject({ remetente: 'cliente', texto: 'qua 16/12' });
+  });
+
+  it('confirma no bot um horário listado a cada 30 minutos com regra de 45 minutos', async () => {
+    const clienteBotId = (
+      await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE_BOT])
+    ).rows[0].id;
+
+    try {
+      await processarMensagem(TELEFONE_BOT, { tipo: 'texto', valor: 'oi' });
+      await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: 'menu_agendar' });
+
+      let botoes = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes;
+      if (botoes.some((botao: { id: string }) => botao.id.startsWith('servico_'))) {
+        await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: `servico_${servicoId}` });
+        botoes = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes;
+      }
+      const dataId = botoes.find((botao: { id: string }) => botao.id.startsWith('data_')).id;
+      await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: dataId });
+      botoes = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes;
+      const slotId = botoes[1].id as string;
+      expect(slotId).toMatch(/^slot_/);
+
+      await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: slotId });
+      mockEnviarTexto.mockClear();
+      await processarMensagem(TELEFONE_BOT, {
+        tipo: 'botao',
+        id: 'confirmar_agendamento',
+      });
+
+      expect(mockEnviarTexto).toHaveBeenCalledWith(
+        TELEFONE_BOT,
+        expect.stringContaining('Agendamento confirmado'),
+      );
+      const { rows } = await pool.query(
+        `SELECT data_hora FROM agendamentos WHERE cliente_id = $1 AND profissional_id = $2`,
+        [clienteBotId, profissionalId],
+      );
+      expect(rows).toHaveLength(1);
+      expect(new Date(rows[0].data_hora).toISOString()).toBe(slotId.slice('slot_'.length));
+    } finally {
+      await pool.query(
+        `DELETE FROM mensagens_atendimento WHERE conversa_atendimento_id IN
+        (SELECT id FROM conversas_atendimento WHERE cliente_id = $1)`,
+        [clienteBotId],
+      );
+      await pool.query(`DELETE FROM conversas_atendimento WHERE cliente_id = $1`, [clienteBotId]);
+      await pool.query(`DELETE FROM conversas WHERE telefone = $1`, [TELEFONE_BOT]);
+      await pool.query(`DELETE FROM agendamentos WHERE cliente_id = $1`, [clienteBotId]);
+      await pool.query(`DELETE FROM clientes WHERE id = $1`, [clienteBotId]);
+    }
   });
 
   it('executa ciclo assumir -> registrar mensagens -> encerrar e bloqueia ações após encerramento', async () => {

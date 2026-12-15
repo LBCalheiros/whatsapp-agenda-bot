@@ -694,7 +694,14 @@ async function processarConfirmacao(
     // decide AGORA (não na listagem) qual profissional específico atende —
     // reconfere do zero, porque o tempo passou entre o cliente ver a lista
     // e confirmar, e outro agendamento pode ter ocupado esse horário
-    const profissionalId = await obterProfissionalDisponivel(servicoId, dataHora, duracaoMinutos);
+    const profissionalId = await obterProfissionalDisponivel(
+      servicoId,
+      dataHora,
+      duracaoMinutos,
+      undefined,
+      undefined,
+      PASSO_HORARIOS_MINUTOS,
+    );
 
     const cliente = await buscarOuCriarClientePorTelefone(telefone);
     const agendamento = await criarAgendamento({
@@ -702,6 +709,7 @@ async function processarConfirmacao(
       profissionalId,
       servicoId,
       dataHora,
+      passoMinutos: PASSO_HORARIOS_MINUTOS,
     });
     agendamentoCriadoId = agendamento.id;
   } catch (error) {

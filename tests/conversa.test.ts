@@ -250,6 +250,43 @@ describe('models/conversa (integração)', () => {
     expect(agendamentos).toEqual([{ status: 'agendado', servico_id: servicosIds[0] }]);
   });
 
+  it('confirma um slot listado em passo de 30 minutos mesmo com intervalo da regra diferente', async () => {
+    await pool.query(
+      `UPDATE regras_disponibilidade SET intervalo_minutos = 45 WHERE profissional_id = $1`,
+      [profissionalId],
+    );
+
+    try {
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+      await selecionarPrimeiraData();
+
+      const slotId = mockEnviarBotoes.mock.calls[0][0].botoes[1].id as string;
+      expect(slotId).toMatch(/^slot_/);
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: slotId });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_agendamento' });
+
+      expect(mockEnviarTexto).toHaveBeenCalledWith(
+        TELEFONE,
+        expect.stringContaining('Agendamento confirmado'),
+      );
+      const { rows } = await pool.query(
+        `SELECT data_hora FROM agendamentos a
+         JOIN clientes c ON c.id = a.cliente_id WHERE c.telefone = $1`,
+        [TELEFONE],
+      );
+      expect(rows).toHaveLength(1);
+      expect(new Date(rows[0].data_hora).toISOString()).toBe(slotId.slice('slot_'.length));
+    } finally {
+      await pool.query(
+        `UPDATE regras_disponibilidade SET intervalo_minutos = 30 WHERE profissional_id = $1`,
+        [profissionalId],
+      );
+    }
+  });
+
   it('ao sofrer conflito na confirmação, informa o cliente e reexibe horários disponíveis', async () => {
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
