@@ -4,8 +4,8 @@ import { logger } from '@/infra/logger';
 import { validarIdInteiro } from '@/infra/validacao';
 import { excluirAgendamento } from '@/models/agendamento';
 
-// Exclusão manual de agendamento (qualquer status ou idade), disponível para
-// gerente e funcionário no modelo recepção.
+// Exclusão manual de agendamento finalizado, disponível para gerente e funcionário
+// no modelo recepção.
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const resultado = await exigirSessao();
   if ('resposta' in resultado) return resultado.resposta;

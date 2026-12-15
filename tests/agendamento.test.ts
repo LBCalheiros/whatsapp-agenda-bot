@@ -798,7 +798,7 @@ describe('models/agendamento (integração)', () => {
     }
   });
 
-  it('excluirAgendamento remove agendamentos (ativos ou do histórico), limpa histórico em cascata e retorna 404 se inexistente', async () => {
+  it('impede excluir agendamento pendente e remove apenas agendamentos finalizados', async () => {
     const idAtivo = await inserirAgendamentoEm(60 * 24 * 6);
     await pool.query(
       `INSERT INTO historico_agendamentos (agendamento_id, status_anterior, status_novo)
@@ -806,27 +806,41 @@ describe('models/agendamento (integração)', () => {
       [idAtivo],
     );
 
-    await expect(excluirAgendamento(idAtivo)).resolves.toEqual({ id: idAtivo });
-    const { rows: restanteAtivo } = await pool.query(`SELECT id FROM agendamentos WHERE id = $1`, [
-      idAtivo,
-    ]);
-    expect(restanteAtivo).toHaveLength(0);
+    await expect(excluirAgendamento(idAtivo)).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining('Finalize o agendamento'),
+    });
+    const { rows: restanteAtivo } = await pool.query(
+      `SELECT id, status FROM agendamentos WHERE id = $1`,
+      [idAtivo],
+    );
+    expect(restanteAtivo).toEqual([{ id: idAtivo, status: 'agendado' }]);
 
     const { rows: histRestante } = await pool.query(
       `SELECT id FROM historico_agendamentos WHERE agendamento_id = $1`,
       [idAtivo],
     );
-    expect(histRestante).toHaveLength(0);
+    expect(histRestante).toHaveLength(1);
 
-    const idHistorico = await inserirAgendamentoEm(-60 * 24 * 5);
-    await pool.query(`UPDATE agendamentos SET status = 'completo' WHERE id = $1`, [idHistorico]);
-    await expect(excluirAgendamento(idHistorico)).resolves.toEqual({ id: idHistorico });
-    const { rows: restanteHist } = await pool.query(`SELECT id FROM agendamentos WHERE id = $1`, [
-      idHistorico,
-    ]);
-    expect(restanteHist).toHaveLength(0);
+    await pool.query(`UPDATE agendamentos SET status = 'completo' WHERE id = $1`, [idAtivo]);
+    await expect(excluirAgendamento(idAtivo)).resolves.toEqual({ id: idAtivo });
+    const { rows: historicoRemovido } = await pool.query(
+      `SELECT id FROM historico_agendamentos WHERE agendamento_id = $1`,
+      [idAtivo],
+    );
+    expect(historicoRemovido).toHaveLength(0);
 
-    await expect(excluirAgendamento(idHistorico)).rejects.toMatchObject({
+    for (const status of ['cancelado', 'nao_compareceu']) {
+      const idFinalizado = await inserirAgendamentoEm(-60 * 24 * 5);
+      await pool.query(`UPDATE agendamentos SET status = $2 WHERE id = $1`, [idFinalizado, status]);
+      await expect(excluirAgendamento(idFinalizado)).resolves.toEqual({ id: idFinalizado });
+      const { rows: restante } = await pool.query(`SELECT id FROM agendamentos WHERE id = $1`, [
+        idFinalizado,
+      ]);
+      expect(restante).toHaveLength(0);
+    }
+
+    await expect(excluirAgendamento(idAtivo)).rejects.toMatchObject({
       statusCode: 404,
       message: expect.stringContaining('não encontrado'),
     });
