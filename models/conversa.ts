@@ -154,7 +154,7 @@ async function processarFluxoBot(telefone: string, entrada: Entrada) {
   switch (conversa.estado) {
     case ESTADO_ENCERRADA:
       await atualizarEstado(telefone, 'menu');
-      await enviarMenu(telefone);
+      await enviarMenu(telefone, await saudacaoInicial());
       break;
 
     case 'menu':

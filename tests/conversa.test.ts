@@ -202,12 +202,15 @@ describe('models/conversa (integração)', () => {
     );
     expect(conversasEncerradas).toEqual([{ status: 'encerrado' }]);
 
-    // só uma nova mensagem explícita do cliente reabre o atendimento (histórico preservado)
+    // só uma nova mensagem explícita do cliente reabre o atendimento com a saudação configurada
+    await atualizarConfiguracaoEmpresa({ mensagem_inicial: 'Olá de volta à Barbearia Jest!' });
     mockEnviarTexto.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     expect(mockEnviarBotoes).toHaveBeenCalledTimes(1);
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
-      expect.objectContaining({ corpo: 'O que você deseja fazer?' }),
+      expect.objectContaining({
+        corpo: 'Olá de volta à Barbearia Jest!\n\nO que você deseja fazer?',
+      }),
     );
 
     const { rows: agendamentos } = await pool.query(
