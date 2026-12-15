@@ -234,14 +234,13 @@ function FormularioConfiguracoes({
             id="mensagem_inicial"
             name="mensagem_inicial"
             titulo="Mensagem inicial"
-            ajuda="Substitui o cumprimento no primeiro contato do cliente, antes da pergunta e dos botões do menu."
+            ajuda="Substitui o cumprimento no primeiro contato do cliente, antes dos botões do menu."
             valor={mensagemInicial}
             onChange={atualizar(setMensagemInicial)}
             limite={500}
             placeholder={SAUDACAO_PADRAO}
             nomeRemetente={nome}
             horarioSimulado="09:41"
-            textoFixoDepois="O que você deseja fazer?"
             botoesInterativos={BOTOES_MENU_SIMULADOS}
             desabilitado={somenteLeitura}
           />
