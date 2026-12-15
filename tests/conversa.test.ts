@@ -303,6 +303,7 @@ describe('models/conversa (integração)', () => {
     });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_cancelar' });
     mockEnviarTexto.mockClear();
+    mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_cancelamento' });
 
     expect(mockEnviarTexto).toHaveBeenCalledWith(
@@ -970,7 +971,7 @@ describe('models/conversa (integração)', () => {
       message: expect.stringMatching(/expirado ou inválido/i),
     });
 
-    // O agendamento foi criado e o estado foi movido para 'menu' (não voltou para escolha de horário)
+    // O agendamento foi criado e o estado foi movido para 'encerrada' (não voltou para escolha de horário)
     const { rows: agendamentos } = await pool.query(
       `SELECT id FROM agendamentos WHERE profissional_id = $1`,
       [profissionalId],
@@ -981,7 +982,7 @@ describe('models/conversa (integração)', () => {
       `SELECT estado FROM conversas WHERE telefone = $1`,
       [TELEFONE],
     );
-    expect(conversas[0].estado).toBe('menu');
+    expect(conversas[0].estado).toBe('encerrada');
 
     // Não tentou reenviar lista de horários nem mensagem de erro de domínio ao cliente
     expect(mockEnviarTexto).toHaveBeenCalledTimes(1);

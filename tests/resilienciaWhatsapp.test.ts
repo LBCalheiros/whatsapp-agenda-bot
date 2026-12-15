@@ -253,7 +253,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     expect(mockEnviarBotoes).toHaveBeenCalledTimes(2);
 
     // Reentrega do lote completo pela Meta: m1 já está 'concluida', m2 foi liberada, m3 é nova
-    mockEnviarTexto.mockReset().mockResolvedValue({ messages: [{ id: 'ok' }] });
+    mockEnviarBotoes.mockReset().mockResolvedValue({ messages: [{ id: 'ok' }] });
     const res2 = await postWebhook(criarWebhookPost(payload));
     expect(res2.status).toBe(200);
 
@@ -360,7 +360,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
   // 2. BOT — P1 EM CANCELAMENTO, REMARCAÇÃO E FALHA NO 2o ENVIO (enviarMenu)
   // =========================================================================
 
-  it('erro da Meta após cancelarComoCliente não vaza mensagem técnica e mantém cancelamento + estado menu', async () => {
+  it('erro da Meta após cancelarComoCliente não vaza mensagem técnica e mantém cancelamento + conversa encerrada', async () => {
     // Cria agendamento com >48h de antecedência para o cliente poder cancelar
     const clienteId = (
       await pool.query(
@@ -404,7 +404,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     const { rows: conv } = await pool.query(`SELECT estado FROM conversas WHERE telefone = $1`, [
       TELEFONE_BOT,
     ]);
-    expect(conv[0].estado).toBe('menu');
+    expect(conv[0].estado).toBe('encerrada');
     expect(mockEnviarTexto).toHaveBeenCalledTimes(1);
     expect(mockEnviarBotoes).not.toHaveBeenCalled();
   });
@@ -511,7 +511,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     expect(res1.status).toBe(500);
 
     // Meta reentrega o mesmo clique em confirmar_agendamento:
-    mockEnviarBotoes.mockReset().mockResolvedValue({ messages: [{ id: 'ok' }] });
+    mockEnviarTexto.mockReset().mockResolvedValue({ messages: [{ id: 'ok' }] });
     const res2 = await postWebhook(criarWebhookPost(payload));
     expect(res2.status).toBe(200);
 
