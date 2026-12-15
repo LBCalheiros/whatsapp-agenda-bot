@@ -188,6 +188,24 @@ describe('models/conversa (integração)', () => {
       TELEFONE,
       expect.stringContaining('Chegue 10 min antes.'),
     );
+    // conversa encerrada e suspensa: nada de menu nem novo fluxo na mesma resposta
+    expect(mockEnviarBotoes).not.toHaveBeenCalled();
+    const { rows: estadoConversa } = await pool.query(
+      `SELECT estado FROM conversas WHERE telefone = $1`,
+      [TELEFONE],
+    );
+    expect(estadoConversa[0].estado).toBe('encerrada');
+    const { rows: conversasEncerradas } = await pool.query(
+      `SELECT ca.status FROM conversas_atendimento ca
+       JOIN clientes c ON c.id = ca.cliente_id WHERE c.telefone = $1`,
+      [TELEFONE],
+    );
+    expect(conversasEncerradas).toEqual([{ status: 'encerrado' }]);
+
+    // só uma nova mensagem explícita do cliente reabre o atendimento (histórico preservado)
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    expect(mockEnviarBotoes).toHaveBeenCalledTimes(1);
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
       expect.objectContaining({ corpo: 'O que você deseja fazer?' }),
     );
@@ -234,7 +252,7 @@ describe('models/conversa (integração)', () => {
       expect.stringContaining('acabou de ser ocupado'),
     );
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
-      expect.objectContaining({ corpo: 'Escolha um horário:' }),
+      expect.objectContaining({ corpo: expect.stringContaining('Escolha um horário') }),
     );
   });
 
@@ -285,6 +303,7 @@ describe('models/conversa (integração)', () => {
     });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_cancelar' });
     mockEnviarTexto.mockClear();
+    mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_cancelamento' });
 
     expect(mockEnviarTexto).toHaveBeenCalledWith(
@@ -295,6 +314,179 @@ describe('models/conversa (integração)', () => {
       agendamentoIds[0],
     ]);
     expect(rows[0].status).toBe('cancelado');
+
+    // cancelamento confirmado encerra a conversa e não reenvia o menu
+    expect(mockEnviarBotoes).not.toHaveBeenCalled();
+    const { rows: conv } = await pool.query(
+      `SELECT ca.status FROM conversas_atendimento ca
+       JOIN clientes c ON c.id = ca.cliente_id
+       WHERE c.telefone = $1 ORDER BY ca.id DESC LIMIT 1`,
+      [TELEFONE],
+    );
+    expect(conv[0].status).toBe('encerrado');
+  });
+
+  it('cancelamento confirmado encerra a conversa sem menu e mantém a regra de 24h', async () => {
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+    const {
+      rows: [dentroDoPrazo],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 48 * 3600_000)],
+    );
+    const {
+      rows: [foraDoPrazo],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[1], new Date(Date.now() + 6 * 3600_000)],
+    );
+
+    // < 24h: continua bloqueado, oferece atendente/voltar e a conversa segue ativa
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_cancelar_${foraDoPrazo.id}`,
+    });
+    mockEnviarBotoes.mockClear();
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_cancelamento' });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({ corpo: expect.stringContaining('24h') }),
+    );
+    const { rows: ainda } = await pool.query(`SELECT status FROM agendamentos WHERE id = $1`, [
+      foraDoPrazo.id,
+    ]);
+    expect(ainda[0].status).toBe('agendado');
+
+    // > 24h: cancela, encerra e suspende
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_cancelar_${dentroDoPrazo.id}`,
+    });
+    mockEnviarBotoes.mockClear();
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_cancelamento' });
+    expect(mockEnviarTexto).toHaveBeenCalledTimes(1);
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      expect.stringContaining('Agendamento cancelado'),
+    );
+    expect(mockEnviarBotoes).not.toHaveBeenCalled();
+    const { rows: estado } = await pool.query(`SELECT estado FROM conversas WHERE telefone = $1`, [
+      TELEFONE,
+    ]);
+    expect(estado[0].estado).toBe('encerrada');
+  });
+
+  it('exibe slots de 30 em 30 min (2 horários + Próximo dia) e avança a data no contexto', async () => {
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+
+    const primeira = mockEnviarBotoes.mock.calls[0][0].botoes as { id: string; titulo: string }[];
+    expect(primeira).toHaveLength(3);
+    expect(primeira[0].id).toMatch(/^slot_/);
+    expect(primeira[1].id).toMatch(/^slot_/);
+    expect(primeira[2]).toEqual({ id: 'proximo_dia', titulo: 'Próximo dia' });
+
+    const h1 = new Date(primeira[0].id.slice('slot_'.length)).getTime();
+    const h2 = new Date(primeira[1].id.slice('slot_'.length)).getTime();
+    expect(h2 - h1).toBe(30 * 60_000);
+
+    const { rows: antes } = await pool.query(`SELECT contexto FROM conversas WHERE telefone = $1`, [
+      TELEFONE,
+    ]);
+    const dataAntes = antes[0].contexto.data as string;
+    expect(dataAntes).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'proximo_dia' });
+    const segunda = mockEnviarBotoes.mock.calls[0][0].botoes as { id: string }[];
+    expect(segunda[0].id).toMatch(/^slot_/);
+    expect(new Date(segunda[0].id.slice('slot_'.length)).getTime()).toBeGreaterThan(h2);
+
+    const { rows: depois } = await pool.query(
+      `SELECT contexto FROM conversas WHERE telefone = $1`,
+      [TELEFONE],
+    );
+    expect((depois[0].contexto.data as string) > dataAntes).toBe(true);
+  });
+
+  it('não oferece horários conflitantes ou dentro da antecedência mínima', async () => {
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+    const primeiro = mockEnviarBotoes.mock.calls[0][0].botoes[0].id as string;
+    const dataPrimeiro = new Date(primeiro.slice('slot_'.length));
+    expect(dataPrimeiro.getTime() - Date.now()).toBeGreaterThanOrEqual(2 * 3600_000);
+
+    // ocupa o primeiro horário: ele não pode mais aparecer
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [
+      OUTRO_TELEFONE,
+    ]);
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+      [cliente.id, profissionalId, servicosIds[0], dataPrimeiro],
+    );
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'voltar_menu' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+    const ids = (mockEnviarBotoes.mock.calls[0][0].botoes as { id: string }[]).map((b) => b.id);
+    expect(ids).not.toContain(primeiro);
+  });
+
+  it('remarcação oferece Próximo dia e atualiza a data no contexto', async () => {
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+    const {
+      rows: [agendamento],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 48 * 3600_000)],
+    );
+
+    await processarMensagem(TELEFONE, {
+      tipo: 'botao',
+      id: `lembrete_remarcar_${agendamento.id}`,
+    });
+    const primeira = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
+    expect(primeira).toHaveLength(3);
+    expect(primeira[0].id).toMatch(/^remarcar_slot_/);
+    expect(primeira[2].id).toBe('remarcar_proximo_dia');
+
+    const { rows: antes } = await pool.query(`SELECT contexto FROM conversas WHERE telefone = $1`, [
+      TELEFONE,
+    ]);
+    const dataAntes = antes[0].contexto.data as string;
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'remarcar_proximo_dia' });
+    const segunda = mockEnviarBotoes.mock.calls[0][0].botoes as { id: string }[];
+    expect(segunda[0].id).toMatch(/^remarcar_slot_/);
+
+    const { rows: depois } = await pool.query(
+      `SELECT contexto FROM conversas WHERE telefone = $1`,
+      [TELEFONE],
+    );
+    expect((depois[0].contexto.data as string) > dataAntes).toBe(true);
+    expect(depois[0].contexto.agendamentoId).toBe(agendamento.id);
   });
 
   it('valida titularidade nos gatilhos de lembrete (cancelar/remarcar)', async () => {
@@ -447,7 +639,7 @@ describe('models/conversa (integração)', () => {
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
       expect.objectContaining({
         telefone: TELEFONE,
-        corpo: 'Escolha o novo horário:',
+        corpo: expect.stringContaining('Escolha o novo horário'),
       }),
     );
   });
@@ -779,7 +971,7 @@ describe('models/conversa (integração)', () => {
       message: expect.stringMatching(/expirado ou inválido/i),
     });
 
-    // O agendamento foi criado e o estado foi movido para 'menu' (não voltou para escolha de horário)
+    // O agendamento foi criado e o estado foi movido para 'encerrada' (não voltou para escolha de horário)
     const { rows: agendamentos } = await pool.query(
       `SELECT id FROM agendamentos WHERE profissional_id = $1`,
       [profissionalId],
@@ -790,7 +982,7 @@ describe('models/conversa (integração)', () => {
       `SELECT estado FROM conversas WHERE telefone = $1`,
       [TELEFONE],
     );
-    expect(conversas[0].estado).toBe('menu');
+    expect(conversas[0].estado).toBe('encerrada');
 
     // Não tentou reenviar lista de horários nem mensagem de erro de domínio ao cliente
     expect(mockEnviarTexto).toHaveBeenCalledTimes(1);

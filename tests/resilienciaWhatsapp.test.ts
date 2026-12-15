@@ -360,7 +360,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
   // 2. BOT — P1 EM CANCELAMENTO, REMARCAÇÃO E FALHA NO 2o ENVIO (enviarMenu)
   // =========================================================================
 
-  it('erro da Meta após cancelarComoCliente não vaza mensagem técnica e mantém cancelamento + estado menu', async () => {
+  it('erro da Meta após cancelarComoCliente não vaza mensagem técnica e mantém cancelamento + conversa encerrada', async () => {
     // Cria agendamento com >48h de antecedência para o cliente poder cancelar
     const clienteId = (
       await pool.query(
@@ -404,7 +404,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     const { rows: conv } = await pool.query(`SELECT estado FROM conversas WHERE telefone = $1`, [
       TELEFONE_BOT,
     ]);
-    expect(conv[0].estado).toBe('menu');
+    expect(conv[0].estado).toBe('encerrada');
     expect(mockEnviarTexto).toHaveBeenCalledTimes(1);
     expect(mockEnviarBotoes).not.toHaveBeenCalled();
   });
@@ -467,7 +467,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     expect(mockEnviarBotoes).not.toHaveBeenCalled();
   });
 
-  it('falha no enviarMenu (2o envio) após confirmar agendamento + reentrega do webhook não duplica agendamento', async () => {
+  it('falha no envio da confirmação + reentrega do webhook não duplica agendamento', async () => {
     // Avança o bot até a tela de confirmação
     await processarMensagem(TELEFONE_BOT, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: 'menu_agendar' });
@@ -478,7 +478,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: slotId });
 
     // Agora simula webhook recebendo o clique em confirmar_agendamento:
-    // enviarMensagemTexto ("Agendamento confirmado") passa, mas enviarMenu falha!
+    // o envio do texto de confirmação falha (e o bot não envia menu depois dele)
     const id = `wamid.resiliencia-confirm-${Date.now()}`;
     const payload = JSON.stringify({
       entry: [
@@ -504,14 +504,14 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
       ],
     });
 
-    mockEnviarTexto.mockClear();
-    mockEnviarBotoes.mockReset().mockRejectedValueOnce(new Error('Timeout no enviarMenu'));
+    mockEnviarTexto.mockReset().mockRejectedValueOnce(new Error('Timeout na confirmação'));
+    mockEnviarBotoes.mockReset().mockResolvedValue({ messages: [{ id: 'ok' }] });
 
     const res1 = await postWebhook(criarWebhookPost(payload));
     expect(res1.status).toBe(500);
 
     // Meta reentrega o mesmo clique em confirmar_agendamento:
-    mockEnviarBotoes.mockReset().mockResolvedValue({ messages: [{ id: 'ok' }] });
+    mockEnviarTexto.mockReset().mockResolvedValue({ messages: [{ id: 'ok' }] });
     const res2 = await postWebhook(criarWebhookPost(payload));
     expect(res2.status).toBe(200);
 
