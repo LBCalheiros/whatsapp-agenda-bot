@@ -447,7 +447,13 @@ async function exibirHorariosDisponiveis(
   dataInicial: string | null = null,
   deslocamento = 0,
 ) {
-  const opcoes = await montarOpcoesHorarios(servicoId, duracaoMinutos, dataInicial, undefined, deslocamento);
+  const opcoes = await montarOpcoesHorarios(
+    servicoId,
+    duracaoMinutos,
+    dataInicial,
+    undefined,
+    deslocamento,
+  );
 
   if (!opcoes) {
     await enviarMensagemBotoes({
@@ -463,14 +469,19 @@ async function exibirHorariosDisponiveis(
     telefone,
     corpo: `Escolha um horário para ${formatarDiaMes(opcoes.data)}:`,
     tituloBotao: 'Ver horários',
-    secoes: [{ titulo: formatarDiaMes(opcoes.data), linhas: [
-      ...opcoes.horarios.map((horario) => ({
-        id: `slot_${horario.toISOString()}`,
-        titulo: formatarDataHora(horario),
-      })),
-      ...(opcoes.temMaisHorarios ? [{ id: 'mais_horarios', titulo: 'Mais horários' }] : []),
-      ...(opcoes.temProximoDia ? [{ id: 'proximo_dia', titulo: 'Próximo dia' }] : []),
-    ] }],
+    secoes: [
+      {
+        titulo: formatarDiaMes(opcoes.data),
+        linhas: [
+          ...opcoes.horarios.map((horario) => ({
+            id: `slot_${horario.toISOString()}`,
+            titulo: formatarDataHora(horario),
+          })),
+          ...(opcoes.temMaisHorarios ? [{ id: 'mais_horarios', titulo: 'Mais horários' }] : []),
+          ...(opcoes.temProximoDia ? [{ id: 'proximo_dia', titulo: 'Próximo dia' }] : []),
+        ],
+      },
+    ],
   });
 
   await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_horario', {
@@ -917,16 +928,21 @@ async function exibirHorariosParaRemarcar(
     telefone,
     corpo: `Escolha o novo horário para ${formatarDiaMes(opcoes.data)}:`,
     tituloBotao: 'Ver horários',
-    secoes: [{ titulo: formatarDiaMes(opcoes.data), linhas: [
-      ...opcoes.horarios.map((horario) => ({
-        id: `remarcar_slot_${horario.toISOString()}`,
-        titulo: formatarDataHora(horario),
-      })),
-      ...(opcoes.temMaisHorarios
-        ? [{ id: 'remarcar_mais_horarios', titulo: 'Mais horários' }]
-        : []),
-      ...(opcoes.temProximoDia ? [{ id: 'remarcar_proximo_dia', titulo: 'Próximo dia' }] : []),
-    ] }],
+    secoes: [
+      {
+        titulo: formatarDiaMes(opcoes.data),
+        linhas: [
+          ...opcoes.horarios.map((horario) => ({
+            id: `remarcar_slot_${horario.toISOString()}`,
+            titulo: formatarDataHora(horario),
+          })),
+          ...(opcoes.temMaisHorarios
+            ? [{ id: 'remarcar_mais_horarios', titulo: 'Mais horários' }]
+            : []),
+          ...(opcoes.temProximoDia ? [{ id: 'remarcar_proximo_dia', titulo: 'Próximo dia' }] : []),
+        ],
+      },
+    ],
   });
 
   await atualizarEstado(telefone, 'fluxo_remarcar_escolhendo_horario', {

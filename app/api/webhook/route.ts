@@ -48,8 +48,7 @@ type StatusEntrega = {
 function resumirMensagem(message: MensagemWhatsapp) {
   const resumo: Record<string, unknown> = { id: message.id, tipo: message.type };
   if (message.type === 'interactive') {
-    resumo.botao =
-      message.interactive?.button_reply?.id ?? message.interactive?.list_reply?.id;
+    resumo.botao = message.interactive?.button_reply?.id ?? message.interactive?.list_reply?.id;
   } else if (message.type === 'button') {
     resumo.botao = message.button?.payload;
   }
