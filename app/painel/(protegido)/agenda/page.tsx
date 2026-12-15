@@ -808,9 +808,16 @@ function AgendaConteudo() {
                         </Button>
                       </>
                     ))}
-                  <Button variante="perigo" onClick={excluir} disabled={salvando}>
-                    Excluir agendamento
-                  </Button>
+                  {['completo', 'cancelado', 'nao_compareceu'].includes(selecionado.status) ? (
+                    <Button variante="perigo" onClick={excluir} disabled={salvando}>
+                      Excluir agendamento
+                    </Button>
+                  ) : (
+                    <p className="self-center text-xs text-tinta-suave">
+                      Para excluir, finalize o agendamento como concluído, cancelado ou não
+                      compareceu.
+                    </p>
+                  )}
                 </div>
               </>
             )}
@@ -835,9 +842,11 @@ function AgendaConteudo() {
                       Alterar para concluído
                     </Button>
                   )}
-                  <Button variante="perigo" onClick={excluir} disabled={salvando}>
-                    Excluir agendamento
-                  </Button>
+                  {['completo', 'cancelado', 'nao_compareceu'].includes(selecionado.status) && (
+                    <Button variante="perigo" onClick={excluir} disabled={salvando}>
+                      Excluir agendamento
+                    </Button>
+                  )}
                 </div>
               </div>
             )}

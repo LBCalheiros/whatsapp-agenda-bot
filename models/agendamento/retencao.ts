@@ -46,11 +46,27 @@ export async function limparAgendamentosAntigos(): Promise<{ removidos: number; 
   return { removidos: rowCount ?? 0, limite };
 }
 
-// Exclui manualmente um agendamento específico (de qualquer status ou idade).
+// Exclui manualmente agendamentos finalizados, independentemente da idade.
 // O histórico de status sai junto (ON DELETE CASCADE) e conversas associadas têm
-// agendamento_id definido como NULL (ON DELETE SET NULL).
+// agendamento_id definido como NULL (ON DELETE SET NULL). Agendamentos ativos precisam
+// ser concluídos, cancelados ou marcados como não compareceu antes da exclusão.
 export async function excluirAgendamento(id: number): Promise<{ id: number }> {
   return comLockDeAgendamento(id, async () => {
+    const { rows: existentes } = await pool.query<{ status: string }>(
+      `SELECT status FROM agendamentos WHERE id = $1`,
+      [id],
+    );
+    if (existentes.length === 0) {
+      throw new AppError('Agendamento não encontrado', 404);
+    }
+
+    if (!['completo', 'cancelado', 'nao_compareceu'].includes(existentes[0].status)) {
+      throw new AppError(
+        'Finalize o agendamento como concluído, cancelado ou não compareceu antes de excluí-lo',
+        409,
+      );
+    }
+
     const { rows } = await pool.query(`DELETE FROM agendamentos WHERE id = $1 RETURNING id`, [id]);
     if (rows.length === 0) {
       throw new AppError('Agendamento não encontrado', 404);
