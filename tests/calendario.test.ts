@@ -3,6 +3,7 @@ import {
   adicionarMesesYYYYMMDD,
   calcularColunasDia,
   calcularIntervaloHoras,
+  calcularLayoutBlocosSemana,
   criarFiltrosStatusPadrao,
   extrairDataHoraBRT,
   formatarTituloMes,
@@ -11,6 +12,8 @@ import {
   gerarSemana,
   obterDiaSemana,
   obterHojeYYYYMMDD,
+  obterIdsCanceladosSubstituidos,
+  ordenarItensCalendarioDia,
   parsearFiltrosStatus,
   serializarFiltrosStatus,
 } from '@/lib/calendario';
@@ -128,5 +131,65 @@ describe('lib/calendario', () => {
     };
     expect(serializarFiltrosStatus(todosDesligados)).toBe('nenhum');
     expect(parsearFiltrosStatus('nenhum')).toEqual(todosDesligados);
+  });
+
+  test('ordenarItensCalendarioDia coloca cancelados acima do agendamento substituto no mesmo horário', () => {
+    const ordenados = ordenarItensCalendarioDia([
+      { id: 1, minutosInicio: 9 * 60 + 30, status: 'cancelado' as const },
+      { id: 2, minutosInicio: 9 * 60 + 30, status: 'confirmado' as const },
+      { id: 3, minutosInicio: 9 * 60 + 30, status: 'cancelado' as const },
+      { id: 4, minutosInicio: 10 * 60, status: 'agendado' as const },
+      { id: 5, minutosInicio: 8 * 60, status: 'cancelado' as const },
+    ]);
+
+    expect(ordenados.map((i) => i.id)).toEqual([5, 1, 3, 2, 4]);
+  });
+
+  test('obterIdsCanceladosSubstituidos identifica apenas cancelamentos substituídos no mesmo horário', () => {
+    const ids = obterIdsCanceladosSubstituidos([
+      { id: 10, minutosInicio: 9 * 60, duracaoMinutos: 45, status: 'cancelado' },
+      { id: 11, minutosInicio: 9 * 60, duracaoMinutos: 45, status: 'confirmado' },
+      { id: 12, minutosInicio: 15 * 60, duracaoMinutos: 30, status: 'cancelado' },
+    ]);
+
+    expect(ids.has(10)).toBe(true);
+    expect(ids.has(11)).toBe(false);
+    expect(ids.has(12)).toBe(false);
+  });
+
+  test('calcularLayoutBlocosSemana coloca cancelados substituídos acima em faixa compacta e o ativo logo abaixo', () => {
+    const layout = calcularLayoutBlocosSemana(
+      [
+        { id: 10, minutosInicio: 9 * 60, duracaoMinutos: 60, cancelado: true },
+        { id: 11, minutosInicio: 9 * 60, duracaoMinutos: 60, cancelado: false },
+        { id: 12, minutosInicio: 9 * 60, duracaoMinutos: 30, cancelado: true },
+        { id: 13, minutosInicio: 14 * 60, duracaoMinutos: 45, cancelado: true },
+      ],
+      { horaInicio: 8, alturaHoraPx: 56 },
+    );
+
+    const cancelado1 = layout.get(10)!;
+    const cancelado2 = layout.get(12)!;
+    const ativo = layout.get(11)!;
+    const canceladoLivre = layout.get(13)!;
+
+    // Primeiro cancelado das 09:00 abre o horário em faixa compacta
+    expect(cancelado1.substituido).toBe(true);
+    expect(cancelado1.totalColunas).toBe(1);
+    expect(cancelado1.topPx).toBe(56);
+
+    // Segundo cancelado das 09:00 vem imediatamente abaixo do primeiro
+    expect(cancelado2.substituido).toBe(true);
+    expect(cancelado2.topPx).toBe(cancelado1.topPx + cancelado1.heightPx + 2);
+
+    // Ativo substituto vem imediatamente abaixo dos cancelados, com 100% da largura
+    expect(ativo.substituido).toBe(false);
+    expect(ativo.totalColunas).toBe(1);
+    expect(ativo.topPx).toBe(cancelado2.topPx + cancelado2.heightPx + 2);
+    expect(ativo.heightPx).toBe(54);
+
+    // Cancelado em horário livre (14:00) mantém posição e altura normais
+    expect(canceladoLivre.substituido).toBe(false);
+    expect(canceladoLivre.topPx).toBe(6 * 56);
   });
 });

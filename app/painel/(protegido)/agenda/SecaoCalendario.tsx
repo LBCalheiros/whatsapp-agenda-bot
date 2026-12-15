@@ -9,8 +9,8 @@ import { ErrorState } from '@/components/ui/ErrorState';
 import {
   adicionarDiasYYYYMMDD,
   adicionarMesesYYYYMMDD,
-  calcularColunasDia,
   calcularIntervaloHoras,
+  calcularLayoutBlocosSemana,
   criarFiltrosStatusPadrao,
   DIAS_SEMANA_CURTOS,
   extrairDataHoraBRT,
@@ -21,6 +21,8 @@ import {
   gerarSemana,
   MESES_NOMES,
   obterHojeYYYYMMDD,
+  obterIdsCanceladosSubstituidos,
+  ordenarItensCalendarioDia,
   parsearFiltrosStatus,
   serializarFiltrosStatus,
   StatusAgendamentoCalendario,
@@ -181,6 +183,9 @@ export function useEstadoCalendario(ativo: boolean) {
         mapa.set(item.dataBRT, [item]);
       }
     }
+    for (const [data, listaDia] of mapa.entries()) {
+      mapa.set(data, ordenarItensCalendarioDia(listaDia));
+    }
     return mapa;
   }, [itens]);
 
@@ -294,6 +299,18 @@ export function PainelDiaCalendario({
   } = calendario;
 
   const ehHoje = diaSelecionado === hoje;
+  const canceladosSubstituidos = useMemo(
+    () =>
+      obterIdsCanceladosSubstituidos(
+        agendamentosDoDia.map((ag) => ({
+          id: ag.id,
+          minutosInicio: ag.minutosInicio,
+          duracaoMinutos: ag.duracao_minutos,
+          status: ag.status,
+        })),
+      ),
+    [agendamentosDoDia],
+  );
 
   return (
     <div className={`flex flex-col gap-3 ${className}`}>
@@ -338,7 +355,64 @@ export function PainelDiaCalendario({
           {agendamentosDoDia.map((ag) => {
             const destacado = agendamentoDestacadoId === ag.id;
             const cancelado = ag.status === 'cancelado';
+            const substituido = cancelado && canceladosSubstituidos.has(ag.id);
             const editavelEmProximos = ag.status === 'agendado' || ag.status === 'confirmado';
+
+            if (substituido) {
+              return (
+                <li key={ag.id}>
+                  <div
+                    onClick={() => setAgendamentoDestacadoId(destacado ? null : ag.id)}
+                    className={`cursor-pointer rounded-xl border border-dashed px-3 py-1.5 transition-[background-color,border-color,box-shadow] duration-150 ${
+                      destacado
+                        ? 'border-acento bg-acento-suave/50 shadow-xs'
+                        : 'border-borda-forte/70 bg-subtle/50 hover:border-borda-forte'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="shrink-0 font-mono text-[11px] font-semibold text-tinta-suave line-through tabular-nums">
+                          {ag.horaBRT}
+                        </span>
+                        <span className="truncate text-xs font-medium text-tinta-suave line-through">
+                          {ag.servico_nome}
+                        </span>
+                      </div>
+                      <Badge tom="neutro" className="shrink-0 text-[10px]">
+                        {ROTULOS_STATUS[ag.status]}
+                      </Badge>
+                    </div>
+
+                    {destacado && (
+                      <div className="mt-2 flex flex-col gap-2 border-t border-borda/80 pt-2 text-xs text-tinta-secundaria">
+                        <p className="truncate text-xs text-tinta-suave">
+                          {rotuloCliente(ag.cliente_nome)} · {ag.profissional_nome}
+                        </p>
+                        {ag.observacoes && (
+                          <p className="rounded-lg bg-subtle/70 p-2 text-xs text-tinta-secundaria whitespace-pre-wrap">
+                            {ag.observacoes}
+                          </p>
+                        )}
+                        {onAbrirAgendamento && (
+                          <Button
+                            tamanho="sm"
+                            variante="secundario"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAbrirAgendamento(ag);
+                            }}
+                            className="w-full"
+                          >
+                            Ver no Histórico
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </li>
+              );
+            }
+
             return (
               <li key={ag.id}>
                 <div
@@ -485,26 +559,37 @@ export function SecaoCalendario({
     return lista;
   }, [horaInicio, horaFim]);
 
-  const colunasPorDia = useMemo(() => {
-    if (modo !== 'semana') return new Map<string, ReturnType<typeof calcularColunasDia>>();
-    const resultado = new Map<string, ReturnType<typeof calcularColunasDia>>();
+  const layoutPorDia = useMemo(() => {
+    if (modo !== 'semana') return new Map<string, ReturnType<typeof calcularLayoutBlocosSemana>>();
+    const resultado = new Map<string, ReturnType<typeof calcularLayoutBlocosSemana>>();
     for (const dia of intervalo.dias) {
       const itensDia = porDia.get(dia.data) ?? [];
       resultado.set(
         dia.data,
-        calcularColunasDia(
+        calcularLayoutBlocosSemana(
           itensDia.map((item) => ({
             id: item.id,
             minutosInicio: item.minutosInicio,
             duracaoMinutos: item.duracao_minutos,
+            cancelado: item.status === 'cancelado',
           })),
+          { horaInicio, alturaHoraPx: ALTURA_HORA_PX, alturaMinimaPx: 26 },
         ),
       );
     }
     return resultado;
-  }, [modo, intervalo.dias, porDia]);
+  }, [modo, intervalo.dias, porDia, horaInicio]);
 
-  const alturaTotalSemana = horas.length * ALTURA_HORA_PX;
+  const alturaTotalSemana = useMemo(() => {
+    let maiorFundo = horas.length * ALTURA_HORA_PX;
+    for (const mapaDia of layoutPorDia.values()) {
+      for (const bloco of mapaDia.values()) {
+        const fundo = bloco.topPx + bloco.heightPx + 8;
+        if (fundo > maiorFundo) maiorFundo = fundo;
+      }
+    }
+    return maiorFundo;
+  }, [horas.length, layoutPorDia]);
   const linhaAgoraTop =
     minutosAgora >= horaInicio * 60 && minutosAgora <= horaFim * 60
       ? ((minutosAgora - horaInicio * 60) / 60) * ALTURA_HORA_PX
@@ -690,6 +775,14 @@ export function SecaoCalendario({
               >
                 {intervalo.dias.map((dia) => {
                   const itensDia = porDia.get(dia.data) ?? [];
+                  const substituidosDia = obterIdsCanceladosSubstituidos(
+                    itensDia.map((i) => ({
+                      id: i.id,
+                      minutosInicio: i.minutosInicio,
+                      duracaoMinutos: i.duracao_minutos,
+                      status: i.status,
+                    })),
+                  );
                   const ehHoje = dia.data === hoje;
                   const selecionado = dia.data === diaSelecionado;
                   const visiveis = itensDia.slice(0, MAX_ITENS_CELULA_MES);
@@ -746,12 +839,15 @@ export function SecaoCalendario({
                         <div className="mt-1 hidden w-full flex-col gap-0.5 @[480px]:flex">
                           {visiveis.map((item) => {
                             const cancelado = item.status === 'cancelado';
+                            const substituido = cancelado && substituidosDia.has(item.id);
                             return (
                               <span
                                 key={item.id}
                                 className={`block truncate rounded-md border px-1.5 py-0.5 text-[11px] leading-tight font-medium ${
                                   ESTILO_EVENTO[item.status]
-                                } ${cancelado ? 'line-through' : ''}`}
+                                } ${cancelado ? 'line-through' : ''} ${
+                                  substituido ? 'border-dashed opacity-65' : ''
+                                }`}
                               >
                                 <span className="font-mono tabular-nums">{item.horaBRT}</span>{' '}
                                 {item.servico_nome}
@@ -853,14 +949,16 @@ export function SecaoCalendario({
                       )}
 
                       {(porDia.get(diaSelecionado) ?? []).map((item) => {
-                        const top = ((item.minutosInicio - horaInicio * 60) / 60) * ALTURA_HORA_PX;
-                        const height = Math.max(
-                          32,
-                          (item.duracao_minutos / 60) * ALTURA_HORA_PX - 2,
-                        );
-                        const pos = colunasPorDia.get(diaSelecionado)?.get(item.id);
-                        const totalCols = pos?.totalColunas ?? 1;
-                        const col = pos?.coluna ?? 0;
+                        const layout = layoutPorDia.get(diaSelecionado)?.get(item.id);
+                        const top =
+                          layout?.topPx ??
+                          ((item.minutosInicio - horaInicio * 60) / 60) * ALTURA_HORA_PX;
+                        const height =
+                          layout?.heightPx ??
+                          Math.max(32, (item.duracao_minutos / 60) * ALTURA_HORA_PX - 2);
+                        const totalCols = layout?.totalColunas ?? 1;
+                        const col = layout?.coluna ?? 0;
+                        const substituido = layout?.substituido ?? false;
                         const larguraPct = 100 / totalCols;
                         const destacado = agendamentoDestacadoId === item.id;
 
@@ -875,9 +973,9 @@ export function SecaoCalendario({
                               left: `calc(${col * larguraPct}% + 3px)`,
                               width: `calc(${larguraPct}% - 6px)`,
                             }}
-                            className={`foco-visivel absolute z-10 flex cursor-pointer flex-col overflow-hidden rounded-lg border px-2 py-1 text-left transition-shadow ${
-                              ESTILO_EVENTO[item.status]
-                            } ${destacado ? 'ring-2 ring-acento' : ''}`}
+                            className={`foco-visivel absolute flex cursor-pointer flex-col justify-center overflow-hidden rounded-lg border px-2 py-0.5 text-left transition-shadow ${
+                              substituido ? 'z-[8] border-dashed hover:z-30' : 'z-10 hover:z-20'
+                            } ${ESTILO_EVENTO[item.status]} ${destacado ? 'z-30 ring-2 ring-acento' : ''}`}
                           >
                             <div className="flex items-center justify-between gap-1">
                               <span
@@ -958,7 +1056,7 @@ export function SecaoCalendario({
                     {/* Colunas dos 7 dias */}
                     {intervalo.dias.map((dia) => {
                       const itensDia = porDia.get(dia.data) ?? [];
-                      const colunas = colunasPorDia.get(dia.data);
+                      const layoutDia = layoutPorDia.get(dia.data);
                       const selecionado = dia.data === diaSelecionado;
                       const ehHoje = dia.data === hoje;
 
@@ -993,15 +1091,16 @@ export function SecaoCalendario({
                           )}
 
                           {itensDia.map((item) => {
+                            const layout = layoutDia?.get(item.id);
                             const top =
+                              layout?.topPx ??
                               ((item.minutosInicio - horaInicio * 60) / 60) * ALTURA_HORA_PX;
-                            const height = Math.max(
-                              26,
-                              (item.duracao_minutos / 60) * ALTURA_HORA_PX - 2,
-                            );
-                            const pos = colunas?.get(item.id);
-                            const totalCols = pos?.totalColunas ?? 1;
-                            const col = pos?.coluna ?? 0;
+                            const height =
+                              layout?.heightPx ??
+                              Math.max(26, (item.duracao_minutos / 60) * ALTURA_HORA_PX - 2);
+                            const totalCols = layout?.totalColunas ?? 1;
+                            const col = layout?.coluna ?? 0;
+                            const substituido = layout?.substituido ?? false;
                             const larguraPct = 100 / totalCols;
                             const destacado = agendamentoDestacadoId === item.id;
                             const cancelado = item.status === 'cancelado';
@@ -1021,9 +1120,9 @@ export function SecaoCalendario({
                                   left: `calc(${col * larguraPct}% + 2px)`,
                                   width: `calc(${larguraPct}% - 4px)`,
                                 }}
-                                className={`foco-visivel absolute z-10 flex cursor-pointer flex-col overflow-hidden rounded-lg border px-1.5 py-0.5 text-left transition-[box-shadow,transform] duration-150 hover:z-20 hover:shadow-xs ${
-                                  ESTILO_EVENTO[item.status]
-                                } ${destacado ? 'z-20 ring-2 ring-acento' : ''}`}
+                                className={`foco-visivel absolute flex cursor-pointer flex-col justify-center overflow-hidden rounded-lg border px-1.5 py-0.5 text-left transition-[box-shadow,transform] duration-150 hover:shadow-xs ${
+                                  substituido ? 'z-[8] border-dashed hover:z-30' : 'z-10 hover:z-20'
+                                } ${ESTILO_EVENTO[item.status]} ${destacado ? 'z-30 ring-2 ring-acento' : ''}`}
                               >
                                 <span
                                   className={`truncate text-[11px] leading-tight font-semibold ${
