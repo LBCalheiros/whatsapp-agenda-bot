@@ -40,6 +40,7 @@ import {
   conversaExpirou,
   DIAS_BUSCA_HORARIOS,
   Entrada,
+  EstadoConversa,
   PASSO_HORARIOS_MINUTOS,
   enviarBotoesBot as enviarMensagemBotoes,
   enviarListaBot as enviarMensagemLista,
@@ -97,13 +98,32 @@ async function processarMensagemInterna(telefone: string, entrada: Entrada) {
   }
 
   const cliente = await buscarOuCriarClientePorTelefone(telefone);
+  const ehGatilhoLembrete = entrada.tipo === 'botao' && entrada.id.startsWith('lembrete_');
+  const contextoConversa = ehGatilhoLembrete ? null : await buscarOuCriarConversa(telefone);
+  const conversaEncerrada = contextoConversa?.conversa.estado === ESTADO_ENCERRADA;
+  const botaoAtrasado = entrada.tipo === 'botao' && !ehGatilhoLembrete;
+
+  if (conversaEncerrada && botaoAtrasado) {
+    // Cliques atrasados de uma conversa encerrada não devem abrir outro atendimento
+    // nem reexibir o menu. Uma nova mensagem de texto pode iniciar outro fluxo.
+    const conversaBot = await buscarOuCriarConversaBot(cliente.id, false);
+    if (conversaBot) await encerrarConversaBot(conversaBot.id);
+    return;
+  }
+
   const conversaBot = await buscarOuCriarConversaBot(cliente.id);
   await registrarMensagem(conversaBot.id, 'cliente', formatarEntradaCliente(entrada));
 
-  await executarComConversaBot(conversaBot.id, () => processarFluxoBot(telefone, entrada));
+  await executarComConversaBot(conversaBot.id, () =>
+    processarFluxoBot(telefone, entrada, contextoConversa),
+  );
 }
 
-async function processarFluxoBot(telefone: string, entrada: Entrada) {
+async function processarFluxoBot(
+  telefone: string,
+  entrada: Entrada,
+  contextoConversa: { conversa: EstadoConversa; novaConversa: boolean } | null,
+) {
   if (entrada.tipo === 'botao' && entrada.id.startsWith('lembrete_confirmar_')) {
     await processarGatilhoLembrete(
       telefone,
@@ -140,7 +160,9 @@ async function processarFluxoBot(telefone: string, entrada: Entrada) {
     return;
   }
 
-  const { conversa, novaConversa } = await buscarOuCriarConversa(telefone);
+  const { conversa, novaConversa } = contextoConversa ?? (await buscarOuCriarConversa(telefone));
+
+  if (conversa.estado === ESTADO_ENCERRADA && entrada.tipo === 'botao') return;
 
   const cliqueVoltar = entrada.tipo === 'botao' && entrada.id === 'voltar_menu';
   const expirou = conversaExpirou(conversa);
@@ -555,7 +577,7 @@ async function exibirHorariosDaData(
     servicoId,
     duracaoMinutos,
     data: opcoes.data,
-    deslocamento: opcoes.deslocamento,
+    deslocamento: opcoes.deslocamento + opcoes.horarios.length,
     deslocamentoDatas,
   });
 }
@@ -572,7 +594,7 @@ async function processarEscolhaHorario(
       contexto?.servicoId as number,
       contexto?.duracaoMinutos as number,
       dataAtual,
-      Number(contexto?.deslocamento ?? 0) + MAX_HORARIOS_EXIBIDOS,
+      Number(contexto?.deslocamento ?? 0),
     );
     return;
   }
@@ -1102,7 +1124,7 @@ async function exibirHorariosRemarcarDaData(
     servicoId,
     duracaoMinutos,
     data: opcoes.data,
-    deslocamento: opcoes.deslocamento,
+    deslocamento: opcoes.deslocamento + opcoes.horarios.length,
     deslocamentoDatas,
   });
 }
@@ -1120,7 +1142,7 @@ async function processarEscolhaHorarioRemarcar(
       contexto?.servicoId as number,
       contexto?.duracaoMinutos as number,
       dataAtual,
-      Number(contexto?.deslocamento ?? 0) + MAX_HORARIOS_EXIBIDOS,
+      Number(contexto?.deslocamento ?? 0),
     );
     return;
   }
