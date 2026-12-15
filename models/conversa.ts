@@ -259,7 +259,7 @@ async function processarMenu(
         try {
           await enviarMensagemTexto(
             telefone,
-            'Ok, um atendente vai falar com você em breve. Pode mandar sua mensagem por aqui.',
+            'Ok, um atendente vai falar com você em breve. Em que posso te ajudar?',
           );
         } catch (error) {
           logger.error(

@@ -68,6 +68,7 @@ export default function AtendimentosPage() {
   const [editandoNome, setEditandoNome] = useState(false);
   const [nomeRascunho, setNomeRascunho] = useState('');
   const [salvandoNome, setSalvandoNome] = useState(false);
+  const [excluindo, setExcluindo] = useState(false);
   const containerMensagensRef = useRef<HTMLDivElement | null>(null);
 
   const listaEstado = useApiPolling<Atendimento[]>('/api/atendimentos', INTERVALO_LISTA_MS);
@@ -138,6 +139,25 @@ export default function AtendimentosPage() {
       await apiFetch(`/api/atendimentos/${selecionadoId}/encerrar`, { method: 'POST' });
     } catch (error) {
       setErroAcao(error instanceof ApiError ? error.message : 'Erro inesperado');
+    }
+  }
+
+  async function excluir() {
+    if (!selecionado) return;
+    const confirmado = confirm(
+      `Excluir definitivamente o atendimento de ${selecionado.cliente_nome ?? selecionado.cliente_telefone} e todas as mensagens dele?\n\nEssa ação não pode ser desfeita.`,
+    );
+    if (!confirmado) return;
+
+    setErroAcao(null);
+    setExcluindo(true);
+    try {
+      await apiFetch(`/api/atendimentos/${selecionado.id}`, { method: 'DELETE' });
+      setSelecionadoId(null);
+    } catch (error) {
+      setErroAcao(error instanceof ApiError ? error.message : 'Erro inesperado');
+    } finally {
+      setExcluindo(false);
     }
   }
 
@@ -441,8 +461,16 @@ export default function AtendimentosPage() {
             )}
 
             {selecionado.status === 'encerrado' && (
-              <div className="border-t border-borda pt-3 text-center text-xs text-tinta-suave">
-                Atendimento encerrado.
+              <div className="flex flex-col items-center justify-between gap-2.5 border-t border-borda pt-3 sm:flex-row">
+                <p className="text-xs text-tinta-suave">Atendimento encerrado.</p>
+                <Button
+                  variante="perigo"
+                  onClick={excluir}
+                  disabled={excluindo}
+                  className="w-full shrink-0 sm:w-auto"
+                >
+                  {excluindo ? 'Excluindo…' : 'Excluir atendimento'}
+                </Button>
               </div>
             )}
           </Card>

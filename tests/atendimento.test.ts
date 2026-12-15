@@ -11,6 +11,7 @@ import {
   buscarOuCriarConversaBot,
   encerrarAtendimento,
   encerrarConversaBot,
+  excluirAtendimentoEncerrado,
   iniciarAtendimento,
   listarAtendimentos,
   listarMensagens,
@@ -115,6 +116,46 @@ describe('models/atendimento (integração)', () => {
     });
     await expect(encerrarAtendimento(atendimento.id)).rejects.toMatchObject({
       message: expect.stringContaining('já está encerrado'),
+    });
+  });
+
+  it('exclui atendimento encerrado (recente ou com mais de 30 dias) com suas mensagens e recusa os abertos', async () => {
+    // recente
+    const recente = await iniciarAtendimento(clienteId);
+    await registrarMensagem(recente.id, 'cliente', 'mensagem recente');
+
+    // atendimento aberto não pode ser excluído
+    await expect(excluirAtendimentoEncerrado(recente.id)).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining('encerrados'),
+    });
+    expect((await buscarAtendimentoPorId(recente.id)).status).toBe('aguardando_humano');
+
+    await encerrarAtendimento(recente.id);
+    await expect(excluirAtendimentoEncerrado(recente.id)).resolves.toEqual({ id: recente.id });
+    await expect(buscarAtendimentoPorId(recente.id)).rejects.toMatchObject({ statusCode: 404 });
+    const { rows: msgsRecente } = await pool.query(
+      `SELECT id FROM mensagens_atendimento WHERE conversa_atendimento_id = $1`,
+      [recente.id],
+    );
+    expect(msgsRecente).toHaveLength(0);
+
+    // antigo (> 30 dias)
+    const antigo = await iniciarAtendimento(clienteId);
+    await registrarMensagem(antigo.id, 'cliente', 'mensagem antiga');
+    await encerrarAtendimento(antigo.id);
+    await pool.query(
+      `UPDATE conversas_atendimento
+       SET criado_em = now() - interval '45 days', atualizado_em = now() - interval '45 days'
+       WHERE id = $1`,
+      [antigo.id],
+    );
+    await expect(excluirAtendimentoEncerrado(antigo.id)).resolves.toEqual({ id: antigo.id });
+    await expect(buscarAtendimentoPorId(antigo.id)).rejects.toMatchObject({ statusCode: 404 });
+
+    // inexistente / já excluído
+    await expect(excluirAtendimentoEncerrado(antigo.id)).rejects.toMatchObject({
+      statusCode: 404,
     });
   });
 
