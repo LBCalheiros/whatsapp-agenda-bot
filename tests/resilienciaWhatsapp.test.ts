@@ -1,6 +1,7 @@
 jest.mock('@/infra/whatsapp', () => ({
   enviarMensagemTexto: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-txt' }] }),
   enviarMensagemBotoes: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-btn' }] }),
+  enviarMensagemLista: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-list' }] }),
   enviarMensagemTemplate: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-tpl-simples' }] }),
   enviarMensagemTemplateComBotoes: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-tpl' }] }),
 }));
@@ -21,6 +22,7 @@ import { inicioDoDiaBRT } from '@/infra/data';
 import {
   enviarMensagemTexto,
   enviarMensagemBotoes,
+  enviarMensagemLista,
   enviarMensagemTemplateComBotoes,
 } from '@/infra/whatsapp';
 import * as idempotencia from '@/infra/idempotenciaWebhook';
@@ -37,6 +39,7 @@ import { POST as postMensagemAtendimento } from '@/app/api/atendimentos/[id]/men
 
 const mockEnviarTexto = enviarMensagemTexto as jest.Mock;
 const mockEnviarBotoes = enviarMensagemBotoes as jest.Mock;
+const mockEnviarLista = enviarMensagemLista as jest.Mock;
 const mockEnviarTemplate = enviarMensagemTemplateComBotoes as jest.Mock;
 
 describe('Resiliência e testes adversariais (duplicidade, falhas parciais e concorrência)', () => {
@@ -137,6 +140,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
 
     mockEnviarTexto.mockReset().mockResolvedValue({ messages: [{ id: 'mock-txt' }] });
     mockEnviarBotoes.mockReset().mockResolvedValue({ messages: [{ id: 'mock-btn' }] });
+    mockEnviarLista.mockReset().mockResolvedValue({ messages: [{ id: 'mock-list' }] });
     mockEnviarTemplate.mockReset().mockResolvedValue({ messages: [{ id: 'mock-tpl' }] });
 
     await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profissionalId]);
@@ -257,10 +261,11 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     const res2 = await postWebhook(criarWebhookPost(payload));
     expect(res2.status).toBe(200);
 
-    // m1 foi ignorada; m2 (serviços) + m3 (horários) = 2 chamadas de enviarMensagemBotoes
-    expect(mockEnviarBotoes).toHaveBeenCalledTimes(2);
+    // m1 foi ignorada; m2 usa botões e m3 envia a lista de horários.
+    expect(mockEnviarBotoes).toHaveBeenCalledTimes(1);
+    expect(mockEnviarLista).toHaveBeenCalledTimes(1);
     expect(mockEnviarBotoes.mock.calls[0][0].corpo).toContain('Qual serviço');
-    expect(mockEnviarBotoes.mock.calls[1][0].corpo).toContain('Escolha um horário');
+    expect(mockEnviarLista.mock.calls[0][0].corpo).toContain('Escolha um horário');
   });
 
   it('falha dupla (processarMensagem + liberarMensagem falham): retorna 500 sem crash e lease expirado recupera', async () => {
@@ -473,8 +478,10 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: 'menu_agendar' });
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: `servico_${servicoId}` });
 
-    const chamadaHorarios = mockEnviarBotoes.mock.calls.at(-1)?.[0];
-    const slotId = chamadaHorarios.botoes.find((b: { id: string }) => b.id.startsWith('slot_')).id;
+    const chamadaHorarios = mockEnviarLista.mock.calls.at(-1)?.[0];
+    const slotId = chamadaHorarios.secoes[0].linhas.find((linha: { id: string }) =>
+      linha.id.startsWith('slot_'),
+    ).id;
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: slotId });
 
     // Agora simula webhook recebendo o clique em confirmar_agendamento:
