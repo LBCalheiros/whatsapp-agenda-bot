@@ -142,11 +142,7 @@ async function processarFluxoBot(telefone: string, entrada: Entrada) {
 
   if (precisaResetar) {
     await atualizarEstado(telefone, 'menu');
-    const saudacao = novaConversa
-      ? await saudacaoInicial()
-      : expirou
-        ? 'Faz um tempo que você não responde, vamos recomeçar. '
-        : '';
+    const saudacao = novaConversa || expirou ? await saudacaoInicial() : '';
     await enviarMenu(telefone, saudacao);
     return;
   }

@@ -5,7 +5,7 @@ import { comLockDeConversa } from '@/infra/lockConversa';
 import {
   buscarTelefoneClientePorId,
   encerrarAtendimento,
-  resetarEstadoConversaParaMenu,
+  marcarConversaEncerrada,
 } from '@/models/atendimento';
 import { obterConfiguracaoEmpresaSegura } from '@/models/configuracaoEmpresa';
 import { ENCERRAMENTO_PADRAO } from '@/lib/mensagensPadrao';
@@ -26,7 +26,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 
     if (telefone) {
       await comLockDeConversa(telefone, async () => {
-        await resetarEstadoConversaParaMenu(telefone);
+        await marcarConversaEncerrada(telefone);
       });
       const { mensagem_encerramento } = await obterConfiguracaoEmpresaSegura();
       try {
