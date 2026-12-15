@@ -347,7 +347,7 @@ async function buscarDatasDisponiveis(
 ): Promise<string[]> {
   const hoje = formatarDataYYYYMMDD(new Date());
   const inicio = dataInicial && dataInicial > hoje ? dataInicial : hoje;
-  const ultimoDia = somarDias(hoje, DIAS_BUSCA_HORARIOS - 1);
+  const ultimoDia = somarDias(inicio, DIAS_BUSCA_HORARIOS - 1);
   const datas: string[] = [];
   for (let dia = inicio; dia <= ultimoDia; dia = somarDias(dia, 1)) {
     const horarios = await buscarHorariosDoDia(
@@ -384,10 +384,9 @@ function formatarDiaMes(data: string): string {
 }
 
 function formatarDataLista(data: string): string {
-  const diaSemana = criarDataBRT(data)
-    .toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'short' })
-    .replace('.', '');
-  return truncarTituloBotao(`${diaSemana} ${formatarDiaMes(data)}`);
+  const diasSemana = ['dom', 'seg', 'ter', 'quar', 'qui', 'sex', 'sab'];
+  const diaSemana = diasSemana[criarDataBRT(data).getUTCDay()];
+  return truncarTituloBotao(`${formatarDiaMes(data)} (${diaSemana})`);
 }
 
 async function iniciarFluxoAgendamento(telefone: string) {
@@ -460,30 +459,21 @@ async function exibirHorariosDisponiveis(
   duracaoMinutos: number,
   deslocamentoDatas = 0,
 ) {
-  const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, null);
-  if (datas.length === 0) {
-    await enviarMensagemBotoes({
-      telefone,
-      corpo: `Não há horários disponíveis nos próximos ${DIAS_BUSCA_HORARIOS} dias.`,
-      botoes: BOTAO_ATENDENTE_E_VOLTAR,
-    });
-    await atualizarEstado(telefone, 'menu');
-    return;
-  }
-
-  const exibidas = datas.slice(deslocamentoDatas, deslocamentoDatas + MAX_DATAS_EXIBIDAS);
+  const dataInicial = somarDias(formatarDataYYYYMMDD(new Date()), deslocamentoDatas);
+  const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, dataInicial);
   await enviarMensagemLista({
     telefone,
-    corpo: 'Escolha uma data disponível:',
+    corpo:
+      datas.length > 0
+        ? 'Escolha uma data disponível:'
+        : `Não há horários disponíveis nesta semana. Avance para consultar os próximos ${DIAS_BUSCA_HORARIOS} dias:`,
     tituloBotao: 'Ver datas',
     secoes: [
       {
         titulo: 'Datas disponíveis',
         linhas: [
-          ...exibidas.map((data) => ({ id: `data_${data}`, titulo: formatarDataLista(data) })),
-          ...(deslocamentoDatas + exibidas.length < datas.length
-            ? [{ id: 'proxima_pagina_datas', titulo: 'Próximo' }]
-            : []),
+          ...datas.map((data) => ({ id: `data_${data}`, titulo: formatarDataLista(data) })),
+          { id: 'proxima_pagina_datas', titulo: 'Próximo' },
         ],
       },
     ],
@@ -507,7 +497,7 @@ async function processarEscolhaData(
       telefone,
       servicoId,
       duracaoMinutos,
-      Number(contexto?.deslocamentoDatas ?? 0) + MAX_DATAS_EXIBIDAS,
+      Number(contexto?.deslocamentoDatas ?? 0) + DIAS_BUSCA_HORARIOS,
     );
     return;
   }
@@ -516,20 +506,15 @@ async function processarEscolhaData(
     return;
   }
   const data = dataValidaDoContexto(entrada.id.slice('data_'.length));
-  const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, null);
+  const deslocamentoDatas = Number(contexto?.deslocamentoDatas ?? 0);
+  const dataInicial = somarDias(formatarDataYYYYMMDD(new Date()), deslocamentoDatas);
+  const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, dataInicial);
   if (!data || !datas.includes(data)) {
     await enviarMensagemTexto(telefone, 'Essa data não está mais disponível.');
-    await exibirHorariosDisponiveis(telefone, servicoId, duracaoMinutos);
+    await exibirHorariosDisponiveis(telefone, servicoId, duracaoMinutos, deslocamentoDatas);
     return;
   }
-  await exibirHorariosDaData(
-    telefone,
-    servicoId,
-    duracaoMinutos,
-    data,
-    0,
-    Number(contexto?.deslocamentoDatas ?? 0),
-  );
+  await exibirHorariosDaData(telefone, servicoId, duracaoMinutos, data, 0, deslocamentoDatas);
 }
 
 async function exibirHorariosDaData(

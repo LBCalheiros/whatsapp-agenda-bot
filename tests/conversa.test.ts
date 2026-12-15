@@ -287,6 +287,42 @@ describe('models/conversa (integração)', () => {
     }
   });
 
+  it('mantém a seleção de datas em janelas de 7 dias com opção de avançar', async () => {
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+
+    const primeiraPagina = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+      id: string;
+      titulo: string;
+    }[];
+    const datasPrimeiraPagina = primeiraPagina.filter((botao) => botao.id.startsWith('data_'));
+    expect(datasPrimeiraPagina.length).toBeGreaterThan(0);
+    expect(datasPrimeiraPagina.length).toBeLessThanOrEqual(7);
+    const abreviacoesDias = ['dom', 'seg', 'ter', 'quar', 'qui', 'sex', 'sab'];
+    const dataNumerica = datasPrimeiraPagina[0].id.slice('data_'.length);
+    const diaSemana = abreviacoesDias[new Date(`${dataNumerica}T00:00:00Z`).getUTCDay()];
+    expect(datasPrimeiraPagina[0].titulo).toBe(
+      `${dataNumerica.slice(8, 10)}/${dataNumerica.slice(5, 7)} (${diaSemana})`,
+    );
+    expect(primeiraPagina.at(-1)).toMatchObject({
+      id: 'proxima_pagina_datas',
+      titulo: 'Próximo',
+    });
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'proxima_pagina_datas' });
+
+    const segundaPagina = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+      id: string;
+      titulo: string;
+    }[];
+    const datasSegundaPagina = segundaPagina.filter((botao) => botao.id.startsWith('data_'));
+    expect(datasSegundaPagina.length).toBeGreaterThan(0);
+    expect(datasSegundaPagina[0].id).not.toBe(datasPrimeiraPagina[0].id);
+    expect(segundaPagina.some((botao) => botao.id === 'proxima_pagina_datas')).toBe(true);
+  });
+
   it('ao sofrer conflito na confirmação, informa o cliente e reexibe horários disponíveis', async () => {
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
