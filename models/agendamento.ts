@@ -49,8 +49,9 @@ export async function criarAgendamento(input: {
   profissionalId: number;
   servicoId: number;
   dataHora: Date;
+  passoMinutos?: number;
 }) {
-  const { clienteId, profissionalId, servicoId, dataHora } = input;
+  const { clienteId, profissionalId, servicoId, dataHora, passoMinutos } = input;
 
   return comLockDeProfissional(profissionalId, async () => {
     const profissional = await buscarProfissionalPorId(profissionalId);
@@ -89,7 +90,13 @@ export async function criarAgendamento(input: {
     const duracaoMinutos = servicos[0].duracao_minutos;
     const preco = servicos[0].preco;
 
-    await validarHorarioDisponivel(profissionalId, dataHora, duracaoMinutos);
+    await validarHorarioDisponivel(
+      profissionalId,
+      dataHora,
+      duracaoMinutos,
+      undefined,
+      passoMinutos,
+    );
     await validarConflitoDeHorarioCliente(clienteId, 0, dataHora, duracaoMinutos, true);
 
     try {

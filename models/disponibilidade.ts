@@ -413,6 +413,7 @@ export async function obterProfissionalDisponivel(
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
   profissionalPreferencialId?: number,
+  passoMinutos?: number,
 ): Promise<number> {
   const dataLocal = paraHorarioLocal(dataHora);
   const inicioDiaLocal = new Date(dataLocal);
@@ -454,6 +455,7 @@ export async function obterProfissionalDisponivel(
       dataHora,
       duracaoMinutos,
       agendamentoIdIgnorado,
+      passoMinutos,
     );
     if (horarios.some((h) => h.getTime() === dataHora.getTime())) {
       return profissionalId;
@@ -468,12 +470,14 @@ export async function validarHorarioDisponivel(
   dataHora: Date,
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
+  passoMinutos?: number,
 ) {
   const disponiveis = await consultarHorariosDisponiveis(
     profissionalId,
     dataHora,
     duracaoMinutos,
     agendamentoIdIgnorado,
+    passoMinutos,
   );
 
   const valido = disponiveis.some((d) => d.getTime() === dataHora.getTime());
