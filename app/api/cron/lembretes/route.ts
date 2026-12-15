@@ -13,7 +13,7 @@ import { compararSegredoSeguro } from '@/infra/seguranca';
 import { limparMensagensAntigas } from '@/infra/idempotenciaWebhook';
 import { limparTentativasLoginExpiradas } from '@/infra/rateLimitLogin';
 import { limparTokensRecuperacaoExpirados } from '@/models/recuperacaoSenha';
-import { encerrarConversasBotExpiradas } from '@/models/atendimento';
+import { encerrarAtendimentosExpirados, encerrarConversasBotExpiradas } from '@/models/atendimento';
 import {
   AgendamentoElegivelLembrete,
   buscarAgendamentoParaLembrete,
@@ -134,6 +134,7 @@ export async function GET(request: Request) {
     await limparTentativasLoginExpiradas();
     await limparTokensRecuperacaoExpirados();
     await encerrarConversasBotExpiradas();
+    await encerrarAtendimentosExpirados();
   } catch (error) {
     logger.error({ error }, 'Falha ao limpar registros expirados de autenticação e bot');
   }

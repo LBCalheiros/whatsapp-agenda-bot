@@ -10,6 +10,7 @@ import {
   buscarAtendimentoPorId,
   buscarOuCriarConversaBot,
   encerrarAtendimento,
+  encerrarAtendimentosExpirados,
   encerrarConversaBot,
   excluirAtendimentoEncerrado,
   iniciarAtendimento,
@@ -346,14 +347,14 @@ describe('models/atendimento (integração)', () => {
       const atual = await buscarAtendimentoPorId(bot.id);
       expect(atual.status).toBe('humano_ativo');
 
-      // Expiração automática NÃO encerra atendimento humano_ativo mesmo após 60 min
+      // Expiração automática encerra atendimento humano_ativo após 10 min sem mensagens
       await pool.query(
-        `UPDATE conversas_atendimento SET atualizado_em = now() - interval '60 minutes' WHERE id = $1`,
+        `UPDATE conversas_atendimento SET atualizado_em = now() - interval '11 minutes' WHERE id = $1`,
         [bot.id],
       );
       await listarAtendimentos();
       const aposListar = await buscarAtendimentoPorId(bot.id);
-      expect(aposListar.status).toBe('humano_ativo');
+      expect(aposListar.status).toBe('encerrado');
     } finally {
       await pool.query(`DELETE FROM conversas_atendimento WHERE cliente_id = $1`, [clienteId]);
       await pool.query(`DELETE FROM usuarios_admin WHERE id = $1`, [outroFunc.id]);
@@ -383,5 +384,51 @@ describe('models/atendimento (integração)', () => {
 
     const bot1Depois = await buscarAtendimentoPorId(bot1.id);
     expect(bot1Depois.status).toBe('encerrado');
+  });
+
+  it('encerra atendimento humano após 10 min sem mensagem e reinicia contagem quando cliente ou atendente envia mensagem', async () => {
+    const atendimento = await iniciarAtendimento(clienteId);
+    await assumirAtendimento(atendimento.id, funcionarioId);
+    await pool.query(
+      `INSERT INTO conversas (telefone, estado)
+       VALUES ($1, 'aguardando_atendente')
+       ON CONFLICT (telefone) DO UPDATE SET estado = 'aguardando_atendente'`,
+      [TELEFONE_CLIENTE],
+    );
+
+    // 9 min sem mensagens -> continua aberto
+    await pool.query(
+      `UPDATE conversas_atendimento SET atualizado_em = now() - interval '9 minutes' WHERE id = $1`,
+      [atendimento.id],
+    );
+    expect(await encerrarAtendimentosExpirados()).toBe(0);
+    expect((await buscarAtendimentoPorId(atendimento.id)).status).toBe('humano_ativo');
+
+    // Mensagem do atendente interrompe a contagem (renova atualizado_em)
+    await registrarMensagem(atendimento.id, 'funcionario', 'Olá, já vou te responder!');
+    expect(await encerrarAtendimentosExpirados()).toBe(0);
+    expect((await buscarAtendimentoAbertoPorTelefone(TELEFONE_CLIENTE))?.id).toBe(atendimento.id);
+
+    // Mensagem do cliente também interrompe a contagem
+    await pool.query(
+      `UPDATE conversas_atendimento SET atualizado_em = now() - interval '9 minutes' WHERE id = $1`,
+      [atendimento.id],
+    );
+    await registrarMensagem(atendimento.id, 'cliente', 'Tudo bem, aguardo');
+    expect(await encerrarAtendimentosExpirados()).toBe(0);
+    expect((await buscarAtendimentoPorId(atendimento.id)).status).toBe('humano_ativo');
+
+    // 11 min sem nenhuma mensagem -> encerra automaticamente e libera conversa do bot
+    await pool.query(
+      `UPDATE conversas_atendimento SET atualizado_em = now() - interval '11 minutes' WHERE id = $1`,
+      [atendimento.id],
+    );
+    expect(await buscarAtendimentoAbertoPorTelefone(TELEFONE_CLIENTE)).toBeNull();
+    expect((await buscarAtendimentoPorId(atendimento.id)).status).toBe('encerrado');
+
+    const { rows: conv } = await pool.query(`SELECT estado FROM conversas WHERE telefone = $1`, [
+      TELEFONE_CLIENTE,
+    ]);
+    expect(conv[0].estado).toBe('encerrada');
   });
 });

@@ -8,6 +8,7 @@ export type StatusAtendimento = 'bot_ativo' | 'aguardando_humano' | 'humano_ativ
 export type RemetenteMensagem = 'cliente' | 'funcionario' | 'bot';
 
 export const TIMEOUT_CONVERSA_BOT_MINUTOS = 10;
+export const TIMEOUT_ATENDIMENTO_MINUTOS = 10;
 
 const STATUS_VALIDOS: StatusAtendimento[] = [
   'bot_ativo',
@@ -27,6 +28,42 @@ export async function encerrarConversasBotExpiradas(
     [timeoutMinutos],
   );
   return rowCount ?? 0;
+}
+
+// Encerra atendimentos humanos (aguardando_humano / humano_ativo) sem nenhuma mensagem
+// de cliente ou atendente por `timeoutMinutos` (atualizado_em é renovado a cada mensagem).
+export async function encerrarAtendimentosExpirados(
+  timeoutMinutos = TIMEOUT_ATENDIMENTO_MINUTOS,
+  clienteId?: number,
+): Promise<number> {
+  const { rows: encerrados } = await pool.query<{ id: number; cliente_id: number }>(
+    `UPDATE conversas_atendimento
+     SET status = 'encerrado', atualizado_em = now()
+     WHERE status IN ('aguardando_humano', 'humano_ativo')
+       AND atualizado_em < now() - ($1::int * interval '1 minute')
+       AND ($2::integer IS NULL OR cliente_id = $2)
+     RETURNING id, cliente_id`,
+    [timeoutMinutos, clienteId ?? null],
+  );
+
+  if (encerrados.length > 0) {
+    const clienteIds = [...new Set(encerrados.map((r) => r.cliente_id))];
+    const { rows: clientes } = await pool.query<{ telefone: string }>(
+      `SELECT telefone FROM clientes WHERE id = ANY($1::int[])`,
+      [clienteIds],
+    );
+    const variantes = [...new Set(clientes.flatMap((c) => variantesDoTelefone(c.telefone)))];
+    if (variantes.length > 0) {
+      await pool.query(
+        `UPDATE conversas
+         SET estado = 'encerrada', contexto = NULL, atualizado_em = now()
+         WHERE telefone = ANY($1::text[]) AND estado = 'aguardando_atendente'`,
+        [variantes],
+      );
+    }
+  }
+
+  return encerrados.length;
 }
 
 export async function buscarOuCriarConversaBot(clienteId: number) {
@@ -155,6 +192,7 @@ async function notificarFuncionariosNovoAtendimento(clienteId: number) {
 }
 
 export async function buscarAtendimentoAbertoPorCliente(clienteId: number) {
+  await encerrarAtendimentosExpirados(TIMEOUT_ATENDIMENTO_MINUTOS, clienteId);
   const { rows } = await pool.query(
     `SELECT * FROM conversas_atendimento
      WHERE cliente_id = $1 AND status IN ('aguardando_humano', 'humano_ativo')
@@ -166,6 +204,14 @@ export async function buscarAtendimentoAbertoPorCliente(clienteId: number) {
 
 export async function buscarAtendimentoAbertoPorTelefone(telefone: string) {
   const variantes = variantesDoTelefone(telefone);
+  const { rows: clientes } = await pool.query<{ id: number }>(
+    `SELECT id FROM clientes WHERE telefone = ANY($1::text[])`,
+    [variantes],
+  );
+  for (const cliente of clientes) {
+    await encerrarAtendimentosExpirados(TIMEOUT_ATENDIMENTO_MINUTOS, cliente.id);
+  }
+
   const { rows } = await pool.query(
     `SELECT ca.* FROM conversas_atendimento ca
      JOIN clientes c ON c.id = ca.cliente_id
@@ -180,6 +226,7 @@ export async function listarAtendimentos(
   filtros: { status?: string; limite?: number; offset?: number } = {},
 ) {
   await encerrarConversasBotExpiradas();
+  await encerrarAtendimentosExpirados();
 
   const condicoes: string[] = [];
   const valores: unknown[] = [];
