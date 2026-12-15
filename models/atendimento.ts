@@ -374,11 +374,11 @@ export async function buscarTelefoneClientePorId(clienteId: number): Promise<str
   return rows[0]?.telefone ?? null;
 }
 
-export async function resetarEstadoConversaParaMenu(telefone: string): Promise<void> {
+export async function marcarConversaEncerrada(telefone: string): Promise<void> {
   const variantes = variantesDoTelefone(telefone);
   await pool.query(
     `UPDATE conversas
-     SET estado = 'menu', contexto = NULL, atualizado_em = now()
+     SET estado = 'encerrada', contexto = NULL, atualizado_em = now()
      WHERE telefone = ANY($1::text[])`,
     [variantes],
   );

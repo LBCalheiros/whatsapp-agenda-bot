@@ -7,7 +7,7 @@ import { pool } from '@/infra/database';
 import { AppError } from '@/infra/errors';
 import { enviarMensagemBotoes, enviarMensagemTexto } from '@/infra/whatsapp';
 import { processarMensagem } from '@/models/conversa';
-import { encerrarAtendimento } from '@/models/atendimento';
+import { encerrarAtendimento, marcarConversaEncerrada } from '@/models/atendimento';
 import { atualizarConfiguracaoEmpresa } from '@/models/configuracaoEmpresa';
 
 const mockEnviarTexto = enviarMensagemTexto as jest.Mock;
@@ -93,6 +93,13 @@ describe('models/conversa (integração)', () => {
     mockEnviarTexto.mockClear();
     mockEnviarBotoes.mockClear();
     await limparEstadoTelefones();
+    if (configOriginal) {
+      await atualizarConfiguracaoEmpresa({
+        mensagem_inicial: configOriginal.mensagem_inicial as string | null,
+        mensagem_confirmacao: configOriginal.mensagem_confirmacao as string | null,
+        mensagem_encerramento: configOriginal.mensagem_encerramento as string | null,
+      });
+    }
   });
 
   afterAll(async () => {
@@ -188,6 +195,7 @@ describe('models/conversa (integração)', () => {
       TELEFONE,
       expect.stringContaining('Chegue 10 min antes.'),
     );
+    expect(mockEnviarTexto).toHaveBeenCalledTimes(1);
     // conversa encerrada e suspensa: nada de menu nem novo fluxo na mesma resposta
     expect(mockEnviarBotoes).not.toHaveBeenCalled();
     const { rows: estadoConversa } = await pool.query(
@@ -704,6 +712,7 @@ describe('models/conversa (integração)', () => {
   });
 
   it('expira estado temporal após 10 minutos, mas não expira estado menu', async () => {
+    await atualizarConfiguracaoEmpresa({ mensagem_inicial: 'Vamos recomeçar!' });
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
 
@@ -717,7 +726,7 @@ describe('models/conversa (integração)', () => {
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
       expect.objectContaining({
-        corpo: expect.stringContaining('Faz um tempo que você não responde'),
+        corpo: 'Vamos recomeçar!\n\nO que você deseja fazer?',
       }),
     );
 
@@ -734,6 +743,7 @@ describe('models/conversa (integração)', () => {
   });
 
   it('desvia mensagens para atendimento humano enquanto ticket estiver aberto e retoma bot após encerrar', async () => {
+    await atualizarConfiguracaoEmpresa({ mensagem_inicial: 'Olá novamente, cliente!' });
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     mockEnviarTexto.mockClear();
     mockEnviarBotoes.mockClear();
@@ -784,9 +794,12 @@ describe('models/conversa (integração)', () => {
 
     // após encerrar o atendimento, o bot volta a responder o cliente
     await encerrarAtendimento(atendimentoId);
+    await marcarConversaEncerrada(TELEFONE);
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi de novo' });
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
-      expect.objectContaining({ corpo: 'O que você deseja fazer?' }),
+      expect.objectContaining({
+        corpo: 'Olá novamente, cliente!\n\nO que você deseja fazer?',
+      }),
     );
   });
 
