@@ -101,6 +101,61 @@ export type PosicaoBlocoSemana = {
   totalColunas: number;
 };
 
+export type BlocoSemanaEntrada = {
+  id: number;
+  minutosInicio: number;
+  duracaoMinutos: number;
+  cancelado: boolean;
+};
+
+export type LayoutBlocoSemana = {
+  id: number;
+  topPx: number;
+  heightPx: number;
+  coluna: number;
+  totalColunas: number;
+  substituido: boolean;
+};
+
+export function ordenarItensCalendarioDia<
+  T extends { minutosInicio: number; status: StatusAgendamentoCalendario; id: number },
+>(itens: T[]): T[] {
+  return [...itens].sort((a, b) => {
+    if (a.minutosInicio !== b.minutosInicio) return a.minutosInicio - b.minutosInicio;
+    const aCancelado = a.status === 'cancelado' ? 0 : 1;
+    const bCancelado = b.status === 'cancelado' ? 0 : 1;
+    if (aCancelado !== bCancelado) return aCancelado - bCancelado;
+    return a.id - b.id;
+  });
+}
+
+export function obterIdsCanceladosSubstituidos(
+  itensDia: {
+    id: number;
+    minutosInicio: number;
+    duracaoMinutos: number;
+    status: StatusAgendamentoCalendario;
+  }[],
+): Set<number> {
+  const ativos = itensDia.filter((item) => item.status !== 'cancelado');
+  const substituidos = new Set<number>();
+
+  for (const item of itensDia) {
+    if (item.status !== 'cancelado') continue;
+    const foiSubstituido = ativos.some(
+      (a) =>
+        a.minutosInicio === item.minutosInicio ||
+        (a.minutosInicio <= item.minutosInicio &&
+          a.minutosInicio + Math.max(a.duracaoMinutos, 20) > item.minutosInicio),
+    );
+    if (foiSubstituido) {
+      substituidos.add(item.id);
+    }
+  }
+
+  return substituidos;
+}
+
 function parsearYYYYMMDD(dataStr: string): { ano: number; mes: number; dia: number } {
   const [ano, mes, dia] = dataStr.split('-').map(Number);
   return { ano, mes, dia };
@@ -351,6 +406,129 @@ export function calcularColunasDia(blocos: BlocoPosicionavel[]): Map<number, Pos
 
   if (grupoAtual.length > 0) {
     processarGrupo(grupoAtual);
+  }
+
+  return resultado;
+}
+
+const ALTURA_CANCELADO_SUBSTITUIDO_PX = 22;
+const ESPACO_EMPILHADO_PX = 2;
+
+// Posiciona blocos na grade horária semanal em ordem cronológica:
+// quando um agendamento substitui um cancelamento no mesmo horário, o(s) cancelado(s)
+// aparecem em faixas compactas logo acima e o agendamento substituto fica logo abaixo,
+// sem comprimir a largura.
+export function calcularLayoutBlocosSemana(
+  blocos: BlocoSemanaEntrada[],
+  opcoes: { horaInicio: number; alturaHoraPx: number; alturaMinimaPx?: number },
+): Map<number, LayoutBlocoSemana> {
+  const { horaInicio, alturaHoraPx, alturaMinimaPx = 26 } = opcoes;
+  const resultado = new Map<number, LayoutBlocoSemana>();
+  if (blocos.length === 0) return resultado;
+
+  const naoCancelados = blocos.filter((b) => !b.cancelado);
+  const cancelados = blocos
+    .filter((b) => b.cancelado)
+    .sort((a, b) =>
+      a.minutosInicio !== b.minutosInicio ? a.minutosInicio - b.minutosInicio : a.id - b.id,
+    );
+
+  const colunasAtivos = calcularColunasDia(naoCancelados);
+  const deslocamentoTopoAtivo = new Map<number, number>();
+  const fundoPorHorarioLivre = new Map<number, number>();
+  const fundoCanceladosPorGrupo = new Map<string, number>();
+
+  // 1) Posiciona cancelamentos primeiro: se houver substituto no mesmo horário,
+  // ocupa faixa compacta no topo do horário e empurra o substituto logo abaixo.
+  for (const bloco of cancelados) {
+    const topNatural = ((bloco.minutosInicio - horaInicio * 60) / 60) * alturaHoraPx;
+    const heightNatural = Math.max(alturaMinimaPx, (bloco.duracaoMinutos / 60) * alturaHoraPx - 2);
+
+    const mesmosHorarios = naoCancelados.filter((a) => a.minutosInicio === bloco.minutosInicio);
+    const sobrepostos =
+      mesmosHorarios.length > 0
+        ? mesmosHorarios
+        : naoCancelados.filter(
+            (a) =>
+              a.minutosInicio <= bloco.minutosInicio &&
+              a.minutosInicio + Math.max(a.duracaoMinutos, 20) > bloco.minutosInicio,
+          );
+
+    if (sobrepostos.length > 0) {
+      const ancoraUnica = sobrepostos.length === 1 ? sobrepostos[0] : null;
+      const posAncora = ancoraUnica ? colunasAtivos.get(ancoraUnica.id) : undefined;
+      const coluna = posAncora?.coluna ?? 0;
+      const totalColunas = posAncora?.totalColunas ?? 1;
+      const chaveGrupo = `${bloco.minutosInicio}:${coluna}:${totalColunas}`;
+
+      const topPx = fundoCanceladosPorGrupo.has(chaveGrupo)
+        ? fundoCanceladosPorGrupo.get(chaveGrupo)! + ESPACO_EMPILHADO_PX
+        : topNatural;
+      const heightPx = ALTURA_CANCELADO_SUBSTITUIDO_PX;
+      const fundo = topPx + heightPx;
+      fundoCanceladosPorGrupo.set(chaveGrupo, fundo);
+
+      resultado.set(bloco.id, {
+        id: bloco.id,
+        topPx,
+        heightPx,
+        coluna,
+        totalColunas,
+        substituido: true,
+      });
+
+      // Empurra os agendamentos do mesmo horário para logo abaixo da faixa de cancelamento
+      for (const ativo of mesmosHorarios) {
+        const atual = deslocamentoTopoAtivo.get(ativo.id) ?? 0;
+        const novoTopo = fundo + ESPACO_EMPILHADO_PX;
+        if (novoTopo > atual) {
+          deslocamentoTopoAtivo.set(ativo.id, novoTopo);
+        }
+      }
+    } else {
+      const fundoAnterior = fundoPorHorarioLivre.get(bloco.minutosInicio);
+      if (fundoAnterior !== undefined) {
+        const topPx = fundoAnterior + ESPACO_EMPILHADO_PX;
+        const heightPx = ALTURA_CANCELADO_SUBSTITUIDO_PX;
+        fundoPorHorarioLivre.set(bloco.minutosInicio, topPx + heightPx);
+
+        resultado.set(bloco.id, {
+          id: bloco.id,
+          topPx,
+          heightPx,
+          coluna: 0,
+          totalColunas: 1,
+          substituido: false,
+        });
+      } else {
+        fundoPorHorarioLivre.set(bloco.minutosInicio, topNatural + heightNatural);
+        resultado.set(bloco.id, {
+          id: bloco.id,
+          topPx: topNatural,
+          heightPx: heightNatural,
+          coluna: 0,
+          totalColunas: 1,
+          substituido: false,
+        });
+      }
+    }
+  }
+
+  // 2) Posiciona agendamentos ativos (imediatamente abaixo dos cancelados do mesmo horário)
+  for (const bloco of naoCancelados) {
+    const topNatural = ((bloco.minutosInicio - horaInicio * 60) / 60) * alturaHoraPx;
+    const topPx = deslocamentoTopoAtivo.get(bloco.id) ?? topNatural;
+    const heightPx = Math.max(alturaMinimaPx, (bloco.duracaoMinutos / 60) * alturaHoraPx - 2);
+    const pos = colunasAtivos.get(bloco.id);
+
+    resultado.set(bloco.id, {
+      id: bloco.id,
+      topPx,
+      heightPx,
+      coluna: pos?.coluna ?? 0,
+      totalColunas: pos?.totalColunas ?? 1,
+      substituido: false,
+    });
   }
 
   return resultado;
