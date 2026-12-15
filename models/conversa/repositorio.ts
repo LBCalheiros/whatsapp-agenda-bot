@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { pool } from '@/infra/database';
 import {
   enviarMensagemBotoes as enviarMensagemBotoesWhatsapp,
+  enviarMensagemLista as enviarMensagemListaWhatsapp,
   enviarMensagemTexto as enviarMensagemTextoWhatsapp,
 } from '@/infra/whatsapp';
 import { logger } from '@/infra/logger';
@@ -44,10 +45,19 @@ export async function enviarBotoesBot(params: Parameters<typeof enviarMensagemBo
   return resultado;
 }
 
+export async function enviarListaBot(params: Parameters<typeof enviarMensagemListaWhatsapp>[0]) {
+  const resultado = await enviarMensagemListaWhatsapp(params);
+  const linhas = params.secoes.flatMap((secao) => secao.linhas.map((linha) => `• ${linha.titulo}`));
+  const textoRegistrado = linhas.length ? `${params.corpo}\n\n${linhas.join('\n')}` : params.corpo;
+  await registrarMensagemBotSeguro(textoRegistrado);
+  return resultado;
+}
+
 export const TIMEOUT_MINUTOS = 10;
 export const DIAS_BUSCA_HORARIOS = 7;
 export const PASSO_HORARIOS_MINUTOS = 30; // slots de 30 em 30 minutos
-export const MAX_HORARIOS_EXIBIDOS = 3; // limite de botões por mensagem interativa do WhatsApp
+export const MAX_HORARIOS_EXIBIDOS = 8;
+export const MAX_BOTOES_WHATSAPP = 3;
 export const MAX_AGENDAMENTOS_LISTADOS = 2; // + botão Voltar = 3, limite de botões do WhatsApp
 
 export const BOTOES_MENU = [

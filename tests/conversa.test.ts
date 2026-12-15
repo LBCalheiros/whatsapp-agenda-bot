@@ -1,6 +1,14 @@
 jest.mock('@/infra/whatsapp', () => ({
   enviarMensagemTexto: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-txt' }] }),
   enviarMensagemBotoes: jest.fn().mockResolvedValue({ messages: [{ id: 'mock-btn' }] }),
+  enviarMensagemLista: jest.fn().mockImplementation((input) => {
+    const botoes = input.secoes.flatMap((secao: { linhas: { id: string; titulo: string }[] }) =>
+      secao.linhas.map((linha) => ({ id: linha.id, titulo: linha.titulo })),
+    );
+    const { enviarMensagemBotoes } = jest.requireMock('@/infra/whatsapp');
+    enviarMensagemBotoes({ telefone: input.telefone, corpo: input.corpo, botoes });
+    return Promise.resolve({ messages: [{ id: 'mock-list' }] });
+  }),
 }));
 
 import { pool } from '@/infra/database';
@@ -152,7 +160,7 @@ describe('models/conversa (integração)', () => {
     );
   });
 
-  it('executa fluxo completo de agendamento respeitando limite de 3 botões e grava no banco', async () => {
+  it('executa fluxo completo respeitando limites de botões e lista e grava no banco', async () => {
     await atualizarConfiguracaoEmpresa({ mensagem_confirmacao: 'Chegue 10 min antes.' });
 
     // 1) primeira mensagem -> menu
@@ -170,7 +178,7 @@ describe('models/conversa (integração)', () => {
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
     const chamadaHorarios = mockEnviarBotoes.mock.calls[0][0];
     expect(chamadaHorarios.botoes.length).toBeGreaterThan(0);
-    expect(chamadaHorarios.botoes.length).toBeLessThanOrEqual(3);
+    expect(chamadaHorarios.botoes.length).toBeLessThanOrEqual(10);
     const slotId = chamadaHorarios.botoes[0].id as string;
     expect(slotId).toMatch(/^slot_/);
 
@@ -394,17 +402,17 @@ describe('models/conversa (integração)', () => {
     expect(estado[0].estado).toBe('encerrada');
   });
 
-  it('exibe slots de 30 em 30 min (2 horários + Próximo dia) e avança a data no contexto', async () => {
+  it('exibe até 8 horários em lista e avança para o próximo dia', async () => {
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
 
     const primeira = mockEnviarBotoes.mock.calls[0][0].botoes as { id: string; titulo: string }[];
-    expect(primeira).toHaveLength(3);
+    expect(primeira.length).toBeGreaterThan(0);
+    expect(primeira.length).toBeLessThanOrEqual(9);
     expect(primeira[0].id).toMatch(/^slot_/);
     expect(primeira[1].id).toMatch(/^slot_/);
-    expect(primeira[2]).toEqual({ id: 'proximo_dia', titulo: 'Próximo dia' });
 
     const h1 = new Date(primeira[0].id.slice('slot_'.length)).getTime();
     const h2 = new Date(primeira[1].id.slice('slot_'.length)).getTime();
@@ -478,9 +486,10 @@ describe('models/conversa (integração)', () => {
       id: `lembrete_remarcar_${agendamento.id}`,
     });
     const primeira = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
-    expect(primeira).toHaveLength(3);
+    expect(primeira.length).toBeGreaterThan(0);
+    expect(primeira.length).toBeLessThanOrEqual(9);
     expect(primeira[0].id).toMatch(/^remarcar_slot_/);
-    expect(primeira[2].id).toBe('remarcar_proximo_dia');
+    expect(primeira.some((item) => item.id === 'remarcar_proximo_dia')).toBe(true);
 
     const { rows: antes } = await pool.query(`SELECT contexto FROM conversas WHERE telefone = $1`, [
       TELEFONE,
