@@ -110,6 +110,17 @@ describe('models/conversa (integração)', () => {
     }
   });
 
+  async function selecionarPrimeiraData(prefixo = 'data_') {
+    const chamadas = mockEnviarBotoes.mock.calls;
+    const linhaData = chamadas
+      .at(-1)?.[0]
+      .botoes.find((botao: { id: string }) => botao.id.startsWith(prefixo));
+    if (!linhaData) throw new Error(`Lista sem data com prefixo ${prefixo}`);
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: linhaData.id });
+    return linhaData.id as string;
+  }
+
   afterAll(async () => {
     await limparEstadoTelefones();
     await pool.query(`DELETE FROM regras_disponibilidade WHERE profissional_id = $1`, [
@@ -176,6 +187,7 @@ describe('models/conversa (integração)', () => {
     // 3) escolhe o nosso serviço -> lista até 3 horários
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+    await selecionarPrimeiraData();
     const chamadaHorarios = mockEnviarBotoes.mock.calls[0][0];
     expect(chamadaHorarios.botoes.length).toBeGreaterThan(0);
     expect(chamadaHorarios.botoes.length).toBeLessThanOrEqual(10);
@@ -244,6 +256,7 @@ describe('models/conversa (integração)', () => {
     mockEnviarBotoes.mockClear();
 
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+    await selecionarPrimeiraData();
     const slotId = mockEnviarBotoes.mock.calls[0][0].botoes[0].id as string;
     const dataSlot = new Date(slotId.slice('slot_'.length));
 
@@ -271,7 +284,7 @@ describe('models/conversa (integração)', () => {
       expect.stringContaining('acabou de ser ocupado'),
     );
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
-      expect.objectContaining({ corpo: expect.stringContaining('Escolha um horário') }),
+      expect.objectContaining({ corpo: expect.stringContaining('Escolha uma data') }),
     );
   });
 
@@ -402,7 +415,7 @@ describe('models/conversa (integração)', () => {
     expect(estado[0].estado).toBe('encerrada');
   });
 
-  it('exibe até 8 horários em lista e avança para o próximo dia', async () => {
+  it('seleciona data antes dos horários e mantém paginação intra-dia', async () => {
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
     mockEnviarBotoes.mockClear();
@@ -410,12 +423,19 @@ describe('models/conversa (integração)', () => {
 
     const primeira = mockEnviarBotoes.mock.calls[0][0].botoes as { id: string; titulo: string }[];
     expect(primeira.length).toBeGreaterThan(0);
-    expect(primeira.length).toBeLessThanOrEqual(9);
-    expect(primeira[0].id).toMatch(/^slot_/);
-    expect(primeira[1].id).toMatch(/^slot_/);
+    expect(primeira.length).toBeLessThanOrEqual(10);
+    expect(primeira[0].id).toMatch(/^data_/);
+    expect(primeira[0].titulo.length).toBeLessThanOrEqual(24);
+    const dataId = primeira.filter((linha) => linha.id.startsWith('data_')).at(-1)!.id;
 
-    const h1 = new Date(primeira[0].id.slice('slot_'.length)).getTime();
-    const h2 = new Date(primeira[1].id.slice('slot_'.length)).getTime();
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: dataId });
+    const horarios = mockEnviarBotoes.mock.calls[0][0].botoes as { id: string; titulo: string }[];
+    expect(horarios.length).toBeLessThanOrEqual(10);
+    expect(horarios[0].id).toMatch(/^slot_/);
+
+    const h1 = new Date(horarios[0].id.slice('slot_'.length)).getTime();
+    const h2 = new Date(horarios[1].id.slice('slot_'.length)).getTime();
     expect(h2 - h1).toBe(30 * 60_000);
 
     const { rows: antes } = await pool.query(`SELECT contexto FROM conversas WHERE telefone = $1`, [
@@ -425,7 +445,7 @@ describe('models/conversa (integração)', () => {
     expect(dataAntes).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
     mockEnviarBotoes.mockClear();
-    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'proximo_dia' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'mais_horarios' });
     const segunda = mockEnviarBotoes.mock.calls[0][0].botoes as { id: string }[];
     expect(segunda[0].id).toMatch(/^slot_/);
     expect(new Date(segunda[0].id.slice('slot_'.length)).getTime()).toBeGreaterThan(h2);
@@ -434,7 +454,7 @@ describe('models/conversa (integração)', () => {
       `SELECT contexto FROM conversas WHERE telefone = $1`,
       [TELEFONE],
     );
-    expect((depois[0].contexto.data as string) > dataAntes).toBe(true);
+    expect(depois[0].contexto.data).toBe(dataAntes);
   });
 
   it('não oferece horários conflitantes ou dentro da antecedência mínima', async () => {
@@ -442,6 +462,7 @@ describe('models/conversa (integração)', () => {
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+    await selecionarPrimeiraData();
     const primeiro = mockEnviarBotoes.mock.calls[0][0].botoes[0].id as string;
     const dataPrimeiro = new Date(primeiro.slice('slot_'.length));
     expect(dataPrimeiro.getTime() - Date.now()).toBeGreaterThanOrEqual(2 * 3600_000);
@@ -464,11 +485,12 @@ describe('models/conversa (integração)', () => {
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+    await selecionarPrimeiraData();
     const ids = (mockEnviarBotoes.mock.calls[0][0].botoes as { id: string }[]).map((b) => b.id);
     expect(ids).not.toContain(primeiro);
   });
 
-  it('remarcação oferece Próximo dia e atualiza a data no contexto', async () => {
+  it('remarcação seleciona data e retorna à seleção de horários desse dia', async () => {
     const {
       rows: [cliente],
     } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
@@ -485,27 +507,31 @@ describe('models/conversa (integração)', () => {
       tipo: 'botao',
       id: `lembrete_remarcar_${agendamento.id}`,
     });
-    const primeira = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
+    const primeira = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+      id: string;
+      titulo: string;
+    }[];
     expect(primeira.length).toBeGreaterThan(0);
-    expect(primeira.length).toBeLessThanOrEqual(9);
-    expect(primeira[0].id).toMatch(/^remarcar_slot_/);
-    expect(primeira.some((item) => item.id === 'remarcar_proximo_dia')).toBe(true);
-
-    const { rows: antes } = await pool.query(`SELECT contexto FROM conversas WHERE telefone = $1`, [
-      TELEFONE,
-    ]);
-    const dataAntes = antes[0].contexto.data as string;
+    expect(primeira.length).toBeLessThanOrEqual(10);
+    expect(primeira[0].id).toMatch(/^remarcar_data_/);
 
     mockEnviarBotoes.mockClear();
-    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'remarcar_proximo_dia' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: primeira[0].id });
     const segunda = mockEnviarBotoes.mock.calls[0][0].botoes as { id: string }[];
     expect(segunda[0].id).toMatch(/^remarcar_slot_/);
+    expect(segunda.at(-1)?.id).toBe('remarcar_escolher_outra_data');
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'remarcar_escolher_outra_data' });
+    expect((mockEnviarBotoes.mock.calls[0][0].botoes as { id: string }[])[0].id).toMatch(
+      /^remarcar_data_/,
+    );
 
     const { rows: depois } = await pool.query(
       `SELECT contexto FROM conversas WHERE telefone = $1`,
       [TELEFONE],
     );
-    expect((depois[0].contexto.data as string) > dataAntes).toBe(true);
+    expect(depois[0].contexto.data).toBeUndefined();
     expect(depois[0].contexto.agendamentoId).toBe(agendamento.id);
   });
 
@@ -659,7 +685,7 @@ describe('models/conversa (integração)', () => {
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
       expect.objectContaining({
         telefone: TELEFONE,
-        corpo: expect.stringContaining('Escolha o novo horário'),
+        corpo: expect.stringContaining('Escolha uma data'),
       }),
     );
   });
@@ -843,7 +869,10 @@ describe('models/conversa (integração)', () => {
     // 2) Ao concluir um agendamento pelo bot, a conversa bot_ativo é encerrada automaticamente e vinculada ao agendamento
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
-    const slotId = mockEnviarBotoes.mock.calls[0][0].botoes[0].id as string;
+    await selecionarPrimeiraData();
+    const slotId = mockEnviarBotoes.mock.calls[0][0].botoes.find((botao: { id: string }) =>
+      botao.id.startsWith('slot_'),
+    ).id as string;
     await processarMensagem(TELEFONE, { tipo: 'botao', id: slotId });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_agendamento' });
 
@@ -966,6 +995,7 @@ describe('models/conversa (integração)', () => {
     // slot com data inválida no estado de escolha de horário
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+    await selecionarPrimeiraData();
     mockEnviarTexto.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'slot_data-invalida' });
     expect(mockEnviarTexto).toHaveBeenCalledWith(
@@ -978,6 +1008,7 @@ describe('models/conversa (integração)', () => {
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+    await selecionarPrimeiraData();
 
     const chamadaHorarios = mockEnviarBotoes.mock.calls.at(-1)?.[0];
     const slotId = chamadaHorarios.botoes.find((b: { id: string }) => b.id.startsWith('slot_')).id;

@@ -19,6 +19,7 @@ import {
   registrarMensagem,
 } from '@/models/atendimento';
 import { criarUsuarioAdmin } from '@/models/usuarioAdmin';
+import { processarMensagem } from '@/models/conversa';
 
 const mockEnviarTexto = enviarMensagemTexto as jest.Mock;
 
@@ -90,6 +91,19 @@ describe('models/atendimento (integração)', () => {
 
     const aberto = await buscarAtendimentoAbertoPorTelefone(TELEFONE_CLIENTE);
     expect(aberto?.id).toBe(primeiro.id);
+  });
+
+  it('registra o título escolhido em uma lista interativa durante atendimento humano', async () => {
+    const atendimento = await iniciarAtendimento(clienteId);
+
+    await processarMensagem(TELEFONE_CLIENTE, {
+      tipo: 'botao',
+      id: 'data_2026-12-16',
+      titulo: 'qua 16/12',
+    });
+
+    const mensagens = await listarMensagens(atendimento.id);
+    expect(mensagens.at(-1)).toMatchObject({ remetente: 'cliente', texto: 'qua 16/12' });
   });
 
   it('executa ciclo assumir -> registrar mensagens -> encerrar e bloqueia ações após encerramento', async () => {

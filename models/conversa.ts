@@ -65,12 +65,16 @@ const ROTULOS_BOTOES_CONHECIDOS: Record<string, string> = {
   voltar_menu: 'Voltar',
   confirmar_agendamento: 'Confirmar',
   abortar_agendamento: 'Escolher outro',
+  escolher_outra_data: 'Escolher outra data',
+  proxima_pagina_datas: 'Próximo',
   acao_cancelar: 'Cancelar',
   acao_remarcar: 'Remarcar',
   confirmar_cancelamento: 'Confirmar',
   manter_agendamento: 'Manter agendamento',
   confirmar_remarcacao: 'Confirmar',
   abortar_remarcacao: 'Escolher outro',
+  remarcar_escolher_outra_data: 'Escolher outra data',
+  remarcar_proxima_pagina_datas: 'Próximo',
 };
 
 function formatarEntradaCliente(entrada: Entrada): string {
@@ -163,6 +167,10 @@ async function processarFluxoBot(telefone: string, entrada: Entrada) {
       await processarEscolhaServico(telefone, entrada);
       break;
 
+    case 'fluxo_agendamento_escolhendo_data':
+      await processarEscolhaData(telefone, entrada, conversa.contexto);
+      break;
+
     case 'fluxo_agendamento_escolhendo_horario':
       await processarEscolhaHorario(telefone, entrada, conversa.contexto);
       break;
@@ -185,6 +193,10 @@ async function processarFluxoBot(telefone: string, entrada: Entrada) {
 
     case 'fluxo_remarcar_escolhendo_horario':
       await processarEscolhaHorarioRemarcar(telefone, entrada, conversa.contexto);
+      break;
+
+    case 'fluxo_remarcar_escolhendo_data':
+      await processarEscolhaDataRemarcar(telefone, entrada, conversa.contexto);
       break;
 
     case 'fluxo_remarcar_confirmando':
@@ -318,31 +330,25 @@ function dataValidaDoContexto(valor: unknown): string | null {
   }
 }
 
+const MAX_DATAS_EXIBIDAS = 9;
+
 type OpcoesHorarios = {
   data: string;
   horarios: Date[];
-  temProximoDia: boolean;
   temMaisHorarios: boolean;
   deslocamento: number;
 };
 
-// Acha o primeiro dia (a partir de `dataInicial`, dentro da janela de busca) com
-// horários. Se houver um dia posterior com horários, reserva o último botão para
-// "Próximo dia" (MAX_HORARIOS_EXIBIDOS - 1 horários + avançar); senão usa todos os botões.
-async function montarOpcoesHorarios(
+async function buscarDatasDisponiveis(
   servicoId: number,
   duracaoMinutos: number,
   dataInicial: string | null,
   agendamentoIdIgnorado?: number,
-  deslocamento = 0,
-): Promise<OpcoesHorarios | null> {
+): Promise<string[]> {
   const hoje = formatarDataYYYYMMDD(new Date());
   const inicio = dataInicial && dataInicial > hoje ? dataInicial : hoje;
   const ultimoDia = somarDias(hoje, DIAS_BUSCA_HORARIOS - 1);
-
-  let atual: { data: string; horarios: Date[] } | null = null;
-  let proximo: string | null = null;
-
+  const datas: string[] = [];
   for (let dia = inicio; dia <= ultimoDia; dia = somarDias(dia, 1)) {
     const horarios = await buscarHorariosDoDia(
       servicoId,
@@ -350,23 +356,24 @@ async function montarOpcoesHorarios(
       dia,
       agendamentoIdIgnorado,
     );
-    if (horarios.length === 0) continue;
-    if (!atual) {
-      atual = { data: dia, horarios };
-    } else {
-      proximo = dia;
-      break;
-    }
+    if (horarios.length > 0) datas.push(dia);
   }
+  return datas;
+}
 
-  if (!atual) return null;
-  const temProximoDia = proximo !== null;
-  const horarios = atual.horarios.slice(deslocamento, deslocamento + MAX_HORARIOS_EXIBIDOS);
+async function montarOpcoesHorarios(
+  servicoId: number,
+  duracaoMinutos: number,
+  data: string,
+  agendamentoIdIgnorado?: number,
+  deslocamento = 0,
+): Promise<OpcoesHorarios> {
+  const todos = await buscarHorariosDoDia(servicoId, duracaoMinutos, data, agendamentoIdIgnorado);
+  const horarios = todos.slice(deslocamento, deslocamento + MAX_HORARIOS_EXIBIDOS);
   return {
-    data: atual.data,
+    data,
     horarios,
-    temProximoDia,
-    temMaisHorarios: deslocamento + horarios.length < atual.horarios.length,
+    temMaisHorarios: deslocamento + horarios.length < todos.length,
     deslocamento,
   };
 }
@@ -374,6 +381,13 @@ async function montarOpcoesHorarios(
 function formatarDiaMes(data: string): string {
   const [, mes, dia] = data.split('-');
   return `${dia}/${mes}`;
+}
+
+function formatarDataLista(data: string): string {
+  const diaSemana = criarDataBRT(data)
+    .toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'short' })
+    .replace('.', '');
+  return truncarTituloBotao(`${diaSemana} ${formatarDiaMes(data)}`);
 }
 
 async function iniciarFluxoAgendamento(telefone: string) {
@@ -444,18 +458,10 @@ async function exibirHorariosDisponiveis(
   telefone: string,
   servicoId: number,
   duracaoMinutos: number,
-  dataInicial: string | null = null,
-  deslocamento = 0,
+  deslocamentoDatas = 0,
 ) {
-  const opcoes = await montarOpcoesHorarios(
-    servicoId,
-    duracaoMinutos,
-    dataInicial,
-    undefined,
-    deslocamento,
-  );
-
-  if (!opcoes) {
+  const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, null);
+  if (datas.length === 0) {
     await enviarMensagemBotoes({
       telefone,
       corpo: `Não há horários disponíveis nos próximos ${DIAS_BUSCA_HORARIOS} dias.`,
@@ -465,6 +471,82 @@ async function exibirHorariosDisponiveis(
     return;
   }
 
+  const exibidas = datas.slice(deslocamentoDatas, deslocamentoDatas + MAX_DATAS_EXIBIDAS);
+  await enviarMensagemLista({
+    telefone,
+    corpo: 'Escolha uma data disponível:',
+    tituloBotao: 'Ver datas',
+    secoes: [
+      {
+        titulo: 'Datas disponíveis',
+        linhas: [
+          ...exibidas.map((data) => ({ id: `data_${data}`, titulo: formatarDataLista(data) })),
+          ...(deslocamentoDatas + exibidas.length < datas.length
+            ? [{ id: 'proxima_pagina_datas', titulo: 'Próximo' }]
+            : []),
+        ],
+      },
+    ],
+  });
+  await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_data', {
+    servicoId,
+    duracaoMinutos,
+    deslocamentoDatas,
+  });
+}
+
+async function processarEscolhaData(
+  telefone: string,
+  entrada: Entrada,
+  contexto: Record<string, unknown> | null,
+) {
+  const servicoId = contexto?.servicoId as number;
+  const duracaoMinutos = contexto?.duracaoMinutos as number;
+  if (entrada.tipo === 'botao' && entrada.id === 'proxima_pagina_datas') {
+    await exibirHorariosDisponiveis(
+      telefone,
+      servicoId,
+      duracaoMinutos,
+      Number(contexto?.deslocamentoDatas ?? 0) + MAX_DATAS_EXIBIDAS,
+    );
+    return;
+  }
+  if (entrada.tipo !== 'botao' || !entrada.id.startsWith('data_')) {
+    await enviarMensagemTexto(telefone, 'Por favor, escolha uma das datas enviadas.');
+    return;
+  }
+  const data = dataValidaDoContexto(entrada.id.slice('data_'.length));
+  const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, null);
+  if (!data || !datas.includes(data)) {
+    await enviarMensagemTexto(telefone, 'Essa data não está mais disponível.');
+    await exibirHorariosDisponiveis(telefone, servicoId, duracaoMinutos);
+    return;
+  }
+  await exibirHorariosDaData(
+    telefone,
+    servicoId,
+    duracaoMinutos,
+    data,
+    0,
+    Number(contexto?.deslocamentoDatas ?? 0),
+  );
+}
+
+async function exibirHorariosDaData(
+  telefone: string,
+  servicoId: number,
+  duracaoMinutos: number,
+  data: string,
+  deslocamento = 0,
+  deslocamentoDatas = 0,
+) {
+  const opcoes = await montarOpcoesHorarios(
+    servicoId,
+    duracaoMinutos,
+    data,
+    undefined,
+    deslocamento,
+  );
   await enviarMensagemLista({
     telefone,
     corpo: `Escolha um horário para ${formatarDiaMes(opcoes.data)}:`,
@@ -478,7 +560,7 @@ async function exibirHorariosDisponiveis(
             titulo: formatarDataHora(horario),
           })),
           ...(opcoes.temMaisHorarios ? [{ id: 'mais_horarios', titulo: 'Mais horários' }] : []),
-          ...(opcoes.temProximoDia ? [{ id: 'proximo_dia', titulo: 'Próximo dia' }] : []),
+          { id: 'escolher_outra_data', titulo: 'Escolher outra data' },
         ],
       },
     ],
@@ -489,6 +571,7 @@ async function exibirHorariosDisponiveis(
     duracaoMinutos,
     data: opcoes.data,
     deslocamento: opcoes.deslocamento,
+    deslocamentoDatas,
   });
 }
 
@@ -499,7 +582,7 @@ async function processarEscolhaHorario(
 ) {
   if (entrada.tipo === 'botao' && entrada.id === 'mais_horarios') {
     const dataAtual = dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date());
-    await exibirHorariosDisponiveis(
+    await exibirHorariosDaData(
       telefone,
       contexto?.servicoId as number,
       contexto?.duracaoMinutos as number,
@@ -508,13 +591,12 @@ async function processarEscolhaHorario(
     );
     return;
   }
-  if (entrada.tipo === 'botao' && entrada.id === 'proximo_dia') {
-    const dataAtual = dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date());
+  if (entrada.tipo === 'botao' && entrada.id === 'escolher_outra_data') {
     await exibirHorariosDisponiveis(
       telefone,
       contexto?.servicoId as number,
       contexto?.duracaoMinutos as number,
-      somarDias(dataAtual, 1),
+      Number(contexto?.deslocamentoDatas ?? 0),
     );
     return;
   }
@@ -554,6 +636,7 @@ async function processarEscolhaHorario(
     duracaoMinutos,
     dataHora: dataHoraIso,
     data: dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(dataSlot),
+    deslocamentoDatas: Number(contexto?.deslocamentoDatas ?? 0),
   });
 }
 
@@ -591,11 +674,11 @@ async function processarConfirmacao(
   const dataHoraIso = contexto?.dataHora as string;
 
   if (entrada.tipo === 'botao' && entrada.id === 'abortar_agendamento') {
-    await exibirHorariosDisponiveis(
+    await exibirHorariosDaData(
       telefone,
       servicoId,
       duracaoMinutos,
-      dataValidaDoContexto(contexto?.data),
+      dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date()),
     );
     return;
   }
@@ -903,18 +986,10 @@ async function exibirHorariosParaRemarcar(
   agendamentoId: number,
   servicoId: number,
   duracaoMinutos: number,
-  dataInicial: string | null = null,
-  deslocamento = 0,
+  deslocamentoDatas = 0,
 ) {
-  const opcoes = await montarOpcoesHorarios(
-    servicoId,
-    duracaoMinutos,
-    dataInicial,
-    agendamentoId,
-    deslocamento,
-  );
-
-  if (!opcoes) {
+  const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, null, agendamentoId);
+  if (datas.length === 0) {
     await enviarMensagemBotoes({
       telefone,
       corpo: `Não há horários disponíveis nos próximos ${DIAS_BUSCA_HORARIOS} dias pra remarcar.`,
@@ -924,6 +999,90 @@ async function exibirHorariosParaRemarcar(
     return;
   }
 
+  const exibidas = datas.slice(deslocamentoDatas, deslocamentoDatas + MAX_DATAS_EXIBIDAS);
+  await enviarMensagemLista({
+    telefone,
+    corpo: 'Escolha uma data para remarcar:',
+    tituloBotao: 'Ver datas',
+    secoes: [
+      {
+        titulo: 'Datas disponíveis',
+        linhas: [
+          ...exibidas.map((data) => ({
+            id: `remarcar_data_${data}`,
+            titulo: formatarDataLista(data),
+          })),
+          ...(deslocamentoDatas + exibidas.length < datas.length
+            ? [{ id: 'remarcar_proxima_pagina_datas', titulo: 'Próximo' }]
+            : []),
+        ],
+      },
+    ],
+  });
+  await atualizarEstado(telefone, 'fluxo_remarcar_escolhendo_data', {
+    agendamentoId,
+    servicoId,
+    duracaoMinutos,
+    deslocamentoDatas,
+  });
+}
+
+async function processarEscolhaDataRemarcar(
+  telefone: string,
+  entrada: Entrada,
+  contexto: Record<string, unknown> | null,
+) {
+  const agendamentoId = contexto?.agendamentoId as number;
+  const servicoId = contexto?.servicoId as number;
+  const duracaoMinutos = contexto?.duracaoMinutos as number;
+  if (entrada.tipo === 'botao' && entrada.id === 'remarcar_proxima_pagina_datas') {
+    await exibirHorariosParaRemarcar(
+      telefone,
+      agendamentoId,
+      servicoId,
+      duracaoMinutos,
+      Number(contexto?.deslocamentoDatas ?? 0) + MAX_DATAS_EXIBIDAS,
+    );
+    return;
+  }
+  if (entrada.tipo !== 'botao' || !entrada.id.startsWith('remarcar_data_')) {
+    await enviarMensagemTexto(telefone, 'Por favor, escolha uma das datas enviadas.');
+    return;
+  }
+  const data = dataValidaDoContexto(entrada.id.slice('remarcar_data_'.length));
+  const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, null, agendamentoId);
+  if (!data || !datas.includes(data)) {
+    await enviarMensagemTexto(telefone, 'Essa data não está mais disponível.');
+    await exibirHorariosParaRemarcar(telefone, agendamentoId, servicoId, duracaoMinutos);
+    return;
+  }
+  await exibirHorariosRemarcarDaData(
+    telefone,
+    agendamentoId,
+    servicoId,
+    duracaoMinutos,
+    data,
+    0,
+    Number(contexto?.deslocamentoDatas ?? 0),
+  );
+}
+
+async function exibirHorariosRemarcarDaData(
+  telefone: string,
+  agendamentoId: number,
+  servicoId: number,
+  duracaoMinutos: number,
+  data: string,
+  deslocamento = 0,
+  deslocamentoDatas = 0,
+) {
+  const opcoes = await montarOpcoesHorarios(
+    servicoId,
+    duracaoMinutos,
+    data,
+    agendamentoId,
+    deslocamento,
+  );
   await enviarMensagemLista({
     telefone,
     corpo: `Escolha o novo horário para ${formatarDiaMes(opcoes.data)}:`,
@@ -939,7 +1098,7 @@ async function exibirHorariosParaRemarcar(
           ...(opcoes.temMaisHorarios
             ? [{ id: 'remarcar_mais_horarios', titulo: 'Mais horários' }]
             : []),
-          ...(opcoes.temProximoDia ? [{ id: 'remarcar_proximo_dia', titulo: 'Próximo dia' }] : []),
+          { id: 'remarcar_escolher_outra_data', titulo: 'Escolher outra data' },
         ],
       },
     ],
@@ -951,6 +1110,7 @@ async function exibirHorariosParaRemarcar(
     duracaoMinutos,
     data: opcoes.data,
     deslocamento: opcoes.deslocamento,
+    deslocamentoDatas,
   });
 }
 
@@ -961,7 +1121,7 @@ async function processarEscolhaHorarioRemarcar(
 ) {
   if (entrada.tipo === 'botao' && entrada.id === 'remarcar_mais_horarios') {
     const dataAtual = dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date());
-    await exibirHorariosParaRemarcar(
+    await exibirHorariosRemarcarDaData(
       telefone,
       contexto?.agendamentoId as number,
       contexto?.servicoId as number,
@@ -971,14 +1131,13 @@ async function processarEscolhaHorarioRemarcar(
     );
     return;
   }
-  if (entrada.tipo === 'botao' && entrada.id === 'remarcar_proximo_dia') {
-    const dataAtual = dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date());
+  if (entrada.tipo === 'botao' && entrada.id === 'remarcar_escolher_outra_data') {
     await exibirHorariosParaRemarcar(
       telefone,
       contexto?.agendamentoId as number,
       contexto?.servicoId as number,
       contexto?.duracaoMinutos as number,
-      somarDias(dataAtual, 1),
+      Number(contexto?.deslocamentoDatas ?? 0),
     );
     return;
   }
@@ -1020,6 +1179,7 @@ async function processarEscolhaHorarioRemarcar(
     duracaoMinutos,
     novaDataHora: novaDataHoraIso,
     data: dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(novaData),
+    deslocamentoDatas: Number(contexto?.deslocamentoDatas ?? 0),
   });
 }
 
@@ -1034,12 +1194,12 @@ async function processarConfirmacaoRemarcacao(
   const novaDataHoraIso = contexto?.novaDataHora as string;
 
   if (entrada.tipo === 'botao' && entrada.id === 'abortar_remarcacao') {
-    await exibirHorariosParaRemarcar(
+    await exibirHorariosRemarcarDaData(
       telefone,
       agendamentoId,
       servicoId,
       duracaoMinutos,
-      dataValidaDoContexto(contexto?.data),
+      dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date()),
     );
     return;
   }

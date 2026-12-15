@@ -265,7 +265,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     expect(mockEnviarBotoes).toHaveBeenCalledTimes(1);
     expect(mockEnviarLista).toHaveBeenCalledTimes(1);
     expect(mockEnviarBotoes.mock.calls[0][0].corpo).toContain('Qual serviço');
-    expect(mockEnviarLista.mock.calls[0][0].corpo).toContain('Escolha um horário');
+    expect(mockEnviarLista.mock.calls[0][0].corpo).toContain('Escolha uma data');
   });
 
   it('falha dupla (processarMensagem + liberarMensagem falham): retorna 500 sem crash e lease expirado recupera', async () => {
@@ -477,6 +477,11 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     await processarMensagem(TELEFONE_BOT, { tipo: 'texto', valor: 'oi' });
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: 'menu_agendar' });
     await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: `servico_${servicoId}` });
+
+    const escolhaData = mockEnviarLista.mock.calls
+      .at(-1)?.[0]
+      .secoes[0].linhas.find((linha: { id: string }) => linha.id.startsWith('data_')).id;
+    await processarMensagem(TELEFONE_BOT, { tipo: 'botao', id: escolhaData });
 
     const chamadaHorarios = mockEnviarLista.mock.calls.at(-1)?.[0];
     const slotId = chamadaHorarios.secoes[0].linhas.find((linha: { id: string }) =>
