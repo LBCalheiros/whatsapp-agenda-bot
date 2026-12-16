@@ -3,6 +3,7 @@ import {
   atualizarNomeCliente,
   buscarOuCriarClienteManual,
   buscarOuCriarClientePorTelefone,
+  excluirDadosClienteLGPD,
   listarClientesComEstatisticas,
   obterDetalheClienteComEstatisticas,
 } from '@/models/cliente';
@@ -49,6 +50,7 @@ describe('models/cliente (integração)', () => {
   });
 
   afterEach(async () => {
+    await pool.query(`DELETE FROM conversas WHERE telefone = ANY($1::text[])`, [TELEFONES]);
     await pool.query(
       `DELETE FROM historico_agendamentos
        WHERE agendamento_id IN (
@@ -275,5 +277,161 @@ describe('models/cliente (integração)', () => {
     await expect(obterDetalheClienteComEstatisticas(999999999)).rejects.toMatchObject({
       statusCode: 404,
     });
+  });
+
+  it('excluirDadosClienteLGPD remove todos os registros do cliente sem afetar terceiros e resiste a duplo clique concorrente', async () => {
+    const alvo = await buscarOuCriarClienteManual('5511900000711', 'Cliente LGPD Alvo Jest');
+    const terceiro = await buscarOuCriarClienteManual(
+      '5511900000712',
+      'Cliente LGPD Preservado Jest',
+    );
+
+    const agAlvoId = (
+      await pool.query<{ id: number }>(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, '2026-06-10T15:00:00Z', 'completo', 30, 60)
+         RETURNING id`,
+        [alvo.id, profissionalId, servicoCorteId],
+      )
+    ).rows[0].id;
+
+    await pool.query(
+      `INSERT INTO historico_agendamentos (agendamento_id, status_anterior, status_novo)
+       VALUES ($1, 'agendado', 'completo')`,
+      [agAlvoId],
+    );
+    await pool.query(
+      `INSERT INTO lembretes_enviados (agendamento_id, tipo, wamid)
+       VALUES ($1, 'lembrete_24h', 'wamid-lgpd-alvo')`,
+      [agAlvoId],
+    );
+
+    const atendAlvoId = (
+      await pool.query<{ id: number }>(
+        `INSERT INTO conversas_atendimento (cliente_id, agendamento_id, status)
+         VALUES ($1, $2, 'encerrado')
+         RETURNING id`,
+        [alvo.id, agAlvoId],
+      )
+    ).rows[0].id;
+
+    await pool.query(
+      `INSERT INTO mensagens_atendimento (conversa_atendimento_id, remetente, texto)
+       VALUES ($1, 'cliente', 'Quero excluir meus dados')`,
+      [atendAlvoId],
+    );
+
+    await pool.query(
+      `INSERT INTO conversas (telefone, estado)
+       VALUES ($1, 'menu'), ($2, 'menu')`,
+      [alvo.telefone, terceiro.telefone],
+    );
+
+    const agTerceiroId = (
+      await pool.query<{ id: number }>(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, '2026-06-11T15:00:00Z', 'agendado', 30, 60)
+         RETURNING id`,
+        [terceiro.id, profissionalId, servicoCorteId],
+      )
+    ).rows[0].id;
+
+    // Chamada concorrente simultânea: uma exclui, a outra falha com 404 sem deadlock nem erro 500
+    const resultados = await Promise.allSettled([
+      excluirDadosClienteLGPD(alvo.id),
+      excluirDadosClienteLGPD(alvo.id),
+    ]);
+
+    const sucessos = resultados.filter(
+      (r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof excluirDadosClienteLGPD>>> =>
+        r.status === 'fulfilled',
+    );
+    const falhas = resultados.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+
+    expect(sucessos).toHaveLength(1);
+    expect(sucessos[0].value).toEqual({
+      clienteId: alvo.id,
+      agendamentosRemovidos: 1,
+      atendimentosRemovidos: 1,
+      conversasBotRemovidas: 1,
+    });
+    expect(falhas).toHaveLength(1);
+    expect(falhas[0].reason).toMatchObject({ statusCode: 404 });
+
+    // Verifica que todas as tabelas do cliente alvo ficaram zeradas
+    expect(
+      (await pool.query(`SELECT id FROM clientes WHERE id = $1`, [alvo.id])).rows,
+    ).toHaveLength(0);
+    expect(
+      (await pool.query(`SELECT id FROM agendamentos WHERE cliente_id = $1`, [alvo.id])).rows,
+    ).toHaveLength(0);
+    expect(
+      (
+        await pool.query(`SELECT id FROM historico_agendamentos WHERE agendamento_id = $1`, [
+          agAlvoId,
+        ])
+      ).rows,
+    ).toHaveLength(0);
+    expect(
+      (await pool.query(`SELECT id FROM lembretes_enviados WHERE agendamento_id = $1`, [agAlvoId]))
+        .rows,
+    ).toHaveLength(0);
+    expect(
+      (await pool.query(`SELECT id FROM conversas_atendimento WHERE cliente_id = $1`, [alvo.id]))
+        .rows,
+    ).toHaveLength(0);
+    expect(
+      (
+        await pool.query(
+          `SELECT id FROM mensagens_atendimento WHERE conversa_atendimento_id = $1`,
+          [atendAlvoId],
+        )
+      ).rows,
+    ).toHaveLength(0);
+    expect(
+      (await pool.query(`SELECT id FROM conversas WHERE telefone = $1`, [alvo.telefone])).rows,
+    ).toHaveLength(0);
+
+    // Verifica que o cliente terceiro e seus registros permaneceram intactos
+    expect(
+      (await pool.query(`SELECT id FROM clientes WHERE id = $1`, [terceiro.id])).rows,
+    ).toHaveLength(1);
+    expect(
+      (await pool.query(`SELECT id FROM agendamentos WHERE id = $1`, [agTerceiroId])).rows,
+    ).toHaveLength(1);
+    expect(
+      (await pool.query(`SELECT id FROM conversas WHERE telefone = $1`, [terceiro.telefone])).rows,
+    ).toHaveLength(1);
+  });
+
+  it('excluirDadosClienteLGPD preserva conversa de outro cliente com variante legada do 9º dígito e retorna 404 para ID inexistente', async () => {
+    await pool.query(
+      `INSERT INTO clientes (telefone, nome)
+       VALUES ('551190000701', 'Legado Sem 9'), ('5511900000701', 'Legado Com 9')`,
+    );
+    const semNove = await buscarOuCriarClientePorTelefone('551190000701');
+    const comNove = await buscarOuCriarClientePorTelefone('5511900000701');
+
+    await pool.query(
+      `INSERT INTO conversas (telefone, estado)
+       VALUES ('551190000701', 'menu'), ('5511900000701', 'menu')`,
+    );
+
+    const res = await excluirDadosClienteLGPD(semNove.id);
+    expect(res.conversasBotRemovidas).toBe(1);
+
+    expect(
+      (await pool.query(`SELECT id FROM conversas WHERE telefone = '551190000701'`)).rows,
+    ).toHaveLength(0);
+    expect(
+      (await pool.query(`SELECT id FROM conversas WHERE telefone = '5511900000701'`)).rows,
+    ).toHaveLength(1);
+    expect(
+      (await pool.query(`SELECT id FROM clientes WHERE id = $1`, [comNove.id])).rows,
+    ).toHaveLength(1);
+
+    await expect(excluirDadosClienteLGPD(999999999)).rejects.toMatchObject({ statusCode: 404 });
   });
 });

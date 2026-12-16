@@ -5,6 +5,12 @@ import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { normalizarTelefone } from '@/infra/telefone';
 import {
+  filtrarClientesParaSelecao,
+  resolverDadosClienteAgendamento,
+  type ClienteSelecionavel,
+  type ModoClienteAgendamento,
+} from '@/lib/selecaoCliente';
+import {
   extrairDataHoraBRT,
   formatarCabecalhoDia,
   formatarDataCurtaDDMMYYYY,
@@ -26,6 +32,10 @@ type RespostaHorariosDia = { data: string; horarios: string[] };
 
 type ProfissionalComServicos = { id: number; nome: string; servicoIds: number[] };
 
+type RespostaClientes = {
+  clientes: ClienteSelecionavel[];
+};
+
 export type AgendamentoCriado = {
   id: number;
   data_hora: string;
@@ -41,6 +51,9 @@ export function FormNovoAgendamento({
   onCriado: (agendamento: AgendamentoCriado) => void;
   onCancelar: () => void;
 }) {
+  const [modoCliente, setModoCliente] = useState<ModoClienteAgendamento>('cadastrado');
+  const [buscaCliente, setBuscaCliente] = useState('');
+  const [clienteSelecionadoId, setClienteSelecionadoId] = useState<number | null>(null);
   const [telefone, setTelefone] = useState('');
   const [nome, setNome] = useState('');
   const [servicoId, setServicoId] = useState('');
@@ -53,9 +66,23 @@ export function FormNovoAgendamento({
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
+  const clientesEstado = useApiPolling<RespostaClientes>('/api/clientes?ordenar=nome', 60000);
   const profissionaisEstado = useApiPolling<ProfissionalComServicos[]>(
     '/api/profissionais?comServicos=true',
     60000,
+  );
+
+  const clientes = useMemo(
+    () => (clientesEstado.status === 'sucesso' ? clientesEstado.dados.clientes : []),
+    [clientesEstado],
+  );
+  const clientesFiltrados = useMemo(
+    () => filtrarClientesParaSelecao(clientes, buscaCliente),
+    [clientes, buscaCliente],
+  );
+  const clienteSelecionado = useMemo(
+    () => clientes.find((c) => c.id === clienteSelecionadoId) ?? null,
+    [clientes, clienteSelecionadoId],
   );
 
   const profissionaisDoServico = useMemo(() => {
@@ -71,11 +98,17 @@ export function FormNovoAgendamento({
 
   const telefoneNormalizado = telefone.trim() ? normalizarTelefone(telefone) : null;
   const telefoneInvalido = telefone.trim() !== '' && telefoneNormalizado === null;
+  const dadosCliente = resolverDadosClienteAgendamento({
+    modo: modoCliente,
+    clienteSelecionado,
+    telefoneNovo: telefone,
+    nomeNovo: nome,
+  });
 
   const dataHora = diaSelecionado && hora ? `${diaSelecionado}T${hora}` : '';
 
   const podeSalvar =
-    telefoneNormalizado !== null && servicoId !== '' && profissionalId !== '' && dataHora !== '';
+    dadosCliente !== null && servicoId !== '' && profissionalId !== '' && dataHora !== '';
 
   const servicoSelecionado = servicos.find((s) => String(s.id) === servicoId);
   const duracaoMinutos = servicoSelecionado?.duracao_minutos ?? 0;
@@ -139,7 +172,7 @@ export function FormNovoAgendamento({
 
   async function salvar(evento: FormEvent) {
     evento.preventDefault();
-    if (!podeSalvar) return;
+    if (!podeSalvar || !dadosCliente) return;
 
     setErro(null);
     setSalvando(true);
@@ -147,8 +180,8 @@ export function FormNovoAgendamento({
       const criado = await apiFetch<AgendamentoCriado>('/api/agendamentos/manual', {
         method: 'POST',
         body: JSON.stringify({
-          telefone,
-          nomeCliente: nome.trim() || null,
+          telefone: dadosCliente.telefone,
+          nomeCliente: dadosCliente.nomeCliente,
           servicoId: Number(servicoId),
           profissionalId: Number(profissionalId),
           dataHora: `${dataHora}:00-03:00`,
@@ -160,6 +193,24 @@ export function FormNovoAgendamento({
       setErro(error instanceof ApiError ? error.message : 'Erro inesperado');
     } finally {
       setSalvando(false);
+    }
+  }
+
+  function alternarParaNovoCliente(preencherDaBusca = false) {
+    setModoCliente('novo');
+    if (preencherDaBusca) {
+      const termo = buscaCliente.trim();
+      if (termo) {
+        const apenasDigitos = termo.replace(/\D/g, '');
+        if (
+          apenasDigitos.length >= 8 &&
+          apenasDigitos.length >= termo.replace(/\s/g, '').length / 2
+        ) {
+          setTelefone(termo);
+        } else {
+          setNome(termo);
+        }
+      }
     }
   }
 
@@ -178,54 +229,211 @@ export function FormNovoAgendamento({
       )}
 
       <form onSubmit={salvar} className="flex max-w-lg flex-col gap-4">
-        <div>
-          <label
-            htmlFor="novo-telefone"
-            className="mb-1.5 block text-sm font-medium text-tinta-secundaria"
-          >
-            Telefone do cliente
-          </label>
-          <input
-            id="novo-telefone"
-            name="telefone"
-            type="tel"
-            spellCheck={false}
-            value={telefone}
-            onChange={(e) => setTelefone(e.target.value)}
-            placeholder="(11) 99999-9999…"
-            className="campo-base w-full font-mono tabular-nums"
-          />
-          {telefoneNormalizado && (
-            <p className="mt-1.5 text-xs text-[var(--status-success-ink)]">
-              Formato salvo: <span className="font-mono tabular-nums">{telefoneNormalizado}</span>
-            </p>
-          )}
-          {telefoneInvalido && (
-            <p className="mt-1.5 text-xs text-[var(--status-danger-ink)]">
-              Telefone inválido. Informe DDD e número.
-            </p>
-          )}
-        </div>
+        <div className="flex flex-col gap-3 rounded-xl border border-borda bg-subtle/35 p-3.5">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-tinta-secundaria">Cliente</span>
+            <div
+              role="radiogroup"
+              aria-label="Tipo de cliente"
+              className="grid grid-cols-2 rounded-xl border border-borda bg-subtle p-1"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={modoCliente === 'cadastrado'}
+                onClick={() => setModoCliente('cadastrado')}
+                className={`foco-visivel cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  modoCliente === 'cadastrado'
+                    ? 'bg-elevated text-tinta shadow-2xs'
+                    : 'text-tinta-suave hover:text-tinta'
+                }`}
+              >
+                Cliente cadastrado
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={modoCliente === 'novo'}
+                onClick={() => setModoCliente('novo')}
+                className={`foco-visivel cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  modoCliente === 'novo'
+                    ? 'bg-elevated text-tinta shadow-2xs'
+                    : 'text-tinta-suave hover:text-tinta'
+                }`}
+              >
+                Novo cliente
+              </button>
+            </div>
+          </div>
 
-        <div>
-          <label
-            htmlFor="novo-nome"
-            className="mb-1.5 block text-sm font-medium text-tinta-secundaria"
-          >
-            Nome (opcional)
-          </label>
-          <input
-            id="novo-nome"
-            name="nomeCliente"
-            value={nome}
-            onChange={(e) => setNome(e.target.value)}
-            maxLength={100}
-            placeholder="Nome do cliente…"
-            className="campo-base w-full"
-          />
-          <p className="mt-1 text-xs text-tinta-suave">
-            Se o cliente já tiver nome cadastrado, o nome atual é mantido.
-          </p>
+          {modoCliente === 'cadastrado' ? (
+            <div className="flex flex-col gap-2.5">
+              <div>
+                <label
+                  htmlFor="buscar-cliente-cadastrado"
+                  className="mb-1.5 block text-xs font-medium text-tinta-secundaria"
+                >
+                  Buscar cliente
+                </label>
+                <input
+                  id="buscar-cliente-cadastrado"
+                  type="search"
+                  value={buscaCliente}
+                  onChange={(e) => setBuscaCliente(e.target.value)}
+                  placeholder="Buscar por nome ou telefone…"
+                  className="campo-base w-full"
+                />
+              </div>
+
+              {clienteSelecionado && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-acento/40 bg-acento-suave/50 px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-tinta">
+                      {clienteSelecionado.nome?.trim() || 'Cliente sem nome'}
+                    </p>
+                    <p className="font-mono text-[11px] text-tinta-secundaria tabular-nums">
+                      {clienteSelecionado.telefone}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setClienteSelecionadoId(null)}
+                    className="foco-visivel shrink-0 cursor-pointer rounded px-2 py-1 text-[11px] font-semibold text-acento-suave-tinta hover:underline"
+                  >
+                    Trocar
+                  </button>
+                </div>
+              )}
+
+              {clientesEstado.status === 'carregando' && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  aria-label="Carregando clientes cadastrados"
+                  className="flex flex-col gap-1.5"
+                >
+                  <Skeleton className="h-11 w-full rounded-xl" />
+                  <Skeleton className="h-11 w-full rounded-xl" />
+                  <Skeleton className="h-11 w-full rounded-xl" />
+                </div>
+              )}
+
+              {clientesEstado.status === 'erro' && (
+                <ErrorState mensagem={clientesEstado.mensagem} />
+              )}
+
+              {clientesEstado.status === 'sucesso' && clientesFiltrados.length === 0 && (
+                <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-borda bg-elevated p-4 text-center">
+                  <p className="text-xs text-tinta-suave">
+                    {buscaCliente.trim()
+                      ? 'Nenhum cliente encontrado para essa busca.'
+                      : 'Nenhum cliente cadastrado ainda.'}
+                  </p>
+                  <Button
+                    type="button"
+                    variante="secundario"
+                    tamanho="sm"
+                    onClick={() => alternarParaNovoCliente(true)}
+                  >
+                    Cadastrar novo cliente
+                  </Button>
+                </div>
+              )}
+
+              {clientesEstado.status === 'sucesso' && clientesFiltrados.length > 0 && (
+                <div
+                  role="listbox"
+                  aria-label="Clientes cadastrados"
+                  className="max-h-52 divide-y divide-borda overflow-y-auto rounded-xl border border-borda bg-elevated"
+                >
+                  {clientesFiltrados.map((cliente) => {
+                    const selecionado = cliente.id === clienteSelecionadoId;
+                    return (
+                      <button
+                        key={cliente.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selecionado}
+                        onClick={() => setClienteSelecionadoId(selecionado ? null : cliente.id)}
+                        className={`foco-visivel flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors ${
+                          selecionado
+                            ? 'bg-acento-suave/60 text-acento-suave-tinta'
+                            : 'hover:bg-subtle/60'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-tinta">
+                            {cliente.nome?.trim() || 'Cliente sem nome'}
+                          </p>
+                          <p className="font-mono text-xs text-tinta-suave tabular-nums">
+                            {cliente.telefone}
+                          </p>
+                        </div>
+                        {selecionado && (
+                          <span className="shrink-0 text-xs font-semibold text-acento">
+                            Selecionado
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <div>
+                <label
+                  htmlFor="novo-telefone"
+                  className="mb-1.5 block text-sm font-medium text-tinta-secundaria"
+                >
+                  Telefone do cliente
+                </label>
+                <input
+                  id="novo-telefone"
+                  name="telefone"
+                  type="tel"
+                  spellCheck={false}
+                  value={telefone}
+                  onChange={(e) => setTelefone(e.target.value)}
+                  placeholder="(11) 99999-9999…"
+                  className="campo-base w-full font-mono tabular-nums"
+                />
+                {telefoneNormalizado && (
+                  <p className="mt-1.5 text-xs text-[var(--status-success-ink)]">
+                    Formato salvo:{' '}
+                    <span className="font-mono tabular-nums">{telefoneNormalizado}</span>
+                  </p>
+                )}
+                {telefoneInvalido && (
+                  <p className="mt-1.5 text-xs text-[var(--status-danger-ink)]">
+                    Telefone inválido. Informe DDD e número.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="novo-nome"
+                  className="mb-1.5 block text-sm font-medium text-tinta-secundaria"
+                >
+                  Nome (opcional)
+                </label>
+                <input
+                  id="novo-nome"
+                  name="nomeCliente"
+                  value={nome}
+                  onChange={(e) => setNome(e.target.value)}
+                  maxLength={100}
+                  placeholder="Nome do cliente…"
+                  className="campo-base w-full"
+                />
+                <p className="mt-1 text-xs text-tinta-suave">
+                  Se o cliente já tiver nome cadastrado, o nome atual é mantido.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

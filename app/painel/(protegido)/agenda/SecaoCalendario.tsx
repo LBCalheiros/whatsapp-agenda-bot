@@ -9,6 +9,8 @@ import { ErrorState } from '@/components/ui/ErrorState';
 import {
   adicionarDiasYYYYMMDD,
   adicionarMesesYYYYMMDD,
+  agendamentoConflitaComBloqueio,
+  bloquearSobrepoeDiaBRT,
   calcularIntervaloHoras,
   calcularLayoutBlocosSemana,
   criarFiltrosStatusPadrao,
@@ -16,6 +18,7 @@ import {
   extrairDataHoraBRT,
   FiltrosStatusCalendario,
   formatarCabecalhoDia,
+  formatarDataCurtaDDMMYYYY,
   formatarTituloSemana,
   gerarGradeMes,
   gerarProximos7Dias,
@@ -30,6 +33,7 @@ import {
   StatusAgendamentoCalendario,
   TODOS_STATUS_CALENDARIO,
 } from '@/lib/calendario';
+import { formatarDataHoraBRT } from '@/lib/formatacao';
 
 export type { StatusAgendamentoCalendario };
 
@@ -46,6 +50,15 @@ export type AgendamentoCalendario = {
   data_hora: string;
   status: StatusAgendamentoCalendario;
   observacoes: string | null;
+};
+
+export type BloqueioCalendario = {
+  id: number;
+  profissional_id: number;
+  profissional_nome: string;
+  inicio: string;
+  fim: string;
+  motivo: string | null;
 };
 
 type ItemCalendario = AgendamentoCalendario & {
@@ -131,18 +144,26 @@ export function caminhoCalendarioMesAtual(agora: Date = new Date()): string {
   return `/api/agendamentos?dataInicio=${grade.inicio}&dataFim=${grade.fim}`;
 }
 
+export function caminhoBloqueiosCalendarioMesAtual(agora: Date = new Date()): string {
+  const hoje = obterHojeYYYYMMDD(agora);
+  const grade = gerarGradeMes(hoje);
+  return `/api/disponibilidade/bloqueios?escopo=agenda&dataInicio=${grade.inicio}&dataFim=${grade.fim}`;
+}
+
 export function useEstadoCalendario(
   ativo: boolean,
   modoInicial: ModoCalendario = 'mes',
   inicioSemanaAPartirDaReferenciaInicial = false,
+  dataInicial?: string,
 ) {
   const hoje = useMemo(() => obterHojeYYYYMMDD(), []);
+  const referenciaInicial = dataInicial ?? hoje;
   const [modo, setModo] = useState<ModoCalendario>(modoInicial);
   const [semanaAPartirDaReferencia, setSemanaAPartirDaReferencia] = useState<boolean>(
     inicioSemanaAPartirDaReferenciaInicial,
   );
-  const [dataReferencia, setDataReferencia] = useState<string>(hoje);
-  const [diaSelecionado, setDiaSelecionado] = useState<string>(hoje);
+  const [dataReferencia, setDataReferencia] = useState<string>(referenciaInicial);
+  const [diaSelecionado, setDiaSelecionado] = useState<string>(referenciaInicial);
   const [agendamentoDestacadoId, setAgendamentoDestacadoId] = useState<number | null>(null);
   const [transicao, setTransicao] = useState<TipoTransicao>('nenhuma');
   const [filtrosStatus, setFiltrosStatus] = useState<FiltrosStatusCalendario>(() =>
@@ -166,7 +187,38 @@ export function useEstadoCalendario(
     return `/api/agendamentos?dataInicio=${intervalo.inicio}&dataFim=${intervalo.fim}`;
   }, [ativo, intervalo.inicio, intervalo.fim]);
 
+  const caminhoBloqueios = useMemo(() => {
+    if (!ativo) return null;
+    return `/api/disponibilidade/bloqueios?escopo=agenda&dataInicio=${intervalo.inicio}&dataFim=${intervalo.fim}`;
+  }, [ativo, intervalo.inicio, intervalo.fim]);
+
   const estadoApi = useApiPolling<AgendamentoCalendario[]>(caminho, INTERVALO_POLLING_MS);
+  const estadoBloqueiosApi = useApiPolling<BloqueioCalendario[]>(
+    caminhoBloqueios,
+    INTERVALO_POLLING_MS,
+  );
+
+  const bloqueios = useMemo(
+    () => (estadoBloqueiosApi.status === 'sucesso' ? estadoBloqueiosApi.dados : []),
+    [estadoBloqueiosApi],
+  );
+
+  const bloqueiosPorDia = useMemo(() => {
+    const mapa = new Map<string, BloqueioCalendario[]>();
+    if (bloqueios.length === 0) return mapa;
+    for (const dia of intervalo.dias) {
+      const doDia = bloqueios.filter((b) => bloquearSobrepoeDiaBRT(b.inicio, b.fim, dia.data));
+      if (doDia.length > 0) {
+        mapa.set(dia.data, doDia);
+      }
+    }
+    return mapa;
+  }, [bloqueios, intervalo.dias]);
+
+  const bloqueiosDoDia = useMemo(
+    () => bloqueiosPorDia.get(diaSelecionado) ?? [],
+    [bloqueiosPorDia, diaSelecionado],
+  );
 
   const itens = useMemo<ItemCalendario[]>(() => {
     if (estadoApi.status !== 'sucesso') return [];
@@ -204,6 +256,17 @@ export function useEstadoCalendario(
     () => porDia.get(diaSelecionado) ?? [],
     [porDia, diaSelecionado],
   );
+
+  const idsConflitoBloqueio = useMemo(() => {
+    const conjunto = new Set<number>();
+    if (bloqueios.length === 0) return conjunto;
+    for (const item of itens) {
+      if (agendamentoConflitaComBloqueio(item, bloqueios)) {
+        conjunto.add(item.id);
+      }
+    }
+    return conjunto;
+  }, [itens, bloqueios]);
 
   function alternarFiltroStatus(status: StatusAgendamentoCalendario) {
     setFiltrosStatus((anterior) => {
@@ -282,6 +345,9 @@ export function useEstadoCalendario(
     itens,
     porDia,
     agendamentosDoDia,
+    bloqueiosPorDia,
+    bloqueiosDoDia,
+    idsConflitoBloqueio,
     alternarFiltroStatus,
     irParaHoje,
     irParaMesAno,
@@ -308,11 +374,14 @@ export function PainelDiaCalendario({
     diaSelecionado,
     agendamentoDestacadoId,
     agendamentosDoDia,
+    bloqueiosDoDia,
+    idsConflitoBloqueio,
     irParaHoje,
     setAgendamentoDestacadoId,
   } = calendario;
 
   const ehHoje = diaSelecionado === hoje;
+  const temConflitoBloqueio = agendamentosDoDia.some((ag) => idsConflitoBloqueio.has(ag.id));
   const canceladosSubstituidos = useMemo(
     () =>
       obterIdsCanceladosSubstituidos(
@@ -360,6 +429,36 @@ export function PainelDiaCalendario({
         </Button>
       </div>
 
+      {bloqueiosDoDia.length > 0 && (
+        <div
+          role={temConflitoBloqueio ? 'alert' : 'status'}
+          className="flex flex-col gap-1.5 rounded-xl border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-xs text-[var(--status-danger-ink)]"
+        >
+          <p className="font-semibold">
+            {bloqueiosDoDia.length === 1
+              ? 'Dia com bloqueio na agenda'
+              : 'Dia com bloqueios na agenda'}
+          </p>
+          <ul className="flex flex-col gap-1">
+            {bloqueiosDoDia.map((b) => (
+              <li key={b.id} className="leading-snug">
+                <span className="font-medium">{b.profissional_nome}</span> ·{' '}
+                <span className="font-mono tabular-nums">
+                  {formatarDataHoraBRT(b.inicio)} até {formatarDataHoraBRT(b.fim)}
+                </span>
+                {b.motivo ? ` — ${b.motivo}` : ''}
+              </li>
+            ))}
+          </ul>
+          {temConflitoBloqueio && (
+            <p className="mt-0.5 border-t border-[var(--status-danger-border)] pt-1.5 font-medium">
+              Há agendamentos marcados em conflito com este bloqueio. Reagende ou comunique
+              diretamente o cliente.
+            </p>
+          )}
+        </div>
+      )}
+
       {agendamentosDoDia.length === 0 ? (
         <div className="rounded-xl border border-dashed border-borda p-5 text-center text-xs text-tinta-suave">
           Nenhum agendamento neste dia.
@@ -371,6 +470,7 @@ export function PainelDiaCalendario({
             const cancelado = ag.status === 'cancelado';
             const substituido = cancelado && canceladosSubstituidos.has(ag.id);
             const editavelEmProximos = ag.status === 'agendado' || ag.status === 'confirmado';
+            const emDiaBloqueado = idsConflitoBloqueio.has(ag.id);
 
             if (substituido) {
               return (
@@ -448,9 +548,16 @@ export function PainelDiaCalendario({
                         ({ag.duracao_minutos}m)
                       </span>
                     </span>
-                    <Badge tom={TONS_STATUS[ag.status]} className="shrink-0 text-[10px]">
-                      {ROTULOS_STATUS[ag.status]}
-                    </Badge>
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      {emDiaBloqueado && (
+                        <Badge tom="perigo" className="shrink-0 text-[10px]">
+                          Em dia bloqueado
+                        </Badge>
+                      )}
+                      <Badge tom={TONS_STATUS[ag.status]} className="shrink-0 text-[10px]">
+                        {ROTULOS_STATUS[ag.status]}
+                      </Badge>
+                    </div>
                   </div>
 
                   <p
@@ -516,6 +623,7 @@ export function SecaoCalendario({
     estadoApi,
     itens,
     porDia,
+    bloqueiosPorDia,
     alternarFiltroStatus,
     irParaMesAno,
     navegar,
@@ -789,6 +897,17 @@ export function SecaoCalendario({
               >
                 {intervalo.dias.map((dia) => {
                   const itensDia = porDia.get(dia.data) ?? [];
+                  const bloqueiosDia = bloqueiosPorDia.get(dia.data) ?? [];
+                  const bloqueado = bloqueiosDia.length > 0;
+                  const motivosBloqueio = bloqueiosDia
+                    .map((b) => b.motivo?.trim())
+                    .filter((m): m is string => Boolean(m));
+                  const tituloBloqueio = bloqueado
+                    ? `Dia bloqueado${motivosBloqueio.length > 0 ? `: ${motivosBloqueio.join('; ')}` : ''}`
+                    : undefined;
+                  const labelDia = bloqueado
+                    ? `${formatarDataCurtaDDMMYYYY(dia.data)}, ${tituloBloqueio}`
+                    : formatarDataCurtaDDMMYYYY(dia.data);
                   const substituidosDia = obterIdsCanceladosSubstituidos(
                     itensDia.map((i) => ({
                       id: i.id,
@@ -808,26 +927,47 @@ export function SecaoCalendario({
                       type="button"
                       onClick={() => selecionarDia(dia.data)}
                       onDoubleClick={() => alterarModo('semana', dia.data)}
+                      title={tituloBloqueio}
+                      aria-label={labelDia}
                       aria-current={ehHoje ? 'date' : undefined}
                       aria-pressed={selecionado}
                       className={`foco-visivel group flex min-h-[54px] min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border p-1 text-left transition-[background-color,border-color,transform] duration-150 @[480px]:min-h-[86px] @[480px]:p-2 ${
-                        selecionado
-                          ? 'border-acento bg-acento-suave/40'
-                          : 'border-borda/80 bg-elevated hover:border-borda-forte hover:bg-subtle/60'
+                        bloqueado
+                          ? selecionado
+                            ? 'border-[var(--status-danger-ink)] bg-[var(--status-danger-bg)] ring-1 ring-inset ring-[var(--status-danger-border)]'
+                            : 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)]/80 hover:border-[var(--status-danger-ink)]/50 hover:bg-[var(--status-danger-bg)]'
+                          : selecionado
+                            ? 'border-acento bg-acento-suave/40'
+                            : 'border-borda/80 bg-elevated hover:border-borda-forte hover:bg-subtle/60'
                       } ${!dia.mesAtual ? 'opacity-45' : ''}`}
                     >
                       <div className="flex w-full items-center justify-between gap-0.5 @[480px]:gap-1">
-                        <span
-                          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold tabular-nums @[480px]:h-6 @[480px]:w-6 @[480px]:text-xs ${
-                            ehHoje
-                              ? 'bg-acento text-acento-tinta'
-                              : selecionado
-                                ? 'text-acento-suave-tinta'
-                                : 'text-tinta'
-                          }`}
-                        >
-                          {dia.diaNumero}
-                        </span>
+                        <div className="flex min-w-0 items-center gap-1">
+                          <span
+                            className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold tabular-nums @[480px]:h-6 @[480px]:w-6 @[480px]:text-xs ${
+                              ehHoje
+                                ? 'bg-acento text-acento-tinta'
+                                : bloqueado
+                                  ? 'text-[var(--status-danger-ink)]'
+                                  : selecionado
+                                    ? 'text-acento-suave-tinta'
+                                    : 'text-tinta'
+                            }`}
+                          >
+                            {dia.diaNumero}
+                          </span>
+                          {bloqueado && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-danger-ink)] @[480px]:hidden"
+                              />
+                              <span className="hidden truncate text-[10px] font-semibold text-[var(--status-danger-ink)] @[480px]:inline">
+                                Bloqueado
+                              </span>
+                            </>
+                          )}
+                        </div>
                         {itensDia.length > 0 && (
                           <span className="font-mono text-[10px] font-medium text-tinta-suave tabular-nums @[480px]:hidden">
                             {itensDia.length}
@@ -888,6 +1028,7 @@ export function SecaoCalendario({
                 <div className="grid grid-cols-7 gap-1">
                   {intervalo.dias.map((dia) => {
                     const itensDia = porDia.get(dia.data) ?? [];
+                    const bloqueado = (bloqueiosPorDia.get(dia.data)?.length ?? 0) > 0;
                     const ehHoje = dia.data === hoje;
                     const selecionado = dia.data === diaSelecionado;
                     return (
@@ -895,12 +1036,21 @@ export function SecaoCalendario({
                         key={dia.data}
                         type="button"
                         onClick={() => selecionarDia(dia.data)}
+                        aria-label={
+                          bloqueado
+                            ? `${formatarDataCurtaDDMMYYYY(dia.data)}, Dia bloqueado`
+                            : formatarDataCurtaDDMMYYYY(dia.data)
+                        }
                         aria-current={ehHoje ? 'date' : undefined}
                         aria-pressed={selecionado}
                         className={`foco-visivel flex min-w-0 cursor-pointer flex-col items-center gap-1 overflow-hidden rounded-xl border py-2 transition-colors ${
-                          selecionado
-                            ? 'border-acento bg-acento-suave text-acento-suave-tinta'
-                            : 'border-borda/80 bg-subtle/40 text-tinta hover:bg-subtle'
+                          bloqueado
+                            ? selecionado
+                              ? 'border-[var(--status-danger-ink)] bg-[var(--status-danger-bg)] text-[var(--status-danger-ink)]'
+                              : 'border-[var(--status-danger-border)] bg-[var(--status-danger-bg)]/80 text-tinta hover:bg-[var(--status-danger-bg)]'
+                            : selecionado
+                              ? 'border-acento bg-acento-suave text-acento-suave-tinta'
+                              : 'border-borda/80 bg-subtle/40 text-tinta hover:bg-subtle'
                         }`}
                       >
                         <span className="text-[10px] font-semibold uppercase opacity-75">
@@ -916,7 +1066,11 @@ export function SecaoCalendario({
                         <span
                           aria-hidden="true"
                           className={`h-1.5 w-1.5 rounded-full ${
-                            itensDia.length > 0 ? 'bg-acento' : 'bg-transparent'
+                            bloqueado
+                              ? 'bg-[var(--status-danger-ink)]'
+                              : itensDia.length > 0
+                                ? 'bg-acento'
+                                : 'bg-transparent'
                           }`}
                         />
                       </button>
@@ -1021,17 +1175,27 @@ export function SecaoCalendario({
                   {intervalo.dias.map((dia) => {
                     const ehHoje = dia.data === hoje;
                     const selecionado = dia.data === diaSelecionado;
+                    const bloqueado = (bloqueiosPorDia.get(dia.data)?.length ?? 0) > 0;
                     return (
                       <button
                         key={dia.data}
                         type="button"
                         onClick={() => selecionarDia(dia.data)}
+                        aria-label={
+                          bloqueado
+                            ? `${formatarDataCurtaDDMMYYYY(dia.data)}, Dia bloqueado`
+                            : formatarDataCurtaDDMMYYYY(dia.data)
+                        }
                         aria-current={ehHoje ? 'date' : undefined}
                         aria-pressed={selecionado}
                         className={`foco-visivel mx-0.5 flex cursor-pointer flex-col items-center rounded-xl py-1.5 transition-colors ${
-                          selecionado
-                            ? 'bg-acento-suave text-acento-suave-tinta'
-                            : 'text-tinta hover:bg-subtle'
+                          bloqueado
+                            ? selecionado
+                              ? 'bg-[var(--status-danger-bg)] text-[var(--status-danger-ink)] ring-1 ring-inset ring-[var(--status-danger-border)]'
+                              : 'bg-[var(--status-danger-bg)]/70 text-tinta hover:bg-[var(--status-danger-bg)]'
+                            : selecionado
+                              ? 'bg-acento-suave text-acento-suave-tinta'
+                              : 'text-tinta hover:bg-subtle'
                         }`}
                       >
                         <span className="text-[11px] font-semibold text-tinta-suave uppercase">
@@ -1044,6 +1208,11 @@ export function SecaoCalendario({
                         >
                           {dia.diaNumero}
                         </span>
+                        {bloqueado && (
+                          <span className="mt-0.5 text-[9px] font-semibold text-[var(--status-danger-ink)]">
+                            Bloqueado
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -1073,13 +1242,20 @@ export function SecaoCalendario({
                       const layoutDia = layoutPorDia.get(dia.data);
                       const selecionado = dia.data === diaSelecionado;
                       const ehHoje = dia.data === hoje;
+                      const bloqueado = (bloqueiosPorDia.get(dia.data)?.length ?? 0) > 0;
 
                       return (
                         <div
                           key={dia.data}
                           onClick={() => selecionarDia(dia.data)}
                           className={`relative border-r border-borda/50 last:border-r-0 ${
-                            selecionado ? 'bg-acento-suave/15' : ''
+                            bloqueado
+                              ? selecionado
+                                ? 'bg-[var(--status-danger-bg)]/70'
+                                : 'bg-[var(--status-danger-bg)]/45'
+                              : selecionado
+                                ? 'bg-acento-suave/15'
+                                : ''
                           }`}
                         >
                           {horas.map((hora, idx) => (
@@ -1195,6 +1371,13 @@ export function SecaoCalendario({
               </label>
             );
           })}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--status-danger-ink)] sm:ml-auto">
+            <span
+              aria-hidden="true"
+              className="h-2 w-2 rounded-full bg-[var(--status-danger-ink)]"
+            />
+            <span>Dia bloqueado</span>
+          </span>
         </div>
       </Card>
 

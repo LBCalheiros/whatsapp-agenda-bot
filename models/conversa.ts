@@ -100,6 +100,7 @@ function lerIdPositivoDoContexto(valor: unknown): number | null {
 }
 
 const MAX_SERVICOS_EXIBIDOS = 7;
+const MAX_AGENDAMENTOS_EXIBIDOS_LISTA = 7;
 
 function suportaListaServicosNoContexto(
   contexto: Record<string, unknown> | null | undefined,
@@ -133,9 +134,11 @@ const ROTULOS_BOTOES_CONHECIDOS: Record<string, string> = {
   pagina_anterior_datas: 'Anterior',
   mais_horarios: 'Mais horários',
   horarios_anteriores: 'Horários anteriores',
-  acao_cancelar_remarcar: 'Cancelar/Reagendar',
+  acao_cancelar_remarcar: 'Alterar ou Encerrar',
   acao_cancelar: 'Cancelar',
   acao_remarcar: 'Reagendar',
+  mais_agendamentos: 'Mais agendamentos',
+  agendamentos_anteriores: 'Anteriores',
   confirmar_cancelamento: 'Cancelar',
   manter_agendamento: 'Manter agendamento',
   confirmar_remarcacao: 'Confirmar',
@@ -1199,7 +1202,7 @@ async function encerrarConversaBotAtual(agendamentoId: number | null = null) {
 async function iniciarFluxoVerAgendamentos(
   telefone: string,
   suportaListaServicos = false,
-  opcoes?: { fallbackParaMenu?: boolean },
+  opcoes?: { fallbackParaMenu?: boolean; deslocamento?: number },
 ) {
   const variantes = variantesDoTelefone(telefone);
   const { rows: clientes } = await pool.query<{ id: number }>(
@@ -1245,7 +1248,57 @@ async function iniciarFluxoVerAgendamentos(
     return;
   }
 
-  // já vem ordenado por data_hora crescente; cobre os mais próximos primeiro
+  if (agendamentos.length > MAX_AGENDAMENTOS_LISTADOS) {
+    const deslocamentoSolicitado = opcoes?.deslocamento ?? 0;
+    const deslocamentoSeguro =
+      deslocamentoSolicitado >= agendamentos.length ? 0 : Math.max(0, deslocamentoSolicitado);
+    const pagina = agendamentos.slice(
+      deslocamentoSeguro,
+      deslocamentoSeguro + MAX_AGENDAMENTOS_EXIBIDOS_LISTA,
+    );
+    const podeVoltar = deslocamentoSeguro > 0;
+    const podeAvancar = deslocamentoSeguro + MAX_AGENDAMENTOS_EXIBIDOS_LISTA < agendamentos.length;
+
+    const lista = pagina
+      .map((a) => `• ${formatarDataHora(new Date(a.data_hora))} - ${a.servico_nome}`)
+      .join('\n');
+
+    await enviarMensagemLista({
+      telefone,
+      corpo: `Seus agendamentos:\n${lista}\n\nToque abaixo para selecionar um agendamento:`,
+      tituloBotao: 'Ver agendamentos',
+      secoes: [
+        {
+          titulo: 'Seus agendamentos',
+          linhas: [
+            ...pagina.map((a) => ({
+              id: `agendamento_${a.id}`,
+              titulo: truncarTituloBotao(
+                formatarDataHora(new Date(a.data_hora)),
+                MAX_CHARS_TITULO_LISTA,
+              ),
+              descricao: truncarTituloBotao(a.servico_nome, 72),
+            })),
+            ...(podeVoltar ? [{ id: 'agendamentos_anteriores', titulo: 'Anteriores' }] : []),
+            ...(podeAvancar ? [{ id: 'mais_agendamentos', titulo: 'Mais agendamentos' }] : []),
+            { id: 'voltar_menu', titulo: 'Voltar' },
+          ],
+        },
+      ],
+    });
+
+    await atualizarEstado(
+      telefone,
+      'fluxo_ver_agendamentos',
+      contextoMenuComFormatoServicos(suportaListaServicos, {
+        agendamentoIds: agendamentos.map((a) => a.id),
+        deslocamentoAgendamentos: deslocamentoSeguro,
+      }),
+    );
+    return;
+  }
+
+  // já vem ordenado por data_hora crescente
   const selecionaveis = agendamentos.slice(0, MAX_AGENDAMENTOS_LISTADOS);
   const incluirBotaoVoltar = selecionaveis.length < MAX_BOTOES_WHATSAPP;
 
@@ -1253,14 +1306,9 @@ async function iniciarFluxoVerAgendamentos(
     .map((a) => `• ${formatarDataHora(new Date(a.data_hora))} - ${a.servico_nome}`)
     .join('\n');
 
-  const aviso =
-    agendamentos.length > MAX_AGENDAMENTOS_LISTADOS
-      ? `\n\nMostrando os ${MAX_AGENDAMENTOS_LISTADOS} mais próximos por aqui. Pra mexer nos outros, fale com um atendente.`
-      : '';
-
   await enviarMensagemBotoes({
     telefone,
-    corpo: `Seus agendamentos:\n${lista}${aviso}\n\nToque em um agendamento abaixo pra ver as opções:`,
+    corpo: `Seus agendamentos:\n${lista}\n\nToque em um agendamento abaixo pra ver as opções:`,
     botoes: [
       ...selecionaveis.map((a) => ({
         id: `agendamento_${a.id}`,
@@ -1309,9 +1357,27 @@ async function processarEscolhaAgendamento(
 ) {
   const agendamentoIds = (contexto?.agendamentoIds as number[]) ?? [];
   const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+  const deslocamentoAtual =
+    typeof contexto?.deslocamentoAgendamentos === 'number' ? contexto.deslocamentoAgendamentos : 0;
+
+  if (entrada.tipo === 'botao' && entrada.id === 'mais_agendamentos') {
+    await iniciarFluxoVerAgendamentos(telefone, suportaListaServicos, {
+      deslocamento: deslocamentoAtual + MAX_AGENDAMENTOS_EXIBIDOS_LISTA,
+    });
+    return;
+  }
+
+  if (entrada.tipo === 'botao' && entrada.id === 'agendamentos_anteriores') {
+    await iniciarFluxoVerAgendamentos(telefone, suportaListaServicos, {
+      deslocamento: Math.max(0, deslocamentoAtual - MAX_AGENDAMENTOS_EXIBIDOS_LISTA),
+    });
+    return;
+  }
 
   if (entrada.tipo !== 'botao' || !entrada.id.startsWith('agendamento_')) {
-    const temBotaoVoltar = agendamentoIds.length < MAX_BOTOES_WHATSAPP;
+    const temBotaoVoltar =
+      agendamentoIds.length < MAX_BOTOES_WHATSAPP ||
+      agendamentoIds.length > MAX_AGENDAMENTOS_LISTADOS;
     await enviarMensagemTexto(
       telefone,
       temBotaoVoltar
@@ -1350,9 +1416,9 @@ async function processarEscolhaAgendamento(
     corpo: `O que você quer fazer com o agendamento de ${formatarDataHora(new Date(agendamento.data_hora))}?`,
     botoes: limiteMaximoAgendamentos
       ? [
-          { id: 'acao_cancelar_remarcar', titulo: 'Cancelar/Reagendar' },
+          { id: 'acao_cancelar_remarcar', titulo: 'Alterar ou Encerrar' },
           { id: 'menu_atendente', titulo: 'Falar com atendente' },
-          { id: 'cancelamento_encerrar_bot', titulo: 'Encerrar atendimento' },
+          ...BOTAO_VOLTAR,
         ]
       : [
           { id: 'acao_cancelar', titulo: 'Cancelar' },
@@ -1379,6 +1445,7 @@ async function processarAcaoAgendamento(
   const agendamentoId = lerIdPositivoDoContexto(contexto?.agendamentoId);
   const suportaListaServicos = suportaListaServicosNoContexto(contexto);
   const menuCompacto = contexto?.menuCompacto === true;
+  const menuAcaoComEncerrar = contexto?.menuAcaoComEncerrar === true;
   if (agendamentoId === null) {
     await resetarSessaoInvalida(telefone);
     return;
@@ -1391,13 +1458,16 @@ async function processarAcaoAgendamento(
       botoes: [
         { id: 'acao_cancelar', titulo: 'Cancelar' },
         { id: 'acao_remarcar', titulo: 'Reagendar' },
-        ...BOTAO_VOLTAR,
+        { id: 'cancelamento_encerrar_bot', titulo: 'Encerrar atendimento' },
       ],
     });
     await atualizarEstado(
       telefone,
       'fluxo_agendamento_acao',
-      contextoMenuComFormatoServicos(suportaListaServicos, { agendamentoId }),
+      contextoMenuComFormatoServicos(suportaListaServicos, {
+        agendamentoId,
+        menuAcaoComEncerrar: true,
+      }),
     );
     return;
   }
@@ -1446,8 +1516,10 @@ async function processarAcaoAgendamento(
   await enviarMensagemTexto(
     telefone,
     menuCompacto
-      ? 'Por favor, toque em Cancelar/Reagendar, Falar com atendente ou Encerrar atendimento.'
-      : 'Por favor, toque em Cancelar, Reagendar ou Voltar.',
+      ? 'Por favor, toque em Alterar ou Encerrar, Falar com atendente ou Voltar.'
+      : menuAcaoComEncerrar
+        ? 'Por favor, toque em Cancelar, Reagendar ou Encerrar atendimento.'
+        : 'Por favor, toque em Cancelar, Reagendar ou Voltar.',
   );
 }
 

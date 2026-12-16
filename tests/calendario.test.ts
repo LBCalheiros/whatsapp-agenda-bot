@@ -1,6 +1,7 @@
 import {
   adicionarDiasYYYYMMDD,
   adicionarMesesYYYYMMDD,
+  agendamentoConflitaComBloqueio,
   bloquearSobrepoeDiaBRT,
   calcularColunasDia,
   calcularIntervaloHoras,
@@ -235,5 +236,89 @@ describe('lib/calendario', () => {
     expect(bloquearSobrepoeDiaBRT(inicio, fim, '2026-12-15')).toBe(false);
     expect(bloquearSobrepoeDiaBRT(inicio, fim, '2026-12-16')).toBe(true);
     expect(bloquearSobrepoeDiaBRT(inicio, fim, '2026-12-17')).toBe(false);
+  });
+
+  test('agendamentoConflitaComBloqueio detecta sobreposição apenas para ativos do mesmo profissional', () => {
+    const bloqueios = [
+      {
+        profissional_id: 1,
+        inicio: '2026-12-16T12:00:00.000Z',
+        fim: '2026-12-16T15:00:00.000Z',
+      },
+    ];
+
+    expect(
+      agendamentoConflitaComBloqueio(
+        {
+          data_hora: '2026-12-16T13:00:00.000Z',
+          duracao_minutos: 30,
+          profissional_id: 1,
+          status: 'agendado',
+        },
+        bloqueios,
+      ),
+    ).toBe(true);
+
+    expect(
+      agendamentoConflitaComBloqueio(
+        {
+          data_hora: '2026-12-16T14:45:00.000Z',
+          duracao_minutos: 30,
+          profissional_id: 1,
+          status: 'confirmado',
+        },
+        bloqueios,
+      ),
+    ).toBe(true);
+
+    // Bloqueio parcial fora do horário do agendamento (termina exatamente quando começa)
+    expect(
+      agendamentoConflitaComBloqueio(
+        {
+          data_hora: '2026-12-16T15:00:00.000Z',
+          duracao_minutos: 30,
+          profissional_id: 1,
+          status: 'agendado',
+        },
+        bloqueios,
+      ),
+    ).toBe(false);
+
+    // Profissional diferente não conflita
+    expect(
+      agendamentoConflitaComBloqueio(
+        {
+          data_hora: '2026-12-16T13:00:00.000Z',
+          duracao_minutos: 30,
+          profissional_id: 2,
+          status: 'agendado',
+        },
+        bloqueios,
+      ),
+    ).toBe(false);
+
+    // Cancelado ou concluído não conflita
+    expect(
+      agendamentoConflitaComBloqueio(
+        {
+          data_hora: '2026-12-16T13:00:00.000Z',
+          duracao_minutos: 30,
+          profissional_id: 1,
+          status: 'cancelado',
+        },
+        bloqueios,
+      ),
+    ).toBe(false);
+    expect(
+      agendamentoConflitaComBloqueio(
+        {
+          data_hora: '2026-12-16T13:00:00.000Z',
+          duracao_minutos: 30,
+          profissional_id: 1,
+          status: 'completo',
+        },
+        bloqueios,
+      ),
+    ).toBe(false);
   });
 });

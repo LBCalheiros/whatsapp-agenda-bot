@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Skeleton, SkeletonLinhas } from '@/components/ui/Skeleton';
-import { DetalheCliente } from './DetalheCliente';
+import { DetalheCliente, ResultadoExclusaoClienteLGPD } from './DetalheCliente';
 
 type OrdenacaoClientes = 'recentes' | 'nome' | 'agendamentos' | 'comparecimento';
 
@@ -53,6 +53,7 @@ export default function ClientesPage() {
   const [filtroLembretes, setFiltroLembretes] = useState<'todos' | 'true' | 'false'>('todos');
   const [ordenar, setOrdenar] = useState<OrdenacaoClientes>('recentes');
   const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
+  const [feedbackExclusao, setFeedbackExclusao] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -201,6 +202,23 @@ export default function ClientesPage() {
 
       {estado.status === 'erro' && <ErrorState mensagem={estado.mensagem} />}
 
+      {feedbackExclusao && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-[var(--status-success-border)] bg-[var(--status-success-bg)] px-4 py-2.5 text-xs font-medium text-[var(--status-success-ink)]"
+        >
+          <span>{feedbackExclusao}</span>
+          <button
+            type="button"
+            onClick={() => setFeedbackExclusao(null)}
+            className="foco-visivel cursor-pointer rounded px-1.5 py-0.5 font-semibold hover:underline"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
       {/* Grade lista + detalhes */}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(360px,1fr)_minmax(360px,460px)]">
         <section
@@ -227,7 +245,10 @@ export default function ClientesPage() {
                   <li key={cliente.id}>
                     <button
                       type="button"
-                      onClick={() => setSelecionadoId(cliente.id)}
+                      onClick={() => {
+                        setFeedbackExclusao(null);
+                        setSelecionadoId(cliente.id);
+                      }}
                       className={`foco-visivel w-full cursor-pointer rounded-2xl border px-4 py-3 text-left transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.99] ${
                         ativo
                           ? 'border-acento bg-acento-suave text-acento-suave-tinta'
@@ -310,6 +331,12 @@ export default function ClientesPage() {
               onVoltarMobile={() => setSelecionadoId(null)}
               onAtualizado={() => {
                 // apiFetch já invalida /api/clientes automaticamente
+              }}
+              onExcluido={(resultado: ResultadoExclusaoClienteLGPD) => {
+                setSelecionadoId(null);
+                setFeedbackExclusao(
+                  `Dados do cliente apagados (LGPD): ${resultado.agendamentosRemovidos} agendamento(s), ${resultado.atendimentosRemovidos} atendimento(s) e ${resultado.conversasBotRemovidas} conversa(s) do bot removidos.`,
+                );
               }}
             />
           )}

@@ -4,8 +4,12 @@ jest.mock('@/infra/autenticacaoMiddleware', () => ({
 
 import { pool } from '@/infra/database';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
-import { obterEstatisticasDashboard } from '@/models/agendamento';
+import {
+  listarAgendamentosEmDiasBloqueados,
+  obterEstatisticasDashboard,
+} from '@/models/agendamento';
 import { GET as getDashboard } from '@/app/api/dashboard/route';
+import { GET as getBloqueios } from '@/app/api/disponibilidade/bloqueios/route';
 
 const mockSessao = obterSessaoAtual as jest.Mock;
 
@@ -69,6 +73,7 @@ describe('models/agendamento + /api/dashboard estatísticas (integração)', () 
   });
 
   afterAll(async () => {
+    await pool.query(`DELETE FROM indisponibilidades WHERE profissional_id = $1`, [profissionalId]);
     await pool.query(`DELETE FROM agendamentos WHERE cliente_id = $1`, [clienteId]);
     await pool.query(`DELETE FROM clientes WHERE id = $1`, [clienteId]);
     await pool.query(`DELETE FROM servicos WHERE id = ANY($1::int[])`, [[servicoAId, servicoBId]]);
@@ -129,7 +134,71 @@ describe('models/agendamento + /api/dashboard estatísticas (integração)', () 
 
     expect(body).toHaveProperty('resumo');
     expect(body).toHaveProperty('estatisticas');
+    expect(body).toHaveProperty('agendamentosEmDiasBloqueados');
+    expect(Array.isArray(body.agendamentosEmDiasBloqueados)).toBe(true);
     expect(body.estatisticas.ultimos7Dias).toHaveLength(7);
     expect(body.estatisticas.proximos7Dias).toHaveLength(7);
+  });
+
+  it('lista agendamentos ativos em dias bloqueados sem expor preço e consulta bloqueios por período', async () => {
+    const { rows: canceladoRows } = await pool.query<{ id: number }>(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, '2026-07-16T16:00:00Z', 'cancelado', 30, 80)
+       RETURNING id`,
+      [clienteId, profissionalId, servicoAId],
+    );
+
+    const { rows: bloqueiosInseridos } = await pool.query<{ id: number }>(
+      `INSERT INTO indisponibilidades (profissional_id, inicio, fim, motivo)
+       VALUES
+         ($1, '2026-07-16T03:00:00Z', '2026-07-17T03:00:00Z', 'Feriado local'),
+         ($1, '2026-07-16T13:30:00Z', '2026-07-16T15:00:00Z', 'Reunião interna'),
+         ($1, '2026-07-17T16:00:00Z', '2026-07-17T19:00:00Z', 'Bloqueio parcial à tarde')
+       RETURNING id`,
+      [profissionalId],
+    );
+
+    try {
+      const conflitos = await listarAgendamentosEmDiasBloqueados(agoraFixo);
+      const doProfissional = conflitos.filter((c) => c.profissional_id === profissionalId);
+
+      // 2026-07-16T14:00Z (confirmado) está sob 2 bloqueios -> deduplicado para 1 registro
+      // 2026-07-16T16:00Z (cancelado) é ignorado
+      // 2026-07-17T14:00Z (agendado, 45m -> termina 14:45Z) não sobrepõe o bloqueio das 16:00Z
+      expect(doProfissional).toHaveLength(1);
+      expect(doProfissional[0]).toMatchObject({
+        profissional_id: profissionalId,
+        profissional_nome: 'Prof Dashboard Stats Jest',
+        status: 'confirmado',
+        servico_nome: 'Serviço A Dash Jest',
+        bloqueio_motivo: 'Feriado local',
+      });
+      expect(doProfissional[0]).not.toHaveProperty('preco');
+
+      mockSessao.mockResolvedValue({
+        usuarioId: 2,
+        role: 'funcionario',
+        profissionalId,
+        versaoToken: 0,
+      });
+      const respBloqueios = await getBloqueios(
+        new Request(
+          'http://localhost/api/disponibilidade/bloqueios?escopo=agenda&dataInicio=2026-07-15&dataFim=2026-07-18',
+        ),
+      );
+      expect(respBloqueios.status).toBe(200);
+      const bloqueiosJson = await respBloqueios.json();
+      const encontrados = bloqueiosJson.filter(
+        (b: { profissional_id: number }) => b.profissional_id === profissionalId,
+      );
+      expect(encontrados).toHaveLength(3);
+      expect(encontrados[0].profissional_nome).toBe('Prof Dashboard Stats Jest');
+    } finally {
+      await pool.query(`DELETE FROM indisponibilidades WHERE id = ANY($1::int[])`, [
+        bloqueiosInseridos.map((b) => b.id),
+      ]);
+      await pool.query(`DELETE FROM agendamentos WHERE id = $1`, [canceladoRows[0].id]);
+    }
   });
 });
