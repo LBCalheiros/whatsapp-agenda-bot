@@ -22,6 +22,27 @@ type RegraDisponibilidade = {
   antecedencia_minima_horas: number;
 };
 
+export type FaixaAgendamentoOcupado = {
+  inicioMs: number;
+  fimSemPausaMs: number;
+  intervaloMs: number;
+};
+
+export function slotConflitaComAgendamentos(
+  slotMs: number,
+  duracaoMs: number,
+  pausaNovaMs: number,
+  faixasOcupadas: readonly FaixaAgendamentoOcupado[],
+): boolean {
+  const slotFimMs = slotMs + duracaoMs;
+  const pausaCandidatoMs = Math.max(0, pausaNovaMs);
+
+  return faixasOcupadas.some((f) => {
+    const margemMs = Math.max(Math.max(0, f.intervaloMs), pausaCandidatoMs);
+    return slotMs < f.fimSemPausaMs + margemMs && slotFimMs + margemMs > f.inicioMs;
+  });
+}
+
 function validarRegra(horarioInicio: string, horarioFim: string) {
   if (horarioInicio >= horarioFim) {
     throw new AppError('Horário inicial precisa ser antes do horário final');
@@ -254,6 +275,9 @@ export async function consultarHorariosDisponiveis(
 
   const inicioDia = paraInstanteReal(inicioDiaLocal);
   const fimDia = paraInstanteReal(fimDiaLocal);
+  const pausaNovaMs = Math.max(0, opcoes?.intervaloMinutos ?? 0) * 60_000;
+  const margemBuscaAnteriorMs = Math.max(MARGEM_MAXIMA_BUSCA_MS, pausaNovaMs);
+  const margemBuscaPosteriorMs = Math.max(MARGEM_MAXIMA_BUSCA_MS, duracaoMs + pausaNovaMs);
 
   const [{ rows: ocupados }, { rows: bloqueios }] = await Promise.all([
     pool.query<{ data_hora: string; duracao_minutos: number; intervalo_minutos: number }>(
@@ -267,8 +291,8 @@ export async function consultarHorariosDisponiveis(
          AND ($4::integer IS NULL OR a.id <> $4)`,
       [
         profissionalId,
-        new Date(inicioDia.getTime() - MARGEM_MAXIMA_BUSCA_MS),
-        new Date(fimDia.getTime() + MARGEM_MAXIMA_BUSCA_MS),
+        new Date(inicioDia.getTime() - margemBuscaAnteriorMs),
+        new Date(fimDia.getTime() + margemBuscaPosteriorMs),
         agendamentoIdIgnorado ?? null,
       ],
     ),
@@ -281,12 +305,13 @@ export async function consultarHorariosDisponiveis(
         ),
   ]);
 
-  const pausaNovaMs = Math.max(0, opcoes?.intervaloMinutos ?? 0) * 60_000;
-  const faixasOcupadas = ocupados.map((r) => {
+  const faixasOcupadas: FaixaAgendamentoOcupado[] = ocupados.map((r) => {
     const inicioMs = new Date(r.data_hora).getTime();
-    const inicio = new Date(inicioMs);
-    const fim = new Date(inicioMs + (r.duracao_minutos + (r.intervalo_minutos ?? 0)) * 60_000);
-    return { inicio, fim };
+    return {
+      inicioMs,
+      fimSemPausaMs: inicioMs + r.duracao_minutos * 60_000,
+      intervaloMs: Math.max(0, r.intervalo_minutos ?? 0) * 60_000,
+    };
   });
 
   const faixasBloqueadas = bloqueios.map((b) => ({
@@ -301,16 +326,13 @@ export async function consultarHorariosDisponiveis(
       return false;
     }
 
-    const slotFim = new Date(slot.getTime() + duracaoMs);
-    const slotFimComPausa = new Date(slotFim.getTime() + pausaNovaMs);
-
-    const conflitaAgendamento = faixasOcupadas.some(
-      (f) => slot < f.fim && slotFimComPausa > f.inicio,
-    );
-    if (conflitaAgendamento) return false;
+    if (slotConflitaComAgendamentos(slot.getTime(), duracaoMs, pausaNovaMs, faixasOcupadas)) {
+      return false;
+    }
 
     if (modoManual) return true;
 
+    const slotFim = new Date(slot.getTime() + duracaoMs);
     const conflitaBloqueio = faixasBloqueadas.some((b) => slot < b.fim && slotFim > b.inicio);
     return !conflitaBloqueio;
   });
@@ -327,7 +349,7 @@ type DadosGradeLote = {
       horario_fim: string;
     }
   >;
-  ocupadosPorProf: Map<number, Array<{ inicio: number; fim: number }>>;
+  ocupadosPorProf: Map<number, FaixaAgendamentoOcupado[]>;
   bloqueiosPorProf: Map<number, Array<{ inicio: number; fim: number }>>;
 };
 
@@ -379,8 +401,8 @@ async function carregarDadosGradeParaProfissionais(
          AND ($4::integer IS NULL OR a.id <> $4)`,
       [
         ids,
-        new Date(inicioJanela.getTime() - MARGEM_MAXIMA_BUSCA_MS),
-        new Date(fimJanela.getTime() + MARGEM_MAXIMA_BUSCA_MS),
+        new Date(inicioJanela.getTime() - MARGEM_MAXIMA_BUSCA_MS * 2),
+        new Date(fimJanela.getTime() + MARGEM_MAXIMA_BUSCA_MS * 2),
         agendamentoIdIgnorado ?? null,
       ],
     ),
@@ -402,13 +424,14 @@ async function carregarDadosGradeParaProfissionais(
     regrasPorProfDia.set(`${r.profissional_id}:${r.dia_semana}`, r);
   }
 
-  const ocupadosPorProf = new Map<number, Array<{ inicio: number; fim: number }>>();
+  const ocupadosPorProf = new Map<number, FaixaAgendamentoOcupado[]>();
   for (const o of ocupados) {
     const ini = new Date(o.data_hora).getTime();
     const lista = ocupadosPorProf.get(o.profissional_id) ?? [];
     lista.push({
-      inicio: ini,
-      fim: ini + (o.duracao_minutos + (o.intervalo_minutos ?? 0)) * 60_000,
+      inicioMs: ini,
+      fimSemPausaMs: ini + o.duracao_minutos * 60_000,
+      intervaloMs: Math.max(0, o.intervalo_minutos ?? 0) * 60_000,
     });
     ocupadosPorProf.set(o.profissional_id, lista);
   }
@@ -527,7 +550,7 @@ function coletarSlotsDoDiaEmLote(
       if (conjuntoDia.has(slotMs)) continue;
 
       const slotFimMs = slotMs + duracaoMs;
-      if (faixasOc.some((f) => slotMs < f.fim && slotFimMs + pausaNovaMs > f.inicio)) {
+      if (slotConflitaComAgendamentos(slotMs, duracaoMs, pausaNovaMs, faixasOc)) {
         continue;
       }
       if (!modoManual && faixasBl.some((b) => slotMs < b.fim && slotFimMs > b.inicio)) continue;

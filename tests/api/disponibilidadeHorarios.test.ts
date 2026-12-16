@@ -341,4 +341,76 @@ describe('app/api/disponibilidade/horarios e regras com intervalo como margem (i
     expect(bodyBloqueado.horarios).not.toContain(horarioBRT(diaFuturo, 23, 30).toISOString());
     expect(bodyBloqueado.horarios).toContain(horarioBRT(diaFuturo, 22, 0).toISOString());
   });
+
+  it('no modoManual=true bloqueia de 21:00 ate 23:30 apos agendamento das 18:00 (180 min) com pausa atualizada para 180 min', async () => {
+    mockSessao.mockResolvedValue(sessaoGerente);
+
+    // Sem regra de disponibilidade e com bloqueio o dia inteiro: modoManual deve continuar ignorando ambos
+    await pool.query(
+      `INSERT INTO indisponibilidades (profissional_id, inicio, fim, motivo)
+       VALUES ($1, $2, $3, 'Bloqueio dia inteiro')`,
+      [profissionalId, horarioBRT(diaFuturo, 0, 0), horarioBRT(diaFuturo, 23, 59)],
+    );
+
+    // Agendamento ativo das 18:00 as 21:00 (180 min) criado antes da atualizacao da pausa
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 180, 0, 200)`,
+      [clienteId, profissionalId, servicoId, horarioBRT(diaFuturo, 18, 0)],
+    );
+
+    // Caso 1: servico atualizado para 180 min de pausa
+    await pool.query(`UPDATE servicos SET intervalo_minutos = 180 WHERE id = $1`, [servicoId]);
+    try {
+      const respMesmoServico = await getHorarios(
+        new Request(
+          `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=180&intervaloMinutos=180&data=${diaFuturoStr}&modoManual=true`,
+        ),
+      );
+      expect(respMesmoServico.status).toBe(200);
+      const { horarios } = (await respMesmoServico.json()) as { horarios: string[] };
+
+      for (const [h, m] of [
+        [21, 0],
+        [21, 30],
+        [22, 0],
+        [22, 30],
+        [23, 0],
+        [23, 30],
+      ]) {
+        expect(horarios).not.toContain(horarioBRT(diaFuturo, h, m).toISOString());
+      }
+      expect(horarios).toContain(horarioBRT(diaFuturo, 12, 0).toISOString());
+      expect(horarios).not.toContain(horarioBRT(diaFuturo, 12, 30).toISOString());
+
+      // Caso 2: mesmo se o agendamento existente pertencer a outro servico com pausa 0,
+      // o servico candidato com intervaloMinutos=180 tambem bloqueia de 21:00 ate 23:30
+      await pool.query(`UPDATE servicos SET intervalo_minutos = 0 WHERE id = $1`, [servicoId]);
+      const respOutroServico = await getHorarios(
+        new Request(
+          `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=60&intervaloMinutos=180&data=${diaFuturoStr}&modoManual=true`,
+        ),
+      );
+      expect(respOutroServico.status).toBe(200);
+      const { horarios: horariosCandidato } = (await respOutroServico.json()) as {
+        horarios: string[];
+      };
+
+      for (const [h, m] of [
+        [21, 0],
+        [21, 30],
+        [22, 0],
+        [22, 30],
+        [23, 0],
+        [23, 30],
+      ]) {
+        expect(horariosCandidato).not.toContain(horarioBRT(diaFuturo, h, m).toISOString());
+      }
+      expect(horariosCandidato).toContain(horarioBRT(diaFuturo, 14, 0).toISOString());
+      expect(horariosCandidato).not.toContain(horarioBRT(diaFuturo, 14, 30).toISOString());
+    } finally {
+      await pool.query(`UPDATE servicos SET intervalo_minutos = 0 WHERE id = $1`, [servicoId]);
+    }
+  });
 });
