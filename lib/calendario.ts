@@ -298,6 +298,62 @@ export function extrairDataHoraBRT(iso: string): DataHoraBRT {
   };
 }
 
+export type SegmentoDiaAgendamento = {
+  dataBRT: string;
+  horaBRT: string;
+  horaFimBRT: string;
+  minutosInicio: number;
+  duracaoNoDiaMinutos: number;
+  cruzaMeiaNoite: boolean;
+  ehContinuacao: boolean;
+};
+
+/**
+ * Divide um agendamento ativo que ultrapassa estritamente 00:00 (America/Sao_Paulo)
+ * em dois segmentos visuais (dia de início e continuação no dia seguinte),
+ * usando apenas `data_hora + duracao_minutos` (sem somar `intervalo_minutos`).
+ */
+export function expandirAgendamentoPorDiaBRT(agendamento: {
+  data_hora: string;
+  duracao_minutos: number;
+  status: StatusAgendamentoCalendario;
+}): SegmentoDiaAgendamento[] {
+  const inicioMs = new Date(agendamento.data_hora).getTime();
+  const duracao = Math.max(0, agendamento.duracao_minutos);
+  const inicioBRT = extrairDataHoraBRT(agendamento.data_hora);
+  const fimBRT = extrairDataHoraBRT(new Date(inicioMs + duracao * 60_000).toISOString());
+
+  const ehAtivo = agendamento.status === 'agendado' || agendamento.status === 'confirmado';
+  const cruzaMeiaNoite = ehAtivo && fimBRT.data > inicioBRT.data && fimBRT.minutosDoDia > 0;
+
+  const segmentoInicial: SegmentoDiaAgendamento = {
+    dataBRT: inicioBRT.data,
+    horaBRT: inicioBRT.hora,
+    horaFimBRT: fimBRT.hora,
+    minutosInicio: inicioBRT.minutosDoDia,
+    duracaoNoDiaMinutos: cruzaMeiaNoite ? Math.max(1, 1440 - inicioBRT.minutosDoDia) : duracao,
+    cruzaMeiaNoite,
+    ehContinuacao: false,
+  };
+
+  if (!cruzaMeiaNoite) {
+    return [segmentoInicial];
+  }
+
+  return [
+    segmentoInicial,
+    {
+      dataBRT: adicionarDiasYYYYMMDD(inicioBRT.data, 1),
+      horaBRT: '00:00',
+      horaFimBRT: fimBRT.hora,
+      minutosInicio: 0,
+      duracaoNoDiaMinutos: fimBRT.minutosDoDia,
+      cruzaMeiaNoite: true,
+      ehContinuacao: true,
+    },
+  ];
+}
+
 export function formatarDataCurtaDDMMYYYY(dataYYYYMMDD: string): string {
   const [ano, mes, dia] = dataYYYYMMDD.split('-');
   if (!ano || !mes || !dia) return dataYYYYMMDD;

@@ -6,6 +6,7 @@ import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError, precarregarApi } from '@/lib/apiClient';
 import { useSessao } from '@/components/painel/SessaoProvider';
 import { formatarDataHoraBRT } from '@/lib/formatacao';
+import { expandirAgendamentoPorDiaBRT } from '@/lib/calendario';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge, TomBadge } from '@/components/ui/Badge';
@@ -642,12 +643,21 @@ function AgendaConteudo() {
 
                     {lista.map((agendamento) => {
                       const ativo = selecionadoId === agendamento.id;
+                      const segmentos = expandirAgendamentoPorDiaBRT(agendamento);
+                      const segInicio = segmentos[0];
+                      const ehContinuacaoNoPeriodo =
+                        Boolean(dataInicio) &&
+                        segInicio.cruzaMeiaNoite &&
+                        segInicio.dataBRT < dataInicio;
+
                       return (
                         <li key={agendamento.id}>
                           <button
                             type="button"
                             onClick={() => selecionar(agendamento)}
                             className={`foco-visivel w-full cursor-pointer rounded-xl border px-3.5 py-3 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.99] ${
+                              ehContinuacaoNoPeriodo ? 'border-dashed ' : ''
+                            }${
                               ativo
                                 ? 'border-acento bg-acento-suave text-acento-suave-tinta'
                                 : 'border-borda bg-elevated text-tinta hover:border-borda-forte hover:bg-subtle'
@@ -657,19 +667,30 @@ function AgendaConteudo() {
                               <span className="truncate font-semibold">
                                 {agendamento.cliente_nome ?? agendamento.cliente_telefone}
                               </span>
-                              <Badge
-                                tom={TONS_STATUS[agendamento.status]}
-                                className="shrink-0 text-[10px]"
-                              >
-                                {ROTULOS_STATUS[agendamento.status]}
-                              </Badge>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {ehContinuacaoNoPeriodo && (
+                                  <Badge tom="neutro" className="text-[10px]">
+                                    Continuação do dia anterior
+                                  </Badge>
+                                )}
+                                <Badge
+                                  tom={TONS_STATUS[agendamento.status]}
+                                  className="text-[10px]"
+                                >
+                                  {ROTULOS_STATUS[agendamento.status]}
+                                </Badge>
+                              </div>
                             </div>
                             <div className="mt-1.5 flex items-center justify-between gap-2 text-xs opacity-80">
                               <span className="truncate">
                                 {agendamento.servico_nome} · {agendamento.profissional_nome}
                               </span>
                               <span className="shrink-0 font-mono text-xs opacity-90 tabular-nums">
-                                {formatarDataHora(agendamento.data_hora)}
+                                {ehContinuacaoNoPeriodo
+                                  ? `00:00 - ${segInicio.horaFimBRT}`
+                                  : segInicio.cruzaMeiaNoite
+                                    ? `${formatarDataHora(agendamento.data_hora)} - ${segInicio.horaFimBRT} (+1d)`
+                                    : formatarDataHora(agendamento.data_hora)}
                               </span>
                             </div>
                           </button>
