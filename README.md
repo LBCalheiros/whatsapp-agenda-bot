@@ -14,13 +14,15 @@ O projeto foi desenvolvido como estudo prático de backend, banco de dados, inte
 - Menu conversacional com estado persistido no PostgreSQL.
 - Agendamento de serviços com escolha de horário.
 - Confirmação de agendamento por mensagem interativa.
-- Lembrete automático de 24h via template com botões de resposta rápida (`Confirmar` e `Não posso comparecer`, que abre atalhos para reagendar, cancelar ou voltar).
+- Lembrete automático de 24h via template com botões de resposta rápida (`Confirmar` e `Não posso comparecer`, que abre atalhos para reagendar, cancelar ou voltar), respeitando a preferência de lembretes do cliente (`aceita_lembretes`) com registro atômico em `lembretes_enviados`.
 - Resumo diário automático para funcionários vinculados a profissionais com agendamentos ativos no dia (`resumo_agendamentos_dia`).
 - Consulta, cancelamento e remarcação de agendamentos pelo cliente, respeitando o prazo de 24 horas.
 - Fluxo para falar com um atendente, com o agendamento associado quando o pedido parte de uma tela de agendamento, cancelamento ou menu com agendamento ativo.
-- Acompanhamento das conversas com o bot em tempo real no painel (`bot_ativo`), registrando mensagens do cliente e do bot com opção de um funcionário assumir a conversa diretamente.
-- Mensagem inicial, confirmação e encerramento personalizáveis pela empresa.
-- Mensagens de texto, botões interativos e templates.
+- Acompanhamento das conversas com o bot em tempo real no painel (`bot_ativo`), registrando mensagens do cliente e do bot com opção de um funcionário assumir a conversa diretamente (conversas encerradas sem contato humano são ocultadas da lista).
+- Mensagem inicial, mensagem de retorno ao menu, confirmação e encerramento personalizáveis pela empresa.
+- Mensagens de texto, botões interativos, listas interativas (_List Messages_ para seleção de serviços, datas e horários com paginação) e templates.
+- Preenchimento automático do nome do cliente via perfil do WhatsApp enquanto não houver edição manual no painel.
+- Limites anti-spam configuráveis por telefone (agendamentos ativos e operações em 24h) e proteção contra duplo clique em rajadas idênticas.
 - Idempotência endurecida com _lease_ (`processando` / `concluida`) para evitar processamento duplicado ou travado de mensagens da Meta.
 - Retry automático com tratamento diferenciado para falhas temporárias e permanentes da API do WhatsApp.
 
@@ -28,7 +30,7 @@ O projeto foi desenvolvido como estudo prático de backend, banco de dados, inte
 
 O painel protegido permite gerenciar:
 
-- Agenda com visualização em lista e subpágina de calendário (zoom mensal e semanal, filtros de status persistidos em cookie), agendamentos e criação de agendamentos manuais.
+- Agenda com visualização em lista e subpágina de calendário (zoom mensal e semanal, filtros de status persistidos em cookie), reagendamento assistido por calendário de disponibilidade, agendamentos e criação de agendamentos manuais.
 - Edição de serviço pré-conclusão e observações dos agendamentos.
 - Profissionais e vínculo com serviços (com proteção contra exclusão do profissional padrão, que só pode ser desativado).
 - Serviços.
@@ -37,7 +39,7 @@ O painel protegido permite gerenciar:
 - Configurações de antecedência mínima por profissional.
 - Atendimentos humanos e acompanhamento em tempo real de conversas ativas com o bot, com botão de assumir no rodapé.
 - Receita por período e visualização de preços (restritas a `gerente`).
-- Dados da empresa e mensagens do WhatsApp, com simulador interativo editável direto no balão e prévia interativa do lembrete de 24h (incluindo simulação do tipo de serviço e respostas dos botões).
+- Dados da empresa e mensagens do WhatsApp (inicial, retorno, confirmação e encerramento), com simulador interativo editável direto no balão e prévia interativa do lembrete de 24h (incluindo simulação do tipo de serviço e respostas dos botões).
 - Recuperação de senha (`/painel/esqueci-senha`) com código OTP de 6 dígitos por e-mail (Resend) ou WhatsApp.
 - Limpeza de agendamentos com mais de 30 dias.
 - Páginas públicas de conformidade legal (`/termos`, `/privacidade` e `/exclusao-de-dados`), acessíveis também a partir da tela de login.
@@ -53,7 +55,7 @@ O sistema suporta múltiplos profissionais e permite definir quais serviços cad
 ### Regras de agendamento
 
 - Antecedência mínima configurável por profissional (padrão de 2 horas).
-- Controle de expediente e intervalos entre horários.
+- Controle de expediente e geração de horários baseada na duração do serviço.
 - Bloqueios de disponibilidade.
 - Agendamento manual pelo painel: ignora expediente/disponibilidade e antecedência mínima do bot, mas mantém checagem de conflito, serviço ativo e vínculo `profissional_servicos`.
 - Prevenção de conflitos por sobreposição de horários.
@@ -79,6 +81,7 @@ O projeto utiliza recursos do PostgreSQL para lidar com concorrência e falhas e
   - duplicidade de horário ativo para o mesmo cliente (`agendamentos_cliente_horario_ativo_unique`);
   - mais de uma conversa/atendimento aberto simultaneamente (`bot_ativo`, `aguardando_humano` ou `humano_ativo`) para o mesmo cliente (`conversas_atendimento_cliente_aberto_unique`);
   - mais de um profissional padrão (`profissionais_padrao_unique`).
+- Consultas de disponibilidade em lote (`consultarDatasDisponiveisParaServico` e `consultarDatasDisponiveisParaProfissional`) evitando consultas N+1, além de controle atômico de envio de lembretes (`lembretes_enviados`) e resumos diários (`resumos_diarios_funcionarios`).
 - Normalização automática de `sslmode` para `verify-full` na URL de conexão PostgreSQL (`infra/scripts/normalizar-url-banco.js`) em runtime, migrations e build.
 - Idempotência com _lease_ (`processando` / `concluida`) e recuperação de _leases_ expirados para mensagens recebidas da Meta.
 - Snapshot de duração e preço no momento da criação do agendamento, evitando que alterações posteriores no serviço modifiquem o histórico.
@@ -335,8 +338,9 @@ Os testes ficam em `tests/` e cobrem regras de domínio, infraestrutura e rotas 
 - Assinatura do webhook, idempotência com _lease_, retry e resiliência da integração com a WhatsApp Cloud API e envio de e-mails via Resend.
 - Conversas concorrentes, repositório de conversas, acompanhamento de conversas do bot em tempo real, atendimentos humanos, cron de lembretes 24h e resumo diário de funcionários.
 - Cache SWR do painel administrativo, carregamento de variáveis de ambiente, normalização de `sslmode` da URL do banco e script de build da Vercel.
+- Rotas de API (`tests/api/`), incluindo webhook, cron de lembretes, consulta de horários disponíveis (`GET /api/disponibilidade/horarios`), autorização e visibilidade de preços/receita.
 
-A suíte atual conta com **282 testes automatizados** distribuídos em **38 arquivos de teste**.
+A suíte atual conta com **39 arquivos de teste** em `tests/`.
 
 `npm test` inicia o `next dev` ao lado do Jest e encerra os dois quando o Jest termina, então não funciona com `npm run dev` já aberto (as duas instâncias disputam a mesma pasta `.next`). Os argumentos de `npm test -- ...` vão para o `concurrently`, não para o Jest.
 
@@ -363,7 +367,7 @@ A partir da introdução do CI de proteção de PR no GitHub Actions (PR #41), o
 
 ### Como trabalhamos atualmente
 
-- **Contexto e regras versionadas no repositório**: o arquivo [AGENTS.md](AGENTS.md) (referenciado por `CLAUDE.md`) documenta a arquitetura, fronteiras de camadas, invariantes críticas de domínio (concorrência, fuso horário, segurança e limites da Meta), convenções de código e checklist de validação. As _skills_ em `.agents/skills/` complementam o fluxo com diretrizes reutilizáveis de UI/UX, acessibilidade e ícones (`better-icons`).
+- **Contexto e regras versionadas no repositório**: o arquivo [AGENTS.md](AGENTS.md) (referenciado por `CLAUDE.md`) documenta a arquitetura, fronteiras de camadas, invariantes críticas de domínio (concorrência, fuso horário, segurança e limites da Meta), convenções de código e checklist de validação. As _skills_ em `.agents/skills/` (`frontend-ui-engineering`, `browser-testing-with-devtools`, `security-and-hardening` e `supabase-postgres-best-practices`) complementam o fluxo com diretrizes reutilizáveis de UI/UX, acessibilidade, testes no navegador, segurança e PostgreSQL.
 - **Escopo coberto desde a adoção**: o fluxo assistido por IA vem sendo aplicado ponta a ponta nas entregas — desde a configuração do CI no GitHub Actions até a expansão da suíte de testes, endurecimento de segurança (rate limit, headers HTTP, validação e correções de sessão), redesign da interface e cache SWR do painel, migrations automáticas no deploy da Vercel, padronização do `.env.development`, resiliência/idempotência na integração com o WhatsApp e atualização da documentação.
 - **Controle de qualidade e revisão humana**: nenhuma mudança vai direto para a `main`. Cada tarefa segue o fluxo de branch dedicada, Pull Request, validação automática no GitHub Actions (`eslint --max-warnings 0`, `prettier --check .`, `next typegen`, `tsc --noEmit` e suíte Jest contra PostgreSQL 16) e revisão humana antes do merge.
 
@@ -383,7 +387,7 @@ Os pontos abaixo são limitações conhecidas da versão atual do projeto e est�
 - **Notificações de atendimento humano para funcionários**:
   - O alerta de novo atendimento (`models/atendimento.ts`) usa mensagem de texto livre (`enviarMensagemTexto`), que falha com erro `131047` caso o funcionário não tenha interagido com o número do bot nas últimas 24 horas. Ainda não há fallback por template aprovado ou e-mail.
 - **Limite de 3 botões da WhatsApp Cloud API**:
-  - Os menus interativos do bot exibem até 3 botões por mensagem (`MAX_HORARIOS_EXIBIDOS = 3`, `MAX_AGENDAMENTOS_LISTADOS = 2` + `Voltar`). Em agendas com muitos serviços, profissionais ou horários, ainda não há migração para _List Messages_ (até 10 opções) ou paginação completa.
+  - Embora a escolha de serviços, datas e horários já utilize _List Messages_ (listas interativas com até 10 linhas e paginação), os menus com botões de resposta rápida (como a listagem de agendamentos do cliente) continuam limitados a 3 botões por mensagem (`MAX_AGENDAMENTOS_LISTADOS = 3`: até 2 agendamentos + `Voltar`, ou 3 agendamentos sem `Voltar`).
 - **Formatação e padronização de telefones**:
   - `normalizarTelefone` já padroniza telefones de clientes e `usuarios_admin.telefone_notificacao`, mas o painel ainda não conta com máscara visual nos inputs/exibições.
 - **Fuso horário fixo e arquitetura single-tenant**:

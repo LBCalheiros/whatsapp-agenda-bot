@@ -149,11 +149,57 @@ describe('app/api/disponibilidade/horarios e regras sem intervalo (integração)
     expect(respHorarios.status).toBe(200);
     const body = (await respHorarios.json()) as { data: string; horarios: string[] };
     expect(body.data).toBe(diaFuturoStr);
-    expect(body.horarios).toHaveLength(10);
+    expect(body.horarios).toHaveLength(19);
     expect(body.horarios[0]).toBe(horarioBRT(diaFuturo, 9, 0).toISOString());
-    expect(body.horarios[1]).toBe(horarioBRT(diaFuturo, 10, 0).toISOString());
+    expect(body.horarios[1]).toBe(horarioBRT(diaFuturo, 9, 30).toISOString());
     expect(body.horarios[body.horarios.length - 1]).toBe(
       horarioBRT(diaFuturo, 18, 0).toISOString(),
     );
+  });
+
+  it('retorna grade de 30 em 30 minutos para serviço de 180 min após agendamento de 90 min às 09:00', async () => {
+    mockSessao.mockResolvedValue(sessaoGerente);
+
+    await putRegra(
+      new Request('http://localhost/api/disponibilidade/regras', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profissionalId,
+          diaSemana: diaSemanaFuturo,
+          horarioInicio: '09:00',
+          horarioFim: '19:00',
+        }),
+      }),
+    );
+
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'confirmado', 90, 90)`,
+      [clienteId, profissionalId, servicoId, horarioBRT(diaFuturo, 9, 0)],
+    );
+
+    const respHorarios = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=180&data=${diaFuturoStr}&ignorarAntecedencia=true`,
+      ),
+    );
+    expect(respHorarios.status).toBe(200);
+    const body = (await respHorarios.json()) as { data: string; horarios: string[] };
+    expect(body.horarios).toEqual([
+      horarioBRT(diaFuturo, 10, 30).toISOString(),
+      horarioBRT(diaFuturo, 11, 0).toISOString(),
+      horarioBRT(diaFuturo, 11, 30).toISOString(),
+      horarioBRT(diaFuturo, 12, 0).toISOString(),
+      horarioBRT(diaFuturo, 12, 30).toISOString(),
+      horarioBRT(diaFuturo, 13, 0).toISOString(),
+      horarioBRT(diaFuturo, 13, 30).toISOString(),
+      horarioBRT(diaFuturo, 14, 0).toISOString(),
+      horarioBRT(diaFuturo, 14, 30).toISOString(),
+      horarioBRT(diaFuturo, 15, 0).toISOString(),
+      horarioBRT(diaFuturo, 15, 30).toISOString(),
+      horarioBRT(diaFuturo, 16, 0).toISOString(),
+    ]);
   });
 });
