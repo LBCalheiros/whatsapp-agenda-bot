@@ -49,10 +49,16 @@ function prefixosRelacionados(caminhoMutado: string): string[] {
     return ['/api/disponibilidade', '/api/dashboard'];
   }
   if (base.startsWith('/api/servicos')) {
-    return ['/api/servicos', '/api/profissionais', '/api/agendamentos'];
+    return [
+      '/api/servicos',
+      '/api/profissionais',
+      '/api/agendamentos',
+      '/api/disponibilidade/horarios',
+      '/api/dashboard',
+    ];
   }
   if (base.startsWith('/api/profissionais')) {
-    return ['/api/profissionais', '/api/disponibilidade', '/api/funcionarios'];
+    return ['/api/profissionais', '/api/disponibilidade', '/api/funcionarios', '/api/dashboard'];
   }
   if (base.startsWith('/api/funcionarios')) {
     return ['/api/funcionarios', '/api/auth/me'];

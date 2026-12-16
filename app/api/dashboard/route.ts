@@ -5,6 +5,7 @@ import {
   contarResumoAgendamentosFuturos,
   listarAgendamentos,
   listarAgendamentosEmDiasBloqueados,
+  listarAvisosDashboard,
   obterEstatisticasDashboard,
 } from '@/models/agendamento';
 import { listarAtendimentos } from '@/models/atendimento';
@@ -27,12 +28,14 @@ export async function GET() {
       atendimentosAguardando,
       estatisticas,
       agendamentosEmDiasBloqueados,
+      avisos,
     ] = await Promise.all([
       contarResumoAgendamentosFuturos(agora, fimDeHoje, fimDaSemana),
       listarAgendamentos({ apenasFuturos: true, limite: LIMITE_PROXIMOS_AGENDAMENTOS }),
       listarAtendimentos({ status: 'aguardando_humano' }),
       obterEstatisticasDashboard(agora),
       listarAgendamentosEmDiasBloqueados(agora),
+      listarAvisosDashboard(agora),
     ]);
 
     return NextResponse.json({
@@ -48,6 +51,7 @@ export async function GET() {
       atendimentosAguardando,
       estatisticas,
       agendamentosEmDiasBloqueados,
+      avisos,
     });
   } catch (error) {
     return tratarErroApi(error, 'Erro inesperado ao carregar o dashboard');

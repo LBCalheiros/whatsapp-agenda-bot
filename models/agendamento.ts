@@ -303,6 +303,17 @@ export {
   excluirAgendamento,
   limparAgendamentosAntigos,
 } from '@/models/agendamento/retencao';
+export {
+  avaliarAvisosAgendamentosFuturos,
+  listarAvisosDashboard,
+  type AgendamentoParaAviso,
+  type AvisoAgendamentoFuturo,
+  type BloqueioParaAviso,
+  type LinkAviso,
+  type RegraParaAviso,
+  type SeveridadeAviso,
+  type TipoAvisoAgendamento,
+} from '@/models/agendamento/avisos';
 
 function validarTransicaoStatus(statusAtual: StatusAgendamento, statusNovo: StatusAgendamento) {
   const transicoesPermitidas: Record<StatusAgendamento, readonly StatusAgendamento[]> = {
@@ -580,7 +591,10 @@ export async function reagendarAgendamento(
     }
 
     const duracaoMinutos = agendamento.duracao_minutos;
-    const intervaloMinutos = agendamento.intervalo_minutos ?? 0;
+    const intervaloMinutos = await obterIntervaloAtualServico(
+      agendamento.servico_id,
+      agendamento.intervalo_minutos ?? 0,
+    );
 
     const { rows: limites } = await pool.query(
       `SELECT MIN(p.antecedencia_minima_horas)::int AS minima
@@ -687,6 +701,14 @@ export async function reagendarAgendamento(
   });
 }
 
+async function obterIntervaloAtualServico(servicoId: number, fallback: number): Promise<number> {
+  const { rows } = await pool.query<{ intervalo_minutos: number }>(
+    `SELECT intervalo_minutos FROM servicos WHERE id = $1`,
+    [servicoId],
+  );
+  return rows[0]?.intervalo_minutos ?? fallback;
+}
+
 async function validarConflitoDeHorario(
   profissionalId: number,
   agendamentoId: number,
@@ -697,13 +719,14 @@ async function validarConflitoDeHorario(
   const { rows } = await pool.query(
     `SELECT 1
      FROM agendamentos a
+     JOIN servicos s ON s.id = a.servico_id
      WHERE a.profissional_id = $1
        AND a.id <> $2
        AND a.status IN ('agendado', 'confirmado')
        AND a.data_hora <
            $3::timestamptz + make_interval(mins => ($4::integer + $5::integer))
        AND a.data_hora +
-           make_interval(mins => (a.duracao_minutos + a.intervalo_minutos)) > $3::timestamptz
+           make_interval(mins => (a.duracao_minutos + COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0))) > $3::timestamptz
      LIMIT 1`,
     [profissionalId, agendamentoId, novaDataHora, duracaoMinutos, intervaloMinutos],
   );
@@ -761,12 +784,16 @@ export async function reagendarComoAdmin(agendamentoId: number, novaDataHora: Da
     }
 
     return comLockDeProfissional(agendamento.profissional_id, async () => {
+      const intervaloMinutos = await obterIntervaloAtualServico(
+        agendamento.servico_id,
+        agendamento.intervalo_minutos ?? 0,
+      );
       await validarConflitoDeHorario(
         agendamento.profissional_id,
         agendamentoId,
         novaDataHora,
         agendamento.duracao_minutos,
-        agendamento.intervalo_minutos ?? 0,
+        intervaloMinutos,
       );
       await validarConflitoDeHorarioCliente(
         agendamento.cliente_id,

@@ -5,6 +5,8 @@ import {
   paraHorarioLocal,
   paraInstanteReal,
 } from '@/infra/data';
+import { criarAgendamento, criarAgendamentoManual } from '@/models/agendamento';
+import { atualizarServico, criarServico } from '@/models/servico';
 import {
   consultarDatasDisponiveisParaProfissional,
   consultarDatasDisponiveisParaServico,
@@ -659,5 +661,97 @@ describe('models/disponibilidade (integração)', () => {
       horarioBRT(criarDataBRT(diasJanela[0]), 10, 30),
       horarioBRT(criarDataBRT(diasJanela[0]), 11, 0),
     ]);
+  });
+
+  it('atualizacao de intervalo_minutos aplica imediatamente na grade e novos agendamentos preservando os existentes', async () => {
+    const servicoTeste = await criarServico({
+      nome: 'Servico Intervalo Dinamico Jest',
+      duracaoMinutos: 60,
+      intervaloMinutos: 0,
+      preco: 100,
+    });
+
+    await pool.query(
+      `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+      [prof1Id, servicoTeste.id],
+    );
+
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana: diaSemanaFuturo,
+      horarioInicio: '09:00',
+      horarioFim: '14:00',
+    });
+
+    const {
+      rows: [cliente2],
+    } = await pool.query<{ id: number; telefone: string }>(
+      `INSERT INTO clientes (telefone) VALUES ('5511900009988') RETURNING id, telefone`,
+    );
+
+    try {
+      // Com intervalo 0, cria agendamento as 09:00 (09:00-10:00)
+      const existente = await criarAgendamento({
+        clienteId,
+        profissionalId: prof1Id,
+        servicoId: servicoTeste.id,
+        dataHora: horarioBRT(diaFuturo, 9, 0),
+      });
+      expect(existente.intervalo_minutos).toBe(0);
+
+      // Atualiza intervalo do servico para 30 min
+      await atualizarServico(servicoTeste.id, { intervaloMinutos: 30 });
+
+      // Agendamento ja existente permanece intacto (status e snapshot preservados)
+      const {
+        rows: [aposAtualizacao],
+      } = await pool.query<{
+        status: string;
+        intervalo_minutos: number;
+      }>(`SELECT status, intervalo_minutos FROM agendamentos WHERE id = $1`, [existente.id]);
+      expect(aposAtualizacao.status).toBe('agendado');
+      expect(aposAtualizacao.intervalo_minutos).toBe(0);
+
+      // Grade para o servico e para o profissional ja considera a nova margem de 30 min (10:00 bloqueado, 10:30 livre)
+      const gradeServico = await consultarHorariosDisponiveisParaServico(
+        servicoTeste.id,
+        diaFuturo,
+        60,
+      );
+      expect(gradeServico).not.toContainEqual(horarioBRT(diaFuturo, 10, 0));
+      expect(gradeServico).toContainEqual(horarioBRT(diaFuturo, 10, 30));
+
+      // Novo agendamento via fluxo normal e manual as 10:00 deve ser bloqueado pela nova margem
+      await expect(
+        criarAgendamento({
+          clienteId: cliente2.id,
+          profissionalId: prof1Id,
+          servicoId: servicoTeste.id,
+          dataHora: horarioBRT(diaFuturo, 10, 0),
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      await expect(
+        criarAgendamentoManual({
+          telefone: cliente2.telefone,
+          profissionalId: prof1Id,
+          servicoId: servicoTeste.id,
+          dataHora: horarioBRT(diaFuturo, 10, 0),
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      // Reduzindo o intervalo de volta para 0, o horario das 10:00 volta a ficar disponivel imediatamente
+      await atualizarServico(servicoTeste.id, { intervaloMinutos: 0 });
+      const gradeReduzida = await consultarHorariosDisponiveisParaServico(
+        servicoTeste.id,
+        diaFuturo,
+        60,
+      );
+      expect(gradeReduzida).toContainEqual(horarioBRT(diaFuturo, 10, 0));
+    } finally {
+      await pool.query(`DELETE FROM agendamentos WHERE servico_id = $1`, [servicoTeste.id]);
+      await pool.query(`DELETE FROM clientes WHERE id = $1`, [cliente2.id]);
+      await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoTeste.id]);
+    }
   });
 });

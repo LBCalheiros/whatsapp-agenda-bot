@@ -81,6 +81,22 @@ describe('cacheApi em memória (segurança e SWR)', () => {
     cancelar();
   });
 
+  test('mutacao em servicos invalida disponibilidade de horarios e dashboard', () => {
+    salvarNoCache('/api/servicos', []);
+    salvarNoCache('/api/disponibilidade/horarios?profissionalId=1&duracaoMinutos=30', {
+      horarios: [],
+    });
+    salvarNoCache('/api/dashboard', { resumo: { agendamentosHoje: 0 } });
+
+    invalidarCachePorMutacao('/api/servicos/5');
+
+    expect(obterDoCache('/api/servicos')).toBeUndefined();
+    expect(
+      obterDoCache('/api/disponibilidade/horarios?profissionalId=1&duracaoMinutos=30'),
+    ).toBeUndefined();
+    expect(obterDoCache('/api/dashboard')).toBeUndefined();
+  });
+
   test('limpa todo o cache em mutação de login ou logout', () => {
     salvarNoCache('/api/dashboard', { ok: true });
     salvarNoCache('/api/servicos', []);

@@ -36,12 +36,15 @@ type RespostaHorariosDia = {
 
 export function SecaoReagendar({
   agendamento,
+  intervaloMinutosAtual,
   onReagendado,
 }: {
   agendamento: AgendamentoParaReagendar;
+  intervaloMinutosAtual?: number;
   onReagendado: () => void;
 }) {
   const hoje = useMemo(() => obterHojeYYYYMMDD(), []);
+  const intervaloMinutos = intervaloMinutosAtual ?? agendamento.intervalo_minutos ?? 0;
   const dataAtualAgendamento = useMemo(() => {
     const dataBRT = extrairDataHoraBRT(agendamento.data_hora).data;
     return dataBRT >= hoje ? dataBRT : hoje;
@@ -62,7 +65,7 @@ export function SecaoReagendar({
     const params = new URLSearchParams({
       profissionalId: String(agendamento.profissional_id),
       duracaoMinutos: String(agendamento.duracao_minutos),
-      intervaloMinutos: String(agendamento.intervalo_minutos ?? 0),
+      intervaloMinutos: String(intervaloMinutos),
       agendamentoIdIgnorado: String(agendamento.id),
       dataInicio: inicioVisivel,
       dataFim: gradeMes.fim,
@@ -73,7 +76,7 @@ export function SecaoReagendar({
     agendamento.id,
     agendamento.profissional_id,
     agendamento.duracao_minutos,
-    agendamento.intervalo_minutos,
+    intervaloMinutos,
     gradeMes,
     hoje,
   ]);
@@ -83,7 +86,7 @@ export function SecaoReagendar({
     const params = new URLSearchParams({
       profissionalId: String(agendamento.profissional_id),
       duracaoMinutos: String(agendamento.duracao_minutos),
-      intervaloMinutos: String(agendamento.intervalo_minutos ?? 0),
+      intervaloMinutos: String(intervaloMinutos),
       agendamentoIdIgnorado: String(agendamento.id),
       data: diaSelecionado,
       ignorarAntecedencia: 'true',
@@ -93,7 +96,7 @@ export function SecaoReagendar({
     agendamento.id,
     agendamento.profissional_id,
     agendamento.duracao_minutos,
-    agendamento.intervalo_minutos,
+    intervaloMinutos,
     diaSelecionado,
     hoje,
   ]);
