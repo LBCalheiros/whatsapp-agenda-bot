@@ -308,18 +308,79 @@ export function normalizarIntervaloDatas(a: string, b: string): { inicio: string
   return a <= b ? { inicio: a, fim: b } : { inicio: b, fim: a };
 }
 
+export function bloquearSobrepoePeriodoBRT(
+  inicioIso: string,
+  fimIso: string,
+  dataInicioYYYYMMDD: string,
+  dataFimYYYYMMDD: string,
+): boolean {
+  const [inicioPeriodo, fimPeriodo] =
+    dataFimYYYYMMDD < dataInicioYYYYMMDD
+      ? [dataFimYYYYMMDD, dataInicioYYYYMMDD]
+      : [dataInicioYYYYMMDD, dataFimYYYYMMDD];
+  const inicioPeriodoMs = new Date(`${inicioPeriodo}T00:00:00-03:00`).getTime();
+  const fimDiaBaseMs = new Date(`${fimPeriodo}T00:00:00-03:00`).getTime();
+  if (Number.isNaN(inicioPeriodoMs) || Number.isNaN(fimDiaBaseMs)) return false;
+  const fimPeriodoExclusivoMs = fimDiaBaseMs + 24 * 60 * 60 * 1000;
+  const inicioBloqueioMs = new Date(inicioIso).getTime();
+  const fimBloqueioMs = new Date(fimIso).getTime();
+  if (Number.isNaN(inicioBloqueioMs) || Number.isNaN(fimBloqueioMs)) return false;
+  return inicioBloqueioMs < fimPeriodoExclusivoMs && fimBloqueioMs > inicioPeriodoMs;
+}
+
 export function bloquearSobrepoeDiaBRT(
   inicioIso: string,
   fimIso: string,
   diaYYYYMMDD: string,
 ): boolean {
-  const inicioDiaMs = new Date(`${diaYYYYMMDD}T00:00:00-03:00`).getTime();
-  if (Number.isNaN(inicioDiaMs)) return false;
-  const fimDiaExclusivoMs = inicioDiaMs + 24 * 60 * 60 * 1000;
-  const inicioBloqueioMs = new Date(inicioIso).getTime();
-  const fimBloqueioMs = new Date(fimIso).getTime();
-  if (Number.isNaN(inicioBloqueioMs) || Number.isNaN(fimBloqueioMs)) return false;
-  return inicioBloqueioMs < fimDiaExclusivoMs && fimBloqueioMs > inicioDiaMs;
+  return bloquearSobrepoePeriodoBRT(inicioIso, fimIso, diaYYYYMMDD, diaYYYYMMDD);
+}
+
+export type ResultadoIntervaloBloqueio =
+  { ok: true; inicio: string; fim: string } | { ok: false; erro: string };
+
+export function montarIntervaloBloqueioBRT(input: {
+  dataInicio: string;
+  dataFim: string;
+  diaInteiro: boolean;
+  horaInicio: string;
+  horaFim: string;
+}): ResultadoIntervaloBloqueio {
+  const { dataInicio, dataFim, diaInteiro, horaInicio, horaFim } = input;
+  const formatoData = /^\d{4}-\d{2}-\d{2}$/;
+
+  if (
+    !formatoData.test(dataInicio) ||
+    !formatoData.test(dataFim) ||
+    Number.isNaN(new Date(`${dataInicio}T00:00:00-03:00`).getTime()) ||
+    Number.isNaN(new Date(`${dataFim}T00:00:00-03:00`).getTime()) ||
+    dataInicio > dataFim
+  ) {
+    return { ok: false, erro: 'Período de bloqueio inválido.' };
+  }
+
+  if (diaInteiro) {
+    return {
+      ok: true,
+      inicio: `${dataInicio}T00:00:00-03:00`,
+      fim: `${dataFim}T23:59:00-03:00`,
+    };
+  }
+
+  const formatoHora = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!formatoHora.test(horaInicio) || !formatoHora.test(horaFim)) {
+    return { ok: false, erro: 'Informe os horários de início e fim.' };
+  }
+
+  if (dataInicio === dataFim && horaInicio >= horaFim) {
+    return { ok: false, erro: 'O horário inicial precisa ser anterior ao horário final.' };
+  }
+
+  return {
+    ok: true,
+    inicio: `${dataInicio}T${horaInicio}:00-03:00`,
+    fim: `${dataFim}T${horaFim}:00-03:00`,
+  };
 }
 
 export function agendamentoConflitaComBloqueio(

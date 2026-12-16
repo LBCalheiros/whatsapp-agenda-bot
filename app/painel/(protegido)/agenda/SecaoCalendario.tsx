@@ -722,7 +722,7 @@ export function SecaoCalendario({
   const carregando = estadoApi.status === 'carregando';
 
   return (
-    <div className="flex flex-col gap-4 lg:h-full">
+    <div className="flex flex-col gap-4 xl:h-full">
       <Card className="@container flex min-h-0 flex-1 flex-col gap-4 p-4 sm:p-5">
         {/* Barra superior responsiva por largura real do card (@container) */}
         <div className="flex flex-col items-center gap-2.5 @[500px]:flex-row @[500px]:justify-between @[680px]:grid @[680px]:grid-cols-[1fr_auto_1fr] @[680px]:items-center">
@@ -873,7 +873,7 @@ export function SecaoCalendario({
         {/* Área do calendário com transição suave */}
         <div
           key={chaveAnimacao}
-          className={`flex min-h-0 flex-1 flex-col overflow-x-clip ${classeAnimacao}`}
+          className={`flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto ${classeAnimacao}`}
         >
           {modo === 'mes' ? (
             <div className="flex min-h-0 flex-1 flex-col">

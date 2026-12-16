@@ -437,21 +437,27 @@ function AgendaConteudo() {
   }
 
   return (
-    <div className="flex flex-col gap-4 lg:h-[calc(100vh-3.25rem)]">
+    <div
+      className={`flex flex-col gap-4 ${
+        aba === 'calendario' ? 'xl:h-[calc(100vh-3.25rem)]' : 'lg:h-[calc(100vh-3.25rem)]'
+      }`}
+    >
       {/* Cabeçalho superior em largura total */}
       <div className="flex shrink-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center justify-between gap-3">
           <h1 className="text-2xl font-bold tracking-tight text-tinta">Agenda</h1>
-          <Button tamanho="sm" onClick={iniciarCriacao} disabled={criando} className="lg:hidden">
-            Novo agendamento
-          </Button>
+          <div className="shrink-0 lg:hidden">
+            <Button tamanho="sm" onClick={iniciarCriacao} disabled={criando}>
+              Novo agendamento
+            </Button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <div
             role="tablist"
             aria-label="Visualização da agenda"
-            className={`relative grid w-full rounded-2xl border border-borda bg-subtle p-1 lg:w-auto lg:min-w-[380px] ${
+            className={`relative grid w-full min-w-0 rounded-2xl border border-borda bg-subtle p-1 lg:w-auto lg:min-w-[340px] xl:min-w-[380px] ${
               abasVisiveis.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
             }`}
           >
@@ -474,7 +480,7 @@ function AgendaConteudo() {
                   onMouseEnter={() => precarregarAba(item.id)}
                   onFocus={() => precarregarAba(item.id)}
                   onClick={() => trocarAba(item.id)}
-                  className={`foco-visivel relative z-10 cursor-pointer truncate rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors duration-150 sm:px-3 sm:text-sm ${
+                  className={`foco-visivel relative z-10 cursor-pointer truncate rounded-xl px-1.5 py-2 text-xs font-semibold transition-colors duration-150 sm:px-3 sm:text-sm ${
                     selecionada ? 'text-tinta' : 'text-tinta-suave hover:text-tinta'
                   }`}
                 >
@@ -484,14 +490,11 @@ function AgendaConteudo() {
             })}
           </div>
 
-          <Button
-            tamanho="sm"
-            onClick={iniciarCriacao}
-            disabled={criando}
-            className="hidden shrink-0 lg:inline-flex"
-          >
-            Novo agendamento
-          </Button>
+          <div className="hidden shrink-0 lg:block">
+            <Button tamanho="sm" onClick={iniciarCriacao} disabled={criando}>
+              Novo agendamento
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -504,19 +507,19 @@ function AgendaConteudo() {
         )}
 
         {aba === 'calendario' && (
-          <div className="grid h-full min-h-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-            <div className="min-h-0">
-              <SecaoCalendario
-                calendario={calendario}
-                onAbrirAgendamento={abrirAgendamentoDoCalendario}
-              />
-            </div>
+          <div className="grid h-full min-h-0 grid-cols-1 gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
             <Card className="hidden h-full min-h-0 overflow-y-auto p-4 xl:flex xl:flex-col">
               <PainelDiaCalendario
                 calendario={calendario}
                 onAbrirAgendamento={abrirAgendamentoDoCalendario}
               />
             </Card>
+            <div className="min-h-0">
+              <SecaoCalendario
+                calendario={calendario}
+                onAbrirAgendamento={abrirAgendamentoDoCalendario}
+              />
+            </div>
           </div>
         )}
 
@@ -528,61 +531,67 @@ function AgendaConteudo() {
                 mostrandoDetalheMobile ? 'hidden lg:flex' : 'flex'
               }`}
             >
-              <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(160px,200px)_minmax(180px,220px)_minmax(0,1fr)_auto]">
-                {aba === 'proximos' ? (
+              <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(160px,200px)_minmax(180px,220px)_minmax(180px,1fr)_auto]">
+                <div className="min-w-0">
+                  {aba === 'proximos' ? (
+                    <select
+                      aria-label="Filtrar por período"
+                      value={periodo}
+                      onChange={(e) => setPeriodo(e.target.value as Periodo)}
+                      className="campo-base w-full"
+                    >
+                      <option value="todos">Todos os períodos</option>
+                      <option value="hoje">Hoje</option>
+                      <option value="semana">Próximos 7 dias</option>
+                      <option value="mes">Próximo mês</option>
+                    </select>
+                  ) : (
+                    <select
+                      aria-label="Filtrar por status do histórico"
+                      value={filtroStatusHistorico}
+                      onChange={(e) =>
+                        setFiltroStatusHistorico(e.target.value as typeof filtroStatusHistorico)
+                      }
+                      className="campo-base w-full"
+                    >
+                      <option value="">Todos os status</option>
+                      <option value="cancelado">Só cancelados</option>
+                      <option value="completo">Só concluídos</option>
+                      <option value="nao_compareceu">Só não compareceu</option>
+                    </select>
+                  )}
+                </div>
+
+                <div className="min-w-0">
                   <select
-                    aria-label="Filtrar por período"
-                    value={periodo}
-                    onChange={(e) => setPeriodo(e.target.value as Periodo)}
+                    aria-label="Filtrar por serviço"
+                    value={filtroServicoId}
+                    onChange={(e) => setFiltroServicoId(e.target.value)}
                     className="campo-base w-full"
                   >
-                    <option value="todos">Todos os períodos</option>
-                    <option value="hoje">Hoje</option>
-                    <option value="semana">Próximos 7 dias</option>
-                    <option value="mes">Próximo mês</option>
+                    <option value="">Todos os serviços</option>
+                    {servicos.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nome}
+                      </option>
+                    ))}
                   </select>
-                ) : (
-                  <select
-                    aria-label="Filtrar por status do histórico"
-                    value={filtroStatusHistorico}
-                    onChange={(e) =>
-                      setFiltroStatusHistorico(e.target.value as typeof filtroStatusHistorico)
-                    }
+                </div>
+
+                <div className="min-w-0 sm:col-span-2 xl:col-span-1">
+                  <input
+                    aria-label="Buscar cliente por nome ou telefone"
+                    type="search"
+                    value={filtroCliente}
+                    onChange={(e) => setFiltroCliente(e.target.value)}
+                    placeholder="Buscar nome ou telefone…"
                     className="campo-base w-full"
-                  >
-                    <option value="">Todos os status</option>
-                    <option value="cancelado">Só cancelados</option>
-                    <option value="completo">Só concluídos</option>
-                    <option value="nao_compareceu">Só não compareceu</option>
-                  </select>
-                )}
+                  />
+                </div>
 
-                <select
-                  aria-label="Filtrar por serviço"
-                  value={filtroServicoId}
-                  onChange={(e) => setFiltroServicoId(e.target.value)}
-                  className="campo-base w-full"
-                >
-                  <option value="">Todos os serviços</option>
-                  {servicos.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.nome}
-                    </option>
-                  ))}
-                </select>
-
-                <input
-                  aria-label="Buscar cliente por nome ou telefone"
-                  type="search"
-                  value={filtroCliente}
-                  onChange={(e) => setFiltroCliente(e.target.value)}
-                  placeholder="Buscar nome ou telefone…"
-                  className="campo-base w-full sm:col-span-2 lg:col-span-1"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 lg:col-span-1 lg:justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 xl:col-span-1 xl:justify-end">
                   {listaEstado.status === 'sucesso' && (
-                    <span className="text-xs font-medium text-tinta-suave tabular-nums">
+                    <span className="text-xs font-medium whitespace-nowrap text-tinta-suave tabular-nums">
                       {lista.length} {lista.length === 1 ? 'agendamento' : 'agendamentos'}
                     </span>
                   )}
@@ -592,6 +601,7 @@ function AgendaConteudo() {
                       tamanho="sm"
                       onClick={limparAntigos}
                       disabled={limpando}
+                      className="shrink-0 whitespace-nowrap"
                     >
                       {limpando ? 'Limpando…' : 'Limpar agendamentos antigos'}
                     </Button>
@@ -610,10 +620,10 @@ function AgendaConteudo() {
             </div>
 
             {/* Grade lista + detalhes */}
-            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,420px)_minmax(0,1fr)] xl:grid-cols-[minmax(380px,460px)_minmax(0,1fr)]">
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(250px,290px)_minmax(0,1fr)] xl:grid-cols-[minmax(360px,420px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(380px,460px)_minmax(0,1fr)]">
               <section
                 aria-label="Lista de agendamentos"
-                className={`min-h-0 flex-col overflow-y-auto pr-3 lg:flex ${
+                className={`min-h-0 min-w-0 flex-col overflow-y-auto pr-3 lg:flex ${
                   mostrandoDetalheMobile ? 'hidden' : 'flex'
                 }`}
               >
@@ -672,7 +682,7 @@ function AgendaConteudo() {
 
               <section
                 aria-label="Detalhes do agendamento"
-                className={`min-h-0 overflow-y-auto ${
+                className={`min-h-0 min-w-0 overflow-y-auto ${
                   mostrandoDetalheMobile ? 'block' : 'hidden lg:block'
                 }`}
               >

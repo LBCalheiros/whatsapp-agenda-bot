@@ -3,6 +3,7 @@ import {
   adicionarMesesYYYYMMDD,
   agendamentoConflitaComBloqueio,
   bloquearSobrepoeDiaBRT,
+  bloquearSobrepoePeriodoBRT,
   calcularColunasDia,
   calcularIntervaloHoras,
   calcularLayoutBlocosSemana,
@@ -14,6 +15,7 @@ import {
   gerarGradeMes,
   gerarProximos7Dias,
   gerarSemana,
+  montarIntervaloBloqueioBRT,
   normalizarIntervaloDatas,
   obterDiaSemana,
   obterHojeYYYYMMDD,
@@ -320,5 +322,188 @@ describe('lib/calendario', () => {
         bloqueios,
       ),
     ).toBe(false);
+  });
+
+  test('bloquearSobrepoePeriodoBRT verifica sobreposição em períodos de múltiplos dias e normaliza ordem', () => {
+    const inicio = '2026-12-18T10:00:00-03:00';
+    const fim = '2026-12-20T14:00:00-03:00';
+
+    // Antes e depois do período selecionado
+    expect(bloquearSobrepoePeriodoBRT(inicio, fim, '2026-12-15', '2026-12-17')).toBe(false);
+    expect(bloquearSobrepoePeriodoBRT(inicio, fim, '2026-12-21', '2026-12-23')).toBe(false);
+
+    // Sobreposição parcial no fim e no início do período
+    expect(bloquearSobrepoePeriodoBRT(inicio, fim, '2026-12-16', '2026-12-18')).toBe(true);
+    expect(bloquearSobrepoePeriodoBRT(inicio, fim, '2026-12-20', '2026-12-22')).toBe(true);
+
+    // Bloqueio totalmente dentro do período ou englobando o período
+    expect(bloquearSobrepoePeriodoBRT(inicio, fim, '2026-12-17', '2026-12-21')).toBe(true);
+    expect(bloquearSobrepoePeriodoBRT(inicio, fim, '2026-12-19', '2026-12-19')).toBe(true);
+
+    // Datas invertidas são normalizadas
+    expect(bloquearSobrepoePeriodoBRT(inicio, fim, '2026-12-20', '2026-12-18')).toBe(true);
+
+    // Limites exatos nas bordas (termina às 00:00 do início ou começa às 00:00 do dia seguinte ao fim)
+    expect(
+      bloquearSobrepoePeriodoBRT(
+        '2026-12-17T20:00:00-03:00',
+        '2026-12-18T00:00:00-03:00',
+        '2026-12-18',
+        '2026-12-19',
+      ),
+    ).toBe(false);
+    expect(
+      bloquearSobrepoePeriodoBRT(
+        '2026-12-20T00:00:00-03:00',
+        '2026-12-20T08:00:00-03:00',
+        '2026-12-18',
+        '2026-12-19',
+      ),
+    ).toBe(false);
+
+    // Entradas inválidas
+    expect(bloquearSobrepoePeriodoBRT('data-invalida', fim, '2026-12-18', '2026-12-19')).toBe(
+      false,
+    );
+    expect(bloquearSobrepoePeriodoBRT(inicio, fim, 'invalida', '2026-12-19')).toBe(false);
+  });
+
+  test('montarIntervaloBloqueioBRT gera intervalos válidos para dia inteiro e horários parciais', () => {
+    expect(
+      montarIntervaloBloqueioBRT({
+        dataInicio: '2026-12-18',
+        dataFim: '2026-12-18',
+        diaInteiro: true,
+        horaInicio: '09:00',
+        horaFim: '18:00',
+      }),
+    ).toEqual({
+      ok: true,
+      inicio: '2026-12-18T00:00:00-03:00',
+      fim: '2026-12-18T23:59:00-03:00',
+    });
+
+    expect(
+      montarIntervaloBloqueioBRT({
+        dataInicio: '2026-12-18',
+        dataFim: '2026-12-21',
+        diaInteiro: true,
+        horaInicio: '',
+        horaFim: '',
+      }),
+    ).toEqual({
+      ok: true,
+      inicio: '2026-12-18T00:00:00-03:00',
+      fim: '2026-12-21T23:59:00-03:00',
+    });
+
+    expect(
+      montarIntervaloBloqueioBRT({
+        dataInicio: '2026-12-18',
+        dataFim: '2026-12-18',
+        diaInteiro: false,
+        horaInicio: '09:00',
+        horaFim: '12:30',
+      }),
+    ).toEqual({
+      ok: true,
+      inicio: '2026-12-18T09:00:00-03:00',
+      fim: '2026-12-18T12:30:00-03:00',
+    });
+
+    // Período múltiplo pode atravessar virada de dia (ex.: 22:00 do dia 18 até 06:00 do dia 19)
+    expect(
+      montarIntervaloBloqueioBRT({
+        dataInicio: '2026-12-18',
+        dataFim: '2026-12-19',
+        diaInteiro: false,
+        horaInicio: '22:00',
+        horaFim: '06:00',
+      }),
+    ).toEqual({
+      ok: true,
+      inicio: '2026-12-18T22:00:00-03:00',
+      fim: '2026-12-19T06:00:00-03:00',
+    });
+  });
+
+  test('montarIntervaloBloqueioBRT rejeita horários inválidos, invertidos no mesmo dia ou período inválido', () => {
+    expect(
+      montarIntervaloBloqueioBRT({
+        dataInicio: '2026-12-18',
+        dataFim: '2026-12-18',
+        diaInteiro: false,
+        horaInicio: '',
+        horaFim: '18:00',
+      }),
+    ).toEqual({
+      ok: false,
+      erro: 'Informe os horários de início e fim.',
+    });
+
+    expect(
+      montarIntervaloBloqueioBRT({
+        dataInicio: '2026-12-18',
+        dataFim: '2026-12-18',
+        diaInteiro: false,
+        horaInicio: '25:00',
+        horaFim: '18:00',
+      }),
+    ).toEqual({
+      ok: false,
+      erro: 'Informe os horários de início e fim.',
+    });
+
+    expect(
+      montarIntervaloBloqueioBRT({
+        dataInicio: '2026-12-18',
+        dataFim: '2026-12-18',
+        diaInteiro: false,
+        horaInicio: '14:00',
+        horaFim: '14:00',
+      }),
+    ).toEqual({
+      ok: false,
+      erro: 'O horário inicial precisa ser anterior ao horário final.',
+    });
+
+    expect(
+      montarIntervaloBloqueioBRT({
+        dataInicio: '2026-12-18',
+        dataFim: '2026-12-18',
+        diaInteiro: false,
+        horaInicio: '18:00',
+        horaFim: '09:00',
+      }),
+    ).toEqual({
+      ok: false,
+      erro: 'O horário inicial precisa ser anterior ao horário final.',
+    });
+
+    expect(
+      montarIntervaloBloqueioBRT({
+        dataInicio: '2026-12-20',
+        dataFim: '2026-12-18',
+        diaInteiro: true,
+        horaInicio: '09:00',
+        horaFim: '18:00',
+      }),
+    ).toEqual({
+      ok: false,
+      erro: 'Período de bloqueio inválido.',
+    });
+
+    expect(
+      montarIntervaloBloqueioBRT({
+        dataInicio: '2026-99-99',
+        dataFim: '2026-12-18',
+        diaInteiro: true,
+        horaInicio: '09:00',
+        horaFim: '18:00',
+      }),
+    ).toEqual({
+      ok: false,
+      erro: 'Período de bloqueio inválido.',
+    });
   });
 });

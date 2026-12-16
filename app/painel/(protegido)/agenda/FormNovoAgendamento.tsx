@@ -437,7 +437,7 @@ export function FormNovoAgendamento({
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
+          <div className="min-w-0">
             <label
               htmlFor="novo-servico"
               className="mb-1.5 block text-sm font-medium text-tinta-secundaria"
@@ -460,7 +460,7 @@ export function FormNovoAgendamento({
             </select>
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label
               htmlFor="novo-profissional"
               className="mb-1.5 block text-sm font-medium text-tinta-secundaria"

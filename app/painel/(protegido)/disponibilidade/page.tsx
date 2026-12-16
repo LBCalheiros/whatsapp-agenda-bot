@@ -4,11 +4,13 @@ import { useMemo, useState, FormEvent } from 'react';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { useSessao } from '@/components/painel/SessaoProvider';
-import { formatarDataHoraBRT, paraInputDatetimeLocalBRT } from '@/lib/formatacao';
+import { formatarDataHoraBRT } from '@/lib/formatacao';
 import {
   bloquearSobrepoeDiaBRT,
+  bloquearSobrepoePeriodoBRT,
   formatarCabecalhoDia,
   formatarDataCurtaDDMMYYYY,
+  montarIntervaloBloqueioBRT,
   obterDiaSemana,
   obterHojeYYYYMMDD,
 } from '@/lib/calendario';
@@ -56,7 +58,6 @@ const NOMES_DIAS = [
 const INTERVALO_POLLING_MS = 60000;
 
 const formatarDataHora = formatarDataHoraBRT;
-const paraInputDatetimeLocal = paraInputDatetimeLocalBRT;
 
 function LinhaDia({
   diaSemana,
@@ -283,10 +284,11 @@ export default function DisponibilidadePage() {
   const [profissionalSelecionadoId, setProfissionalSelecionadoId] = useState<number | null>(null);
 
   const hoje = useMemo(() => obterHojeYYYYMMDD(), []);
-  const [inicioBloqueio, setInicioBloqueio] = useState(() => paraInputDatetimeLocal(new Date()));
-  const [fimBloqueio, setFimBloqueio] = useState(() =>
-    paraInputDatetimeLocal(new Date(Date.now() + 60 * 60 * 1000)),
-  );
+  const [dataInicioBloqueio, setDataInicioBloqueio] = useState(hoje);
+  const [dataFimBloqueio, setDataFimBloqueio] = useState(hoje);
+  const [diaInteiro, setDiaInteiro] = useState(true);
+  const [horaInicioBloqueio, setHoraInicioBloqueio] = useState('09:00');
+  const [horaFimBloqueio, setHoraFimBloqueio] = useState('18:00');
   const [motivoBloqueio, setMotivoBloqueio] = useState('');
   const [mesCalendario, setMesCalendario] = useState(hoje);
   const [diaSelecionado, setDiaSelecionado] = useState(hoje);
@@ -333,16 +335,19 @@ export default function DisponibilidadePage() {
     [bloqueiosEstado],
   );
 
+  const ehPeriodoMultiplo = dataInicioBloqueio !== dataFimBloqueio;
   const regraDiaSelecionado = regrasPorDiaSemana.get(obterDiaSemana(diaSelecionado));
-  const bloqueiosDiaSelecionado = useMemo(
-    () => bloqueios.filter((b) => bloquearSobrepoeDiaBRT(b.inicio, b.fim, diaSelecionado)),
-    [bloqueios, diaSelecionado],
+
+  const bloqueiosDoPeriodo = useMemo(
+    () =>
+      bloqueios.filter((b) =>
+        bloquearSobrepoePeriodoBRT(b.inicio, b.fim, dataInicioBloqueio, dataFimBloqueio),
+      ),
+    [bloqueios, dataInicioBloqueio, dataFimBloqueio],
   );
 
-  const intervaloInicioData = inicioBloqueio.slice(0, 10) || null;
-  const intervaloFimData = fimBloqueio.slice(0, 10) || null;
-
   function selecionarDiaCalendario(dataYYYYMMDD: string) {
+    setErroBloqueio(null);
     setDiaSelecionado(dataYYYYMMDD);
     if (!dataYYYYMMDD.startsWith(mesCalendario.slice(0, 7))) {
       setMesCalendario(dataYYYYMMDD);
@@ -350,18 +355,23 @@ export default function DisponibilidadePage() {
 
     if (!ancoraSelecao) {
       setAncoraSelecao(dataYYYYMMDD);
+      setDataInicioBloqueio(dataYYYYMMDD);
+      setDataFimBloqueio(dataYYYYMMDD);
       const regra = regrasPorDiaSemana.get(obterDiaSemana(dataYYYYMMDD));
-      const horaIni = regra ? regra.horario_inicio.slice(0, 5) : '09:00';
-      const horaFim = regra ? regra.horario_fim.slice(0, 5) : '18:00';
-      setInicioBloqueio(`${dataYYYYMMDD}T${horaIni}`);
-      setFimBloqueio(`${dataYYYYMMDD}T${horaFim}`);
+      setHoraInicioBloqueio(regra ? regra.horario_inicio.slice(0, 5) : '09:00');
+      setHoraFimBloqueio(regra ? regra.horario_fim.slice(0, 5) : '18:00');
+      return;
+    }
+
+    if (dataYYYYMMDD === ancoraSelecao) {
+      setAncoraSelecao(null);
       return;
     }
 
     const [inicio, fim] =
       dataYYYYMMDD < ancoraSelecao ? [dataYYYYMMDD, ancoraSelecao] : [ancoraSelecao, dataYYYYMMDD];
-    setInicioBloqueio(`${inicio}T00:00`);
-    setFimBloqueio(`${fim}T23:59`);
+    setDataInicioBloqueio(inicio);
+    setDataFimBloqueio(fim);
     setAncoraSelecao(null);
   }
 
@@ -399,13 +409,27 @@ export default function DisponibilidadePage() {
   async function criarBloqueio(evento: FormEvent) {
     evento.preventDefault();
     setErroBloqueio(null);
+
+    const intervalo = montarIntervaloBloqueioBRT({
+      dataInicio: dataInicioBloqueio,
+      dataFim: dataFimBloqueio,
+      diaInteiro,
+      horaInicio: horaInicioBloqueio,
+      horaFim: horaFimBloqueio,
+    });
+
+    if (!intervalo.ok) {
+      setErroBloqueio(intervalo.erro);
+      return;
+    }
+
     setSalvandoBloqueio(true);
     try {
       await apiFetch('/api/disponibilidade/bloqueios', {
         method: 'POST',
         body: JSON.stringify({
-          inicio: `${inicioBloqueio}:00-03:00`,
-          fim: `${fimBloqueio}:00-03:00`,
+          inicio: intervalo.inicio,
+          fim: intervalo.fim,
           motivo: motivoBloqueio.trim() || undefined,
           ...(profissionalSelecionadoId ? { profissionalId: profissionalSelecionadoId } : {}),
         }),
@@ -514,8 +538,8 @@ export default function DisponibilidadePage() {
             <h2 className="text-base font-semibold text-tinta">Bloqueios</h2>
             <p className="text-xs text-tinta-suave">
               {ancoraSelecao
-                ? `Início em ${formatarDataCurtaDDMMYYYY(ancoraSelecao)}: clique em outra data para fechar o intervalo ou ajuste os horários abaixo.`
-                : 'Clique em um dia para inspecionar ou selecione início e fim no calendário.'}
+                ? `Início em ${formatarDataCurtaDDMMYYYY(ancoraSelecao)}: clique em outra data para selecionar um período ou bloqueie no painel ao lado.`
+                : 'Selecione um dia ou período no calendário para consultar e criar bloqueios.'}
             </p>
           </div>
           {ancoraSelecao && (
@@ -530,7 +554,7 @@ export default function DisponibilidadePage() {
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_260px]">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_288px]">
           <div className="flex flex-col gap-3">
             <CalendarioMensal
               ariaLabel="Calendário mensal de disponibilidade e bloqueios"
@@ -538,14 +562,18 @@ export default function DisponibilidadePage() {
               onMudarMesReferencia={setMesCalendario}
               onSelecionarDia={selecionarDiaCalendario}
               diaSelecionado={diaSelecionado}
-              intervaloInicio={intervaloInicioData}
-              intervaloFim={intervaloFimData}
+              intervaloInicio={dataInicioBloqueio}
+              intervaloFim={dataFimBloqueio}
               carregando={
                 regrasEstado.status === 'carregando' || bloqueiosEstado.status === 'carregando'
               }
               onIrParaHoje={() => {
+                setErroBloqueio(null);
                 setAncoraSelecao(null);
-                selecionarDiaCalendario(hoje);
+                setDiaSelecionado(hoje);
+                setMesCalendario(hoje);
+                setDataInicioBloqueio(hoje);
+                setDataFimBloqueio(hoje);
               }}
               desabilitarDia={(dia) => dia.data < hoje}
               descreverDia={(dia) => {
@@ -603,39 +631,65 @@ export default function DisponibilidadePage() {
           </div>
 
           <aside className="flex flex-col gap-3 rounded-xl border border-borda bg-subtle/40 p-3.5">
-            <div className="border-b border-borda/80 pb-2.5">
-              <h3 className="text-sm font-bold text-tinta">
-                {formatarCabecalhoDia(diaSelecionado)}
-              </h3>
-              <p className="mt-0.5 font-mono text-[11px] text-tinta-suave tabular-nums">
-                {formatarDataCurtaDDMMYYYY(diaSelecionado)}
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-tinta-secundaria">Expediente</span>
-              {regraDiaSelecionado ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tom="sucesso">Aberto</Badge>
-                  <span className="font-mono text-tinta tabular-nums">
-                    {regraDiaSelecionado.horario_inicio.slice(0, 5)} às{' '}
-                    {regraDiaSelecionado.horario_fim.slice(0, 5)}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <Badge tom="neutro">Fechado</Badge>
-                </div>
+            <div className="flex items-start justify-between gap-2 border-b border-borda/80 pb-2.5">
+              <div>
+                <h3 className="text-sm font-bold text-tinta">
+                  {ehPeriodoMultiplo ? 'Período selecionado' : formatarCabecalhoDia(diaSelecionado)}
+                </h3>
+                <p className="mt-0.5 font-mono text-[11px] text-tinta-suave tabular-nums">
+                  {ehPeriodoMultiplo
+                    ? `${formatarDataCurtaDDMMYYYY(dataInicioBloqueio)} até ${formatarDataCurtaDDMMYYYY(dataFimBloqueio)}`
+                    : formatarDataCurtaDDMMYYYY(diaSelecionado)}
+                </p>
+              </div>
+              {ehPeriodoMultiplo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErroBloqueio(null);
+                    setAncoraSelecao(null);
+                    setDataInicioBloqueio(diaSelecionado);
+                    setDataFimBloqueio(diaSelecionado);
+                  }}
+                  className="foco-visivel shrink-0 cursor-pointer rounded text-[11px] font-semibold text-acento hover:underline"
+                >
+                  Limpar período
+                </button>
               )}
             </div>
 
+            {!ehPeriodoMultiplo && (
+              <div className="flex flex-col gap-1.5 text-xs">
+                <span className="font-semibold text-tinta-secundaria">Expediente</span>
+                {regraDiaSelecionado ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tom="sucesso">Aberto</Badge>
+                    <span className="font-mono text-tinta tabular-nums">
+                      {regraDiaSelecionado.horario_inicio.slice(0, 5)} às{' '}
+                      {regraDiaSelecionado.horario_fim.slice(0, 5)}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Badge tom="neutro">Fechado</Badge>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold text-tinta-secundaria">Bloqueios do dia</span>
-              {bloqueiosDiaSelecionado.length === 0 ? (
-                <p className="text-tinta-suave">Nenhum bloqueio neste dia.</p>
+              <span className="font-semibold text-tinta-secundaria">
+                {ehPeriodoMultiplo ? 'Bloqueios no período' : 'Bloqueios do dia'}
+              </span>
+              {bloqueiosDoPeriodo.length === 0 ? (
+                <p className="text-tinta-suave">
+                  {ehPeriodoMultiplo
+                    ? 'Nenhum bloqueio neste período.'
+                    : 'Nenhum bloqueio neste dia.'}
+                </p>
               ) : (
                 <ul className="flex flex-col gap-1.5">
-                  {bloqueiosDiaSelecionado.map((b) => (
+                  {bloqueiosDoPeriodo.map((b) => (
                     <li
                       key={b.id}
                       className="flex flex-col gap-1 rounded-lg border border-borda bg-elevated p-2"
@@ -657,71 +711,80 @@ export default function DisponibilidadePage() {
               )}
             </div>
 
-            <Button
-              type="button"
-              variante="secundario"
-              tamanho="sm"
-              onClick={() => {
-                setAncoraSelecao(null);
-                setInicioBloqueio(`${diaSelecionado}T00:00`);
-                setFimBloqueio(`${diaSelecionado}T23:59`);
-              }}
-              className="mt-auto w-full"
+            <form
+              onSubmit={criarBloqueio}
+              className="mt-auto flex flex-col gap-2.5 border-t border-borda/80 pt-3"
             >
-              Preencher dia inteiro
-            </Button>
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-tinta">
+                <input
+                  type="checkbox"
+                  name="diaInteiro"
+                  checked={diaInteiro}
+                  onChange={(e) => {
+                    setDiaInteiro(e.target.checked);
+                    setErroBloqueio(null);
+                  }}
+                  className="foco-visivel h-4 w-4 rounded border-borda accent-[var(--acento)]"
+                />
+                <span>Dia inteiro</span>
+              </label>
+
+              {!diaInteiro && (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1 text-xs font-medium text-tinta-suave">
+                    Início
+                    <input
+                      name="horaInicioBloqueio"
+                      type="time"
+                      value={horaInicioBloqueio}
+                      onChange={(e) => {
+                        setHoraInicioBloqueio(e.target.value);
+                        setErroBloqueio(null);
+                      }}
+                      className="campo-base w-full font-mono tabular-nums"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-medium text-tinta-suave">
+                    Fim
+                    <input
+                      name="horaFimBloqueio"
+                      type="time"
+                      value={horaFimBloqueio}
+                      onChange={(e) => {
+                        setHoraFimBloqueio(e.target.value);
+                        setErroBloqueio(null);
+                      }}
+                      className="campo-base w-full font-mono tabular-nums"
+                    />
+                  </label>
+                </div>
+              )}
+
+              <label className="flex flex-col gap-1 text-xs font-medium text-tinta-suave">
+                Motivo (opcional)
+                <input
+                  name="motivoBloqueio"
+                  type="text"
+                  maxLength={200}
+                  value={motivoBloqueio}
+                  onChange={(e) => setMotivoBloqueio(e.target.value)}
+                  placeholder="Ex: férias…"
+                  className="campo-base w-full"
+                />
+              </label>
+
+              {erroBloqueio && <ErrorState mensagem={erroBloqueio} />}
+
+              <Button type="submit" disabled={salvandoBloqueio} className="w-full">
+                {salvandoBloqueio
+                  ? 'Bloqueando…'
+                  : ehPeriodoMultiplo
+                    ? 'Bloquear período'
+                    : 'Bloquear dia'}
+              </Button>
+            </form>
           </aside>
         </div>
-
-        {erroBloqueio && <ErrorState mensagem={erroBloqueio} />}
-
-        <form
-          onSubmit={criarBloqueio}
-          className="grid grid-cols-1 gap-3 border-t border-borda pt-4 sm:grid-cols-2 lg:grid-cols-4"
-        >
-          <label className="flex flex-col gap-1 text-xs font-medium text-tinta-suave">
-            Início
-            <input
-              name="inicioBloqueio"
-              type="datetime-local"
-              value={inicioBloqueio}
-              onChange={(e) => {
-                setAncoraSelecao(null);
-                setInicioBloqueio(e.target.value);
-              }}
-              className="campo-base w-full font-mono tabular-nums"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs font-medium text-tinta-suave">
-            Fim
-            <input
-              name="fimBloqueio"
-              type="datetime-local"
-              value={fimBloqueio}
-              onChange={(e) => {
-                setAncoraSelecao(null);
-                setFimBloqueio(e.target.value);
-              }}
-              className="campo-base w-full font-mono tabular-nums"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-xs font-medium text-tinta-suave">
-            Motivo (opcional)
-            <input
-              name="motivoBloqueio"
-              type="text"
-              value={motivoBloqueio}
-              onChange={(e) => setMotivoBloqueio(e.target.value)}
-              placeholder="Ex: férias…"
-              className="campo-base w-full"
-            />
-          </label>
-          <div className="flex items-end">
-            <Button type="submit" disabled={salvandoBloqueio} className="w-full">
-              {salvandoBloqueio ? 'Adicionando…' : 'Adicionar bloqueio'}
-            </Button>
-          </div>
-        </form>
 
         <div className="min-h-[56px] border-t border-borda pt-3">
           <h3 className="mb-2 text-xs font-semibold text-tinta-secundaria">Bloqueios futuros</h3>
