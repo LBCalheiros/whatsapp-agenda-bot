@@ -19,13 +19,14 @@ describe('models/configuracaoEmpresa (integração)', () => {
       await pool.query(
         `UPDATE configuracoes_empresa
          SET nome = $1, telefone = $2, endereco = $3, mensagem_inicial = $4,
-             mensagem_confirmacao = $5, mensagem_encerramento = $6
+             mensagem_retorno = $5, mensagem_confirmacao = $6, mensagem_encerramento = $7
          WHERE id = 1`,
         [
           original.nome,
           original.telefone,
           original.endereco,
           original.mensagem_inicial,
+          original.mensagem_retorno,
           original.mensagem_confirmacao,
           original.mensagem_encerramento,
         ],
@@ -45,12 +46,20 @@ describe('models/configuracaoEmpresa (integração)', () => {
   });
 
   it('remove espaços nas pontas e converte texto vazio em null', async () => {
-    await atualizarConfiguracaoEmpresa({ mensagem_inicial: '  Olá, bem-vindo!  ' });
+    await atualizarConfiguracaoEmpresa({
+      mensagem_inicial: '  Olá, bem-vindo!  ',
+      mensagem_retorno: '  Em que posso ajudar agora?  ',
+    });
     const comEspacos = await obterConfiguracaoEmpresa();
     expect(comEspacos.mensagem_inicial).toBe('Olá, bem-vindo!');
+    expect(comEspacos.mensagem_retorno).toBe('Em que posso ajudar agora?');
 
-    const vazio = await atualizarConfiguracaoEmpresa({ mensagem_inicial: '   ' });
+    const vazio = await atualizarConfiguracaoEmpresa({
+      mensagem_inicial: '   ',
+      mensagem_retorno: '   ',
+    });
     expect(vazio.mensagem_inicial).toBeNull();
+    expect(vazio.mensagem_retorno).toBeNull();
   });
 
   it('permite limpar um campo com null sem mexer nos outros', async () => {
@@ -85,6 +94,7 @@ describe('models/configuracaoEmpresa (integração)', () => {
       telefone: null,
       endereco: null,
       mensagem_inicial: null,
+      mensagem_retorno: null,
       mensagem_confirmacao: null,
       mensagem_encerramento: null,
       atualizado_em: null,

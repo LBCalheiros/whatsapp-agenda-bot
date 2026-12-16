@@ -8,6 +8,7 @@ export const LIMITES_CONFIGURACAO = {
   telefone: 30,
   endereco: 200,
   mensagem_inicial: 500,
+  mensagem_retorno: 500,
   mensagem_confirmacao: 500,
   mensagem_encerramento: 500,
 } as const;
@@ -20,7 +21,7 @@ export type ConfiguracaoEmpresa = Record<CampoConfiguracao, string | null> & {
 
 const CAMPOS = Object.keys(LIMITES_CONFIGURACAO) as CampoConfiguracao[];
 
-const COLUNAS = `nome, telefone, endereco, mensagem_inicial, mensagem_confirmacao,
+const COLUNAS = `nome, telefone, endereco, mensagem_inicial, mensagem_retorno, mensagem_confirmacao,
   mensagem_encerramento, atualizado_em`;
 
 function configuracaoVazia(): ConfiguracaoEmpresa {
@@ -29,6 +30,7 @@ function configuracaoVazia(): ConfiguracaoEmpresa {
     telefone: null,
     endereco: null,
     mensagem_inicial: null,
+    mensagem_retorno: null,
     mensagem_confirmacao: null,
     mensagem_encerramento: null,
     atualizado_em: null,

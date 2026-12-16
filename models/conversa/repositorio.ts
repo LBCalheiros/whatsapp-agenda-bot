@@ -10,7 +10,7 @@ import { logger } from '@/infra/logger';
 import { variantesDoTelefone } from '@/infra/telefone';
 import { registrarMensagem } from '@/models/atendimento';
 import { obterConfiguracaoEmpresaSegura } from '@/models/configuracaoEmpresa';
-import { SAUDACAO_PADRAO } from '@/lib/mensagensPadrao';
+import { RETORNO_MENU_PADRAO, SAUDACAO_PADRAO } from '@/lib/mensagensPadrao';
 
 const contextoConversaBot = new AsyncLocalStorage<number>();
 
@@ -60,7 +60,7 @@ export const DIAS_MAXIMOS_AGENDAMENTO = 30;
 export const PASSO_HORARIOS_MINUTOS = 30; // slots de 30 em 30 minutos
 export const MAX_HORARIOS_EXIBIDOS = 7;
 export const MAX_BOTOES_WHATSAPP = 3;
-export const MAX_AGENDAMENTOS_LISTADOS = 2; // + botão Voltar = 3, limite de botões do WhatsApp
+export const MAX_AGENDAMENTOS_LISTADOS = 3; // até 2 agendamentos + Voltar, ou 3 agendamentos sem Voltar (limite de 3 botões)
 
 export const BOTOES_MENU = [
   { id: 'menu_agendar', titulo: 'Agendar horário' },
@@ -68,7 +68,7 @@ export const BOTOES_MENU = [
   { id: 'menu_atendente', titulo: 'Falar com atendente' },
 ];
 
-export const TEXTO_MENU_RETORNO = 'Como posso te ajudar?';
+export const TEXTO_MENU_RETORNO = RETORNO_MENU_PADRAO;
 
 export const BOTAO_VOLTAR = [{ id: 'voltar_menu', titulo: 'Voltar' }];
 export const BOTAO_ATENDENTE_E_VOLTAR = [
@@ -233,9 +233,14 @@ export async function saudacaoInicial(): Promise<string> {
 }
 
 export async function enviarMenu(telefone: string, saudacao = '') {
+  const saudacaoLimpa = saudacao.trim();
+  const corpo = saudacaoLimpa
+    ? saudacaoLimpa
+    : (await obterConfiguracaoEmpresaSegura()).mensagem_retorno?.trim() || TEXTO_MENU_RETORNO;
+
   await enviarBotoesBot({
     telefone,
-    corpo: saudacao.trim() || TEXTO_MENU_RETORNO,
+    corpo,
     botoes: BOTOES_MENU,
   });
 }

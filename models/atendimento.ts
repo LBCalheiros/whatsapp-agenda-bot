@@ -253,7 +253,7 @@ export async function listarAtendimentos(
   }
 
   if (filtros.incluirApenasBot !== true && filtros.status !== 'bot_ativo') {
-    condicoes.push(`ca.escalado_humano = true`);
+    condicoes.push(`(ca.status = 'bot_ativo' OR ca.escalado_humano = true)`);
   }
 
   const where = condicoes.length ? `WHERE ${condicoes.join(' AND ')}` : '';
