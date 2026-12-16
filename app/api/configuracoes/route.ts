@@ -16,6 +16,7 @@ const schemaAtualizarConfiguracao = z.object({
   telefone: texto(LIMITES_CONFIGURACAO.telefone),
   endereco: texto(LIMITES_CONFIGURACAO.endereco),
   mensagem_inicial: texto(LIMITES_CONFIGURACAO.mensagem_inicial),
+  mensagem_retorno: texto(LIMITES_CONFIGURACAO.mensagem_retorno),
   mensagem_confirmacao: texto(LIMITES_CONFIGURACAO.mensagem_confirmacao),
   mensagem_encerramento: texto(LIMITES_CONFIGURACAO.mensagem_encerramento),
 });

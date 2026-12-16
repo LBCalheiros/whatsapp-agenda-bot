@@ -4,7 +4,7 @@ import { useState, FormEvent } from 'react';
 import { useApi } from '@/hooks/useApi';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { useSessao } from '@/components/painel/SessaoProvider';
-import { ENCERRAMENTO_PADRAO, SAUDACAO_PADRAO } from '@/lib/mensagensPadrao';
+import { ENCERRAMENTO_PADRAO, RETORNO_MENU_PADRAO, SAUDACAO_PADRAO } from '@/lib/mensagensPadrao';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -18,6 +18,7 @@ type Configuracao = {
   telefone: string | null;
   endereco: string | null;
   mensagem_inicial: string | null;
+  mensagem_retorno: string | null;
   mensagem_confirmacao: string | null;
   mensagem_encerramento: string | null;
 };
@@ -112,6 +113,7 @@ function FormularioConfiguracoes({
     telefone: inicial.telefone ?? '',
     endereco: inicial.endereco ?? '',
     mensagemInicial: inicial.mensagem_inicial ?? '',
+    mensagemRetorno: inicial.mensagem_retorno ?? '',
     mensagemConfirmacao: inicial.mensagem_confirmacao ?? '',
     mensagemEncerramento: inicial.mensagem_encerramento ?? '',
   });
@@ -120,6 +122,7 @@ function FormularioConfiguracoes({
   const [telefone, setTelefone] = useState(salvo.telefone);
   const [endereco, setEndereco] = useState(salvo.endereco);
   const [mensagemInicial, setMensagemInicial] = useState(salvo.mensagemInicial);
+  const [mensagemRetorno, setMensagemRetorno] = useState(salvo.mensagemRetorno);
   const [mensagemConfirmacao, setMensagemConfirmacao] = useState(salvo.mensagemConfirmacao);
   const [mensagemEncerramento, setMensagemEncerramento] = useState(salvo.mensagemEncerramento);
   const [salvando, setSalvando] = useState(false);
@@ -131,6 +134,7 @@ function FormularioConfiguracoes({
     telefone !== salvo.telefone ||
     endereco !== salvo.endereco ||
     mensagemInicial !== salvo.mensagemInicial ||
+    mensagemRetorno !== salvo.mensagemRetorno ||
     mensagemConfirmacao !== salvo.mensagemConfirmacao ||
     mensagemEncerramento !== salvo.mensagemEncerramento;
 
@@ -155,6 +159,7 @@ function FormularioConfiguracoes({
           telefone,
           endereco,
           mensagem_inicial: mensagemInicial,
+          mensagem_retorno: mensagemRetorno,
           mensagem_confirmacao: mensagemConfirmacao,
           mensagem_encerramento: mensagemEncerramento,
         }),
@@ -164,6 +169,7 @@ function FormularioConfiguracoes({
         telefone,
         endereco,
         mensagemInicial,
+        mensagemRetorno,
         mensagemConfirmacao,
         mensagemEncerramento,
       });
@@ -244,6 +250,23 @@ function FormularioConfiguracoes({
             botoesInterativos={BOTOES_MENU_SIMULADOS}
             desabilitado={somenteLeitura}
           />
+
+          <div className="pt-6">
+            <CampoMensagemWhatsApp
+              id="mensagem_retorno"
+              name="mensagem_retorno"
+              titulo="Mensagem de retorno ao menu"
+              ajuda="Substitui o texto exibido quando o cliente volta ao menu principal durante a conversa."
+              valor={mensagemRetorno}
+              onChange={atualizar(setMensagemRetorno)}
+              limite={500}
+              placeholder={RETORNO_MENU_PADRAO}
+              nomeRemetente={nome}
+              horarioSimulado="09:44"
+              botoesInterativos={BOTOES_MENU_SIMULADOS}
+              desabilitado={somenteLeitura}
+            />
+          </div>
 
           <div className="flex flex-col gap-6 pt-6">
             <CampoMensagemWhatsApp

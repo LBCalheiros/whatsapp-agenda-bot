@@ -5,6 +5,7 @@ export const DIAS_HISTORICO = 30;
 
 export async function listarAgendamentos(filtros: {
   clienteId?: number;
+  clienteIds?: number[];
   profissionalId?: number;
   servicoId?: number;
   buscaCliente?: string;
@@ -23,6 +24,11 @@ export async function listarAgendamentos(filtros: {
   if (filtros.clienteId) {
     valores.push(filtros.clienteId);
     condicoes.push(`a.cliente_id = $${valores.length}`);
+  }
+
+  if (filtros.clienteIds && filtros.clienteIds.length > 0) {
+    valores.push(filtros.clienteIds);
+    condicoes.push(`a.cliente_id = ANY($${valores.length}::int[])`);
   }
 
   if (filtros.profissionalId) {

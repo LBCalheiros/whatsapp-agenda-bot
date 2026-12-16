@@ -543,7 +543,7 @@ describe('models/atendimento (integração)', () => {
     expect(conv[0].estado).toBe('encerrada');
   });
 
-  it('oculta conversas apenas de bot em listarAtendimentos preservando atendimentos humanos', async () => {
+  it('exibe conversas bot_ativo enquanto ativas e oculta encerradas sem contato humano em listarAtendimentos', async () => {
     const {
       rows: [clienteSoBot],
     } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [
@@ -556,13 +556,13 @@ describe('models/atendimento (integração)', () => {
     ]);
 
     try {
-      // Conversa apenas de bot ativa e depois encerrada: ambas ficam ocultas na aba Atendimentos
+      // Conversa apenas de bot ativa aparece em listarAtendimentos; ao encerrar sem contato humano, fica oculta
       const soBot = await buscarOuCriarConversaBot(clienteSoBot.id);
       await registrarMensagem(soBot.id, 'cliente', 'oi');
       await registrarMensagem(soBot.id, 'bot', 'Olá!');
 
       const padraoAtivo = await listarAtendimentos();
-      expect(padraoAtivo.some((a) => a.id === soBot.id)).toBe(false);
+      expect(padraoAtivo.some((a) => a.id === soBot.id && a.status === 'bot_ativo')).toBe(true);
 
       await encerrarConversaBot(soBot.id);
       const padraoEncerrado = await listarAtendimentos();
