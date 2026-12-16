@@ -1,4 +1,4 @@
-// Ícone obtido via better-icons: ph:calendar-check-duotone
+// Ícone Phosphor Duotone: ph:calendar-check-duotone
 export function IconeMarca({ className = 'h-5 w-5' }: { className?: string }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 256 256" fill="none" className={className}>

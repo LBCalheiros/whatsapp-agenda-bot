@@ -1,4 +1,4 @@
-// Ícones obtidos via better-icons (coleção Phosphor Duotone: ph:*-duotone)
+// Ícones Phosphor Duotone (coleção ph:*-duotone)
 export function IconeNav({ nome, tamanho = 'md' }: { nome: string; tamanho?: 'md' | 'lg' }) {
   const cls = tamanho === 'lg' ? 'h-5 w-5 shrink-0' : 'h-[18px] w-[18px] shrink-0';
 
