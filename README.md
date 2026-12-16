@@ -31,13 +31,13 @@ O projeto foi desenvolvido como estudo prático de backend, banco de dados, inte
 O painel protegido permite gerenciar:
 
 - Dashboard com resumo operacional, estatísticas e alerta visual quando há agendamentos ativos em conflito com dias bloqueados (com atalhos para o calendário e para comunicar o cliente).
-- Agenda com visualização em lista e subpágina de calendário (zoom mensal e semanal, filtros de status persistidos em cookie, destaque visual de dias bloqueados com legenda, resumo de bloqueios do dia e badge de conflito nos agendamentos afetados), reagendamento assistido por calendário de disponibilidade, atalho para filtrar atendimentos do cliente (`/painel/atendimentos?cliente=<telefone>`) e criação de agendamentos manuais com calendário mensal de disponibilidade e seletor de cliente em dois modos (`Cliente cadastrado` com busca por nome/telefone ou `Novo cliente`).
+- Agenda com visualização em lista e subpágina de calendário (zoom mensal e semanal, painel lateral de agendamentos do dia alinhado à esquerda no desktop seguindo o padrão das demais abas, filtros de status persistidos em cookie, destaque visual de dias bloqueados com legenda, resumo de bloqueios do dia e badge de conflito nos agendamentos afetados), reagendamento assistido por calendário de disponibilidade, atalho para filtrar atendimentos do cliente (`/painel/atendimentos?cliente=<telefone>`) e criação de agendamentos manuais com calendário mensal de disponibilidade e seletor de cliente em dois modos (`Cliente cadastrado` com busca por nome/telefone ou `Novo cliente`).
 - Edição de serviço pré-conclusão e observações dos agendamentos.
 - Profissionais e vínculo com serviços (com proteção contra exclusão do profissional padrão, que só pode ser desativado).
 - Serviços (com duração, preço e pausa/intervalo por serviço via `intervalo_minutos`).
 - Clientes (`/painel/clientes`): listagem com busca, filtros (`aceita_lembretes`) e ordenação, estatísticas por cliente (comparecimento, histórico e receita visível apenas para `gerente`), edição de nome e exclusão completa de dados do cliente (LGPD Art. 18) em transação atômica (restrita a `gerente`).
 - Funcionários e permissões.
-- Regras de disponibilidade e bloqueios de horários.
+- Regras de disponibilidade e bloqueios via calendário mensal interativo (seleção de dia único ou período diretamente no calendário, painel lateral com opção de dia inteiro ou horários personalizados, motivo opcional e lista de bloqueios futuros abaixo do calendário).
 - Configurações de antecedência mínima por profissional.
 - Atendimentos humanos e acompanhamento em tempo real de conversas ativas com o bot, com botão de assumir no rodapé.
 - Receita por período e visualização de preços (restritas a `gerente`).
