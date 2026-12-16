@@ -2928,4 +2928,59 @@ describe('models/conversa (integração)', () => {
       }
     }
   });
+
+  it('preserva o emoji composto "💇🏻‍♀️" em "Tintura de Cabelo 💇🏻‍♀️" na lista interativa e na selecao do WhatsApp', async () => {
+    const {
+      rows: [servicoEmoji],
+    } = await pool.query(
+      `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+       VALUES ($1, 60, 120, true) RETURNING id`,
+      ['Tintura de Cabelo 💇🏻‍♀️'],
+    );
+
+    try {
+      await pool.query(
+        `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+        [profissionalId, servicoEmoji.id],
+      );
+
+      await pool.query(
+        `INSERT INTO clientes (telefone) VALUES ($1) ON CONFLICT (telefone) DO NOTHING`,
+        [TELEFONE],
+      );
+      await pool.query(`UPDATE conversas SET estado = 'encerrada' WHERE telefone = $1`, [TELEFONE]);
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+
+      mockEnviarLista.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+
+      expect(mockEnviarLista).toHaveBeenCalledTimes(1);
+      const linhas = mockEnviarLista.mock.calls[0][0].secoes[0].linhas as {
+        id: string;
+        titulo: string;
+      }[];
+      const linhaEmoji = linhas.find((l) => l.id === `servico_${servicoEmoji.id}`);
+      expect(linhaEmoji).toEqual({
+        id: `servico_${servicoEmoji.id}`,
+        titulo: 'Tintura de Cabelo 💇🏻‍♀️',
+      });
+
+      mockEnviarLista.mockClear();
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicoEmoji.id}` });
+
+      const {
+        rows: [conversa],
+      } = await pool.query(`SELECT estado, contexto FROM conversas WHERE telefone = $1`, [
+        TELEFONE,
+      ]);
+      expect(conversa.estado).toBe('fluxo_agendamento_escolhendo_data');
+      expect(conversa.contexto?.servicoId).toBe(servicoEmoji.id);
+    } finally {
+      await pool.query(`DELETE FROM profissional_servicos WHERE servico_id = $1`, [
+        servicoEmoji.id,
+      ]);
+      await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoEmoji.id]);
+    }
+  });
 });

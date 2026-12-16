@@ -25,6 +25,8 @@ describe('models/conversa/repositorio', () => {
         'Corte Feminino 💇🏻‍♀️',
         'Corte + Escova 💇🏻‍♀️',
         'Corte Especial  💇🏻‍♀️',
+        'Tintura de Cabelo 💇🏻‍♀️',
+        'Tintura de Cabelo Especial 💇🏻‍♀️',
         'Hidratação Capilar 💇🏻‍♀️',
         'Família Completa 👨‍👩‍👧‍👦',
         'Pacote Brasil 🇧🇷 VIP',
@@ -32,7 +34,7 @@ describe('models/conversa/repositorio', () => {
 
       for (const titulo of casos) {
         const resultadoBotao = truncarTituloBotao(titulo, MAX_CHARS_TITULO_BOTAO);
-        expect(resultadoBotao.length).toBeLessThanOrEqual(MAX_CHARS_TITULO_BOTAO);
+        expect(Array.from(resultadoBotao).length).toBeLessThanOrEqual(MAX_CHARS_TITULO_BOTAO);
         expect(resultadoBotao.isWellFormed()).toBe(true);
         expect(resultadoBotao).not.toMatch(
           /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
@@ -44,17 +46,31 @@ describe('models/conversa/repositorio', () => {
         ).toBe(true);
 
         const resultadoLista = truncarTituloBotao(titulo, MAX_CHARS_TITULO_LISTA);
-        expect(resultadoLista.length).toBeLessThanOrEqual(MAX_CHARS_TITULO_LISTA);
+        expect(Array.from(resultadoLista).length).toBeLessThanOrEqual(MAX_CHARS_TITULO_LISTA);
         expect(resultadoLista.isWellFormed()).toBe(true);
+        expect(
+          resultadoLista.includes('\u200D')
+            ? resultadoLista.includes('💇🏻‍♀️') || resultadoLista.includes('👨‍👩‍👧‍👦')
+            : true,
+        ).toBe(true);
       }
 
-      // Com o limite de lista (24), "Corte Feminino 💇🏻‍♀️" (22 UTF-16 code units) cabe inteiro sem corte
-      expect(truncarTituloBotao('Corte Feminino 💇🏻‍♀️', MAX_CHARS_TITULO_LISTA)).toBe(
+      // Na lista (24 code points), "Tintura de Cabelo 💇🏻‍♀️" (23 code points, 25 UTF-16) cabe inteiro sem corte
+      expect(truncarTituloBotao('Tintura de Cabelo 💇🏻‍♀️', MAX_CHARS_TITULO_LISTA)).toBe(
+        'Tintura de Cabelo 💇🏻‍♀️',
+      );
+      expect(truncarTituloBotao('Hidratação Capilar 💇🏻‍♀️', MAX_CHARS_TITULO_LISTA)).toBe(
+        'Hidratação Capilar 💇🏻‍♀️',
+      );
+      expect(truncarTituloBotao('Corte Feminino 💇🏻‍♀️', MAX_CHARS_TITULO_BOTAO)).toBe(
         'Corte Feminino 💇🏻‍♀️',
       );
-      // Quando excede o limite de botão (20), o emoji é omitido por inteiro sem sobrar "💇🏻" ou "?"
-      expect(truncarTituloBotao('Corte Feminino 💇🏻‍♀️', MAX_CHARS_TITULO_BOTAO)).toBe(
-        'Corte Feminino…',
+      // Quando excede o limite de code points, o emoji é omitido por inteiro sem sobrar "💇🏻" ou "?"
+      expect(truncarTituloBotao('Hidratação Capilar 💇🏻‍♀️', MAX_CHARS_TITULO_BOTAO)).toBe(
+        'Hidratação Capilar…',
+      );
+      expect(truncarTituloBotao('Tintura de Cabelo X 💇🏻‍♀️', MAX_CHARS_TITULO_LISTA)).toBe(
+        'Tintura de Cabelo X…',
       );
     });
   });

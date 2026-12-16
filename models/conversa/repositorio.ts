@@ -100,14 +100,23 @@ export const MAX_CHARS_TITULO_LISTA = 24;
 
 const segmentadorGrafemas = new Intl.Segmenter('pt-BR', { granularity: 'grapheme' });
 
+function contarCodePoints(texto: string): number {
+  return Array.from(texto).length;
+}
+
 export function truncarTituloBotao(titulo: string, limite = MAX_CHARS_TITULO_BOTAO): string {
   const limpo = titulo.trim();
-  if (limpo.length <= limite) return limpo;
+  if (limite <= 0) return '';
+  if (contarCodePoints(limpo) <= limite) return limpo;
+  if (limite === 1) return '…';
 
   let acumulado = '';
+  let totalCodePoints = 0;
   for (const { segment } of segmentadorGrafemas.segment(limpo)) {
-    if (acumulado.length + segment.length > limite - 1) break;
+    const codePointsSegmento = contarCodePoints(segment);
+    if (totalCodePoints + codePointsSegmento > limite - 1) break;
     acumulado += segment;
+    totalCodePoints += codePointsSegmento;
   }
 
   return `${acumulado.trimEnd()}…`;
