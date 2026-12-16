@@ -754,4 +754,81 @@ describe('models/disponibilidade (integração)', () => {
       await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoTeste.id]);
     }
   });
+
+  it('modoManual e criarAgendamentoManual bloqueiam 21:00 ate 23:30 apos agendamento das 18:00 (180 min) com pausa de 180 min', async () => {
+    const servico180 = await criarServico({
+      nome: 'Servico 180min Manual Jest',
+      duracaoMinutos: 180,
+      intervaloMinutos: 0,
+      preco: 250,
+    });
+    const servicoCandidato = await criarServico({
+      nome: 'Servico Candidato 180min Pausa Jest',
+      duracaoMinutos: 60,
+      intervaloMinutos: 180,
+      preco: 100,
+    });
+
+    await pool.query(
+      `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2), ($1, $3)`,
+      [prof1Id, servico180.id, servicoCandidato.id],
+    );
+
+    const {
+      rows: [cliente2],
+    } = await pool.query<{ id: number; telefone: string }>(
+      `INSERT INTO clientes (telefone) VALUES ('5511900009977') RETURNING id, telefone`,
+    );
+
+    try {
+      // Agendamento das 18:00 as 21:00 com servico180 (pausa 0)
+      await criarAgendamentoManual({
+        telefone: '5511900009966',
+        profissionalId: prof1Id,
+        servicoId: servico180.id,
+        dataHora: horarioBRT(diaFuturo, 18, 0),
+      });
+
+      // Atualiza intervalo do servico180 para 180 min
+      await atualizarServico(servico180.id, { intervaloMinutos: 180 });
+
+      const horariosMesmoServico = await consultarHorariosDisponiveis(
+        prof1Id,
+        diaFuturo,
+        180,
+        undefined,
+        { intervaloMinutos: 180, modoManual: true },
+      );
+      expect(horariosMesmoServico).not.toContainEqual(horarioBRT(diaFuturo, 22, 0));
+      expect(horariosMesmoServico).not.toContainEqual(horarioBRT(diaFuturo, 23, 30));
+
+      // Tentativa manual as 22:00 deve falhar tanto com servico180 quanto com outro servico de pausa 180 min
+      await expect(
+        criarAgendamentoManual({
+          telefone: cliente2.telefone,
+          profissionalId: prof1Id,
+          servicoId: servico180.id,
+          dataHora: horarioBRT(diaFuturo, 22, 0),
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      await atualizarServico(servico180.id, { intervaloMinutos: 0 });
+      await expect(
+        criarAgendamentoManual({
+          telefone: cliente2.telefone,
+          profissionalId: prof1Id,
+          servicoId: servicoCandidato.id,
+          dataHora: horarioBRT(diaFuturo, 22, 0),
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    } finally {
+      await pool.query(`DELETE FROM agendamentos WHERE servico_id = ANY($1::int[])`, [
+        [servico180.id, servicoCandidato.id],
+      ]);
+      await pool.query(`DELETE FROM clientes WHERE telefone IN ('5511900009977', '5511900009966')`);
+      await pool.query(`DELETE FROM servicos WHERE id = ANY($1::int[])`, [
+        [servico180.id, servicoCandidato.id],
+      ]);
+    }
+  });
 });

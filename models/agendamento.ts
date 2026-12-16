@@ -724,9 +724,9 @@ async function validarConflitoDeHorario(
        AND a.id <> $2
        AND a.status IN ('agendado', 'confirmado')
        AND a.data_hora <
-           $3::timestamptz + make_interval(mins => ($4::integer + $5::integer))
+           $3::timestamptz + make_interval(mins => ($4::integer + GREATEST(COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0), $5::integer)))
        AND a.data_hora +
-           make_interval(mins => (a.duracao_minutos + COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0))) > $3::timestamptz
+           make_interval(mins => (a.duracao_minutos + GREATEST(COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0), $5::integer))) > $3::timestamptz
      LIMIT 1`,
     [profissionalId, agendamentoId, novaDataHora, duracaoMinutos, intervaloMinutos],
   );
