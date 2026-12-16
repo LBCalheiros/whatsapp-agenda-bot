@@ -6,6 +6,7 @@ export type SessaoCliente = {
   usuarioId: number;
   role: 'gerente' | 'funcionario';
   profissionalId: number | null;
+  escopoSessao: string;
 };
 
 const SessaoContext = createContext<SessaoCliente | null>(null);

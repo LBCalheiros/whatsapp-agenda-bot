@@ -1,9 +1,16 @@
 'use client';
 
-import { useMemo, useState, FormEvent } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore, FormEvent } from 'react';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { useSessao } from '@/components/painel/SessaoProvider';
+import {
+  inscreverPreferenciaDisponibilidade,
+  lerProfissionalDisponibilidadeSalvo,
+  limparProfissionalDisponibilidadeSalvo,
+  resolverProfissionalIdEfetivo,
+  salvarProfissionalDisponibilidade,
+} from '@/lib/preferenciaDisponibilidade';
 import { formatarDataHoraBRT } from '@/lib/formatacao';
 import {
   bloquearSobrepoeDiaBRT,
@@ -20,6 +27,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Skeleton, SkeletonLinhas } from '@/components/ui/Skeleton';
 import { ErrorState } from '@/components/ui/ErrorState';
+import { SeletorProfissional } from './SeletorProfissional';
 
 type Regra = {
   id: number;
@@ -43,6 +51,7 @@ type Configuracoes = {
 type Profissional = {
   id: number;
   nome: string;
+  padrao?: boolean;
 };
 
 const NOMES_DIAS = [
@@ -179,10 +188,16 @@ function LinhaDia({
   );
 }
 
-function SecaoAntecedenciaMinima({ profissionalId }: { profissionalId: number | null }) {
+function SecaoAntecedenciaMinima({
+  profissionalId,
+  habilitado,
+}: {
+  profissionalId: number | null;
+  habilitado: boolean;
+}) {
   const query = profissionalId ? `?profissionalId=${profissionalId}` : '';
   const configEstado = useApiPolling<Configuracoes>(
-    `/api/disponibilidade/configuracoes${query}`,
+    habilitado ? `/api/disponibilidade/configuracoes${query}` : null,
     INTERVALO_POLLING_MS,
   );
   const [horas, setHoras] = useState<number | null>(null);
@@ -281,8 +296,6 @@ export default function DisponibilidadePage() {
   const [erroBloqueio, setErroBloqueio] = useState<string | null>(null);
   const [salvandoBloqueio, setSalvandoBloqueio] = useState(false);
 
-  const [profissionalSelecionadoId, setProfissionalSelecionadoId] = useState<number | null>(null);
-
   const hoje = useMemo(() => obterHojeYYYYMMDD(), []);
   const [dataInicioBloqueio, setDataInicioBloqueio] = useState(hoje);
   const [dataFimBloqueio, setDataFimBloqueio] = useState(hoje);
@@ -294,29 +307,49 @@ export default function DisponibilidadePage() {
   const [diaSelecionado, setDiaSelecionado] = useState(hoje);
   const [ancoraSelecao, setAncoraSelecao] = useState<string | null>(null);
 
-  const { role } = useSessao();
+  const { role, escopoSessao } = useSessao();
   const souGerente = role === 'gerente';
+
+  const profissionalSalvo = useSyncExternalStore<number | null | undefined>(
+    inscreverPreferenciaDisponibilidade,
+    () => (souGerente ? lerProfissionalDisponibilidadeSalvo(escopoSessao) : null),
+    () => (souGerente ? undefined : null),
+  );
+  const preferenciaPronta = !souGerente || profissionalSalvo !== undefined;
 
   const profissionaisEstado = useApiPolling<Profissional[]>(
     souGerente ? '/api/profissionais' : null,
     60000,
   );
 
-  const idProfissionalPadrao =
-    profissionaisEstado.status === 'sucesso' && profissionaisEstado.dados.length > 0
-      ? Math.min(...profissionaisEstado.dados.map((p) => p.id))
-      : null;
+  const profissionalEfetivoId = !souGerente
+    ? null
+    : profissionaisEstado.status === 'sucesso'
+      ? resolverProfissionalIdEfetivo(profissionalSalvo, profissionaisEstado.dados)
+      : typeof profissionalSalvo === 'number'
+        ? profissionalSalvo
+        : null;
 
-  const queryIsolada = profissionalSelecionadoId
-    ? `?profissionalId=${profissionalSelecionadoId}`
-    : '';
+  useEffect(() => {
+    if (
+      souGerente &&
+      profissionaisEstado.status === 'sucesso' &&
+      typeof profissionalSalvo === 'number' &&
+      !profissionaisEstado.dados.some((p) => p.id === profissionalSalvo)
+    ) {
+      limparProfissionalDisponibilidadeSalvo();
+    }
+  }, [souGerente, profissionaisEstado, profissionalSalvo]);
+
+  const queryIsolada =
+    souGerente && profissionalEfetivoId ? `?profissionalId=${profissionalEfetivoId}` : '';
 
   const regrasEstado = useApiPolling<Regra[]>(
-    `/api/disponibilidade/regras${queryIsolada}`,
+    preferenciaPronta ? `/api/disponibilidade/regras${queryIsolada}` : null,
     INTERVALO_POLLING_MS,
   );
   const bloqueiosEstado = useApiPolling<Bloqueio[]>(
-    `/api/disponibilidade/bloqueios${queryIsolada}`,
+    preferenciaPronta ? `/api/disponibilidade/bloqueios${queryIsolada}` : null,
     INTERVALO_POLLING_MS,
   );
 
@@ -386,7 +419,7 @@ export default function DisponibilidadePage() {
         method: 'PUT',
         body: JSON.stringify({
           ...dados,
-          ...(profissionalSelecionadoId ? { profissionalId: profissionalSelecionadoId } : {}),
+          ...(souGerente && profissionalEfetivoId ? { profissionalId: profissionalEfetivoId } : {}),
         }),
       });
     } catch (error) {
@@ -431,7 +464,7 @@ export default function DisponibilidadePage() {
           inicio: intervalo.inicio,
           fim: intervalo.fim,
           motivo: motivoBloqueio.trim() || undefined,
-          ...(profissionalSelecionadoId ? { profissionalId: profissionalSelecionadoId } : {}),
+          ...(souGerente && profissionalEfetivoId ? { profissionalId: profissionalEfetivoId } : {}),
         }),
       });
       setMotivoBloqueio('');
@@ -467,28 +500,22 @@ export default function DisponibilidadePage() {
           </p>
         </div>
 
-        <div className="flex min-h-[42px] items-center sm:min-w-[230px] sm:justify-end">
-          {souGerente && profissionaisEstado.status === 'sucesso' && (
-            <label className="animate-painel flex w-full items-center gap-2 sm:w-auto">
-              <span className="sr-only">Editando disponibilidade de</span>
-              <select
-                aria-label="Editando disponibilidade de"
-                name="profissionalId"
-                value={profissionalSelecionadoId ?? idProfissionalPadrao ?? ''}
-                onChange={(e) => {
-                  setProfissionalSelecionadoId(e.target.value ? Number(e.target.value) : null);
-                }}
-                className="campo-base w-full sm:w-56"
-              >
-                {profissionaisEstado.dados.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nome}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
+        {souGerente && (
+          <div className="flex min-h-[52px] items-center sm:min-w-[256px] sm:justify-end">
+            <SeletorProfissional
+              profissionais={
+                profissionaisEstado.status === 'sucesso' ? profissionaisEstado.dados : []
+              }
+              selecionadoId={profissionalEfetivoId}
+              carregando={!preferenciaPronta || profissionaisEstado.status === 'carregando'}
+              onSelecionar={(novoId) => {
+                salvarProfissionalDisponibilidade(escopoSessao, novoId);
+                setErroBloqueio(null);
+                setAncoraSelecao(null);
+              }}
+            />
+          </div>
+        )}
       </div>
 
       <Card>
@@ -510,7 +537,7 @@ export default function DisponibilidadePage() {
             <div className="flex flex-col">
               {Array.from({ length: 7 }, (_, diaSemana) => (
                 <LinhaDia
-                  key={`${profissionalSelecionadoId ?? 'padrao'}-${diaSemana}`}
+                  key={`${profissionalEfetivoId ?? 'padrao'}-${diaSemana}`}
                   diaSemana={diaSemana}
                   regra={regrasEstado.dados.find((r) => r.dia_semana === diaSemana)}
                   onSalvar={salvarRegra}
@@ -527,8 +554,9 @@ export default function DisponibilidadePage() {
           Antecedência mínima
         </h2>
         <SecaoAntecedenciaMinima
-          key={profissionalSelecionadoId ?? 'padrao'}
-          profissionalId={profissionalSelecionadoId}
+          key={profissionalEfetivoId ?? 'padrao'}
+          profissionalId={souGerente ? profissionalEfetivoId : null}
+          habilitado={preferenciaPronta}
         />
       </Card>
 

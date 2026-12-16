@@ -16,6 +16,7 @@ export default async function PainelLayout({ children }: { children: React.React
     usuarioId: sessao.usuarioId,
     role: sessao.role as 'gerente' | 'funcionario',
     profissionalId: sessao.profissionalId,
+    escopoSessao,
   };
 
   return (
