@@ -30,7 +30,7 @@ export default async function PainelLayout({ children }: { children: React.React
         <Sidebar escopoSessao={escopoSessao} />
         <main
           id="conteudo-principal"
-          className="min-w-0 flex-1 px-4 pt-5 pb-28 sm:px-6 sm:pt-6 md:pb-7 lg:px-8 lg:pt-7"
+          className="min-w-0 flex-1 px-4 pt-5 pb-28 sm:px-6 sm:pt-6 md:pb-7 lg:px-6 lg:pt-6 xl:px-8"
         >
           <TransicaoRota>{children}</TransicaoRota>
         </main>

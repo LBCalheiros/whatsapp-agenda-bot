@@ -1199,7 +1199,7 @@ export function SecaoCalendario({
       </Card>
 
       {/* No mobile/tablet, exibe os agendamentos do dia selecionado logo abaixo do calendário */}
-      <Card className="p-4 lg:hidden">
+      <Card className="p-4 xl:hidden">
         <PainelDiaCalendario calendario={calendario} onAbrirAgendamento={onAbrirAgendamento} />
       </Card>
     </div>

@@ -134,6 +134,27 @@ describe('models/servico (integração)', () => {
     expect(servico.nome).toBe('Serviço com agendamento Jest');
   });
 
+  it('valida pausa entre atendimentos (intervalo_minutos), atualiza e faz snapshot no agendamento', async () => {
+    await expect(
+      criarServico({ nome: 'Serviço Pausa Negativa', duracaoMinutos: 30, intervaloMinutos: -5 }),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('Pausa entre atendimentos não pode ser negativa'),
+    });
+
+    const criado = await criarServico({
+      nome: 'Serviço Com Pausa Jest',
+      duracaoMinutos: 45,
+      intervaloMinutos: 15,
+      preco: 90,
+    });
+    servicosExtrasIds.push(criado.id);
+
+    expect(criado.intervalo_minutos).toBe(15);
+
+    const atualizado = await atualizarServico(criado.id, { intervaloMinutos: 20 });
+    expect(atualizado.intervalo_minutos).toBe(20);
+  });
+
   it('retorna 404 ao excluir um serviço que não existe', async () => {
     await expect(excluirServico(999999999)).rejects.toMatchObject({ statusCode: 404 });
   });

@@ -130,3 +130,326 @@ export async function atualizarPreferenciaLembretes(
     [aceita, variantes],
   );
 }
+
+export type OrdenacaoClientes = 'recentes' | 'nome' | 'agendamentos' | 'comparecimento';
+
+export type ServicoEscolhido = {
+  nome: string;
+  total: number;
+};
+
+export type ClienteComEstatisticas = Cliente & {
+  totalAgendamentos: number;
+  agendamentosAtivos: number;
+  concluidos: number;
+  naoCompareceu: number;
+  cancelados: number;
+  taxaComparecimento: number | null;
+  servicoMaisEscolhido: ServicoEscolhido | null;
+  horarioPreferido: string | null;
+  ultimoAgendamento: string | null;
+  proximoAgendamento: string | null;
+  totalGasto?: number;
+};
+
+export type ResumoGeralClientes = {
+  totalClientes: number;
+  clientesAtivos: number;
+  clientesRecorrentes: number;
+  aceitamLembretes: number;
+  taxaComparecimentoGeral: number | null;
+  servicoMaisEscolhido: ServicoEscolhido | null;
+  horarioPreferido: string | null;
+};
+
+export type AgendamentoResumoCliente = {
+  id: number;
+  data_hora: string;
+  status: string;
+  duracao_minutos: number;
+  observacoes: string | null;
+  servico_nome: string;
+  profissional_nome: string;
+  preco?: string | null;
+};
+
+export type DetalheClienteComEstatisticas = ClienteComEstatisticas & {
+  agendamentosRecentes: AgendamentoResumoCliente[];
+};
+
+const ORDENACAO_CLIENTES_SQL: Record<OrdenacaoClientes, string> = {
+  recentes: 'COALESCE(st.ultimo_agendamento, c.criado_em) DESC, c.id DESC',
+  nome: "LOWER(COALESCE(NULLIF(BTRIM(c.nome), ''), c.telefone)) ASC, c.id ASC",
+  agendamentos:
+    'COALESCE(st.total_agendamentos, 0) DESC, COALESCE(st.ultimo_agendamento, c.criado_em) DESC, c.id DESC',
+  comparecimento:
+    '(CASE WHEN COALESCE(st.concluidos, 0) + COALESCE(st.nao_compareceu, 0) > 0 THEN (st.concluidos::float / (st.concluidos + st.nao_compareceu)) ELSE -1 END) DESC, COALESCE(st.concluidos, 0) DESC, c.id DESC',
+};
+
+type LinhaClienteComStats = Cliente & {
+  total_agendamentos: number;
+  agendamentos_ativos: number;
+  concluidos: number;
+  nao_compareceu: number;
+  cancelados: number;
+  ultimo_agendamento: string | null;
+  proximo_agendamento: string | null;
+  total_gasto: string | number;
+  servico_mais_escolhido_nome: string | null;
+  servico_mais_escolhido_total: number | null;
+  hora_preferida: number | null;
+};
+
+function mapearClienteComEstatisticas(
+  row: LinhaClienteComStats,
+  incluirReceita: boolean,
+): ClienteComEstatisticas {
+  const concluidos = row.concluidos ?? 0;
+  const naoCompareceu = row.nao_compareceu ?? 0;
+  const baseComparecimento = concluidos + naoCompareceu;
+
+  const cliente: ClienteComEstatisticas = {
+    id: row.id,
+    telefone: row.telefone,
+    nome: row.nome,
+    nome_editado_manualmente: row.nome_editado_manualmente,
+    aceita_lembretes: row.aceita_lembretes,
+    criado_em: row.criado_em,
+    totalAgendamentos: row.total_agendamentos ?? 0,
+    agendamentosAtivos: row.agendamentos_ativos ?? 0,
+    concluidos,
+    naoCompareceu,
+    cancelados: row.cancelados ?? 0,
+    taxaComparecimento:
+      baseComparecimento > 0 ? Math.round((concluidos / baseComparecimento) * 100) : null,
+    servicoMaisEscolhido:
+      row.servico_mais_escolhido_nome && row.servico_mais_escolhido_total
+        ? { nome: row.servico_mais_escolhido_nome, total: row.servico_mais_escolhido_total }
+        : null,
+    horarioPreferido:
+      row.hora_preferida !== null && row.hora_preferida !== undefined
+        ? `${String(row.hora_preferida).padStart(2, '0')}h`
+        : null,
+    ultimoAgendamento: row.ultimo_agendamento ?? null,
+    proximoAgendamento: row.proximo_agendamento ?? null,
+  };
+
+  if (incluirReceita) {
+    cliente.totalGasto = Number(row.total_gasto ?? 0);
+  }
+
+  return cliente;
+}
+
+const CTE_ESTATISTICAS_POR_CLIENTE = `
+  WITH stats_por_cliente AS (
+    SELECT
+      a.cliente_id,
+      COUNT(*)::int AS total_agendamentos,
+      COUNT(*) FILTER (WHERE a.status IN ('agendado', 'confirmado'))::int AS agendamentos_ativos,
+      COUNT(*) FILTER (WHERE a.status = 'completo')::int AS concluidos,
+      COUNT(*) FILTER (WHERE a.status = 'nao_compareceu')::int AS nao_compareceu,
+      COUNT(*) FILTER (WHERE a.status = 'cancelado')::int AS cancelados,
+      MAX(a.data_hora) AS ultimo_agendamento,
+      MIN(a.data_hora) FILTER (
+        WHERE a.status IN ('agendado', 'confirmado') AND a.data_hora >= NOW()
+      ) AS proximo_agendamento,
+      COALESCE(SUM(a.preco) FILTER (WHERE a.status = 'completo'), 0) AS total_gasto
+    FROM agendamentos a
+    GROUP BY a.cliente_id
+  ),
+  top_servico_por_cliente AS (
+    SELECT DISTINCT ON (a.cliente_id)
+      a.cliente_id,
+      s.nome AS servico_nome,
+      COUNT(*)::int AS total
+    FROM agendamentos a
+    JOIN servicos s ON s.id = a.servico_id
+    WHERE a.status != 'cancelado'
+    GROUP BY a.cliente_id, s.id, s.nome
+    ORDER BY a.cliente_id, total DESC, s.nome ASC
+  ),
+  top_hora_por_cliente AS (
+    SELECT DISTINCT ON (a.cliente_id)
+      a.cliente_id,
+      EXTRACT(HOUR FROM a.data_hora AT TIME ZONE 'America/Sao_Paulo')::int AS hora,
+      COUNT(*)::int AS total
+    FROM agendamentos a
+    WHERE a.status != 'cancelado'
+    GROUP BY a.cliente_id, hora
+    ORDER BY a.cliente_id, total DESC, hora ASC
+  )
+`;
+
+const SELECT_CLIENTE_COM_STATS = `
+  SELECT
+    c.*,
+    COALESCE(st.total_agendamentos, 0)::int AS total_agendamentos,
+    COALESCE(st.agendamentos_ativos, 0)::int AS agendamentos_ativos,
+    COALESCE(st.concluidos, 0)::int AS concluidos,
+    COALESCE(st.nao_compareceu, 0)::int AS nao_compareceu,
+    COALESCE(st.cancelados, 0)::int AS cancelados,
+    st.ultimo_agendamento,
+    st.proximo_agendamento,
+    COALESCE(st.total_gasto, 0) AS total_gasto,
+    ts.servico_nome AS servico_mais_escolhido_nome,
+    ts.total AS servico_mais_escolhido_total,
+    th.hora AS hora_preferida
+  FROM clientes c
+  LEFT JOIN stats_por_cliente st ON st.cliente_id = c.id
+  LEFT JOIN top_servico_por_cliente ts ON ts.cliente_id = c.id
+  LEFT JOIN top_hora_por_cliente th ON th.cliente_id = c.id
+`;
+
+export async function listarClientesComEstatisticas(filtros?: {
+  busca?: string;
+  aceitaLembretes?: boolean;
+  ordenar?: OrdenacaoClientes;
+  incluirReceita?: boolean;
+}): Promise<{ resumo: ResumoGeralClientes; clientes: ClienteComEstatisticas[] }> {
+  const condicoes: string[] = [];
+  const valores: unknown[] = [];
+
+  if (filtros?.busca && filtros.busca.trim()) {
+    const buscaEscapada = filtros.busca.trim().replace(/[%_\\]/g, '\\$&');
+    valores.push(`%${buscaEscapada}%`);
+    condicoes.push(
+      `(c.nome ILIKE $${valores.length} ESCAPE '\\' OR c.telefone ILIKE $${valores.length} ESCAPE '\\')`,
+    );
+  }
+
+  if (filtros?.aceitaLembretes !== undefined) {
+    valores.push(filtros.aceitaLembretes);
+    condicoes.push(`c.aceita_lembretes = $${valores.length}`);
+  }
+
+  const where = condicoes.length > 0 ? `WHERE ${condicoes.join(' AND ')}` : '';
+  const ordenar = filtros?.ordenar ?? 'recentes';
+  const orderBy = ORDENACAO_CLIENTES_SQL[ordenar] ?? ORDENACAO_CLIENTES_SQL.recentes;
+  const incluirReceita = filtros?.incluirReceita === true;
+
+  const [
+    { rows: clienteRows },
+    { rows: resumoRows },
+    { rows: topServicoRows },
+    { rows: topHoraRows },
+  ] = await Promise.all([
+    pool.query<LinhaClienteComStats>(
+      `${CTE_ESTATISTICAS_POR_CLIENTE}
+         ${SELECT_CLIENTE_COM_STATS}
+         ${where}
+         ORDER BY ${orderBy}`,
+      valores,
+    ),
+    pool.query<{
+      total_clientes: number;
+      aceitam_lembretes: number;
+      clientes_ativos: number;
+      clientes_recorrentes: number;
+      total_concluidos: number;
+      total_faltas: number;
+    }>(
+      `SELECT
+           COUNT(*)::int AS total_clientes,
+           COUNT(*) FILTER (WHERE c.aceita_lembretes = true)::int AS aceitam_lembretes,
+           COUNT(*) FILTER (WHERE COALESCE(st.agendamentos_ativos, 0) > 0)::int AS clientes_ativos,
+           COUNT(*) FILTER (WHERE COALESCE(st.nao_cancelados, 0) >= 2)::int AS clientes_recorrentes,
+           COALESCE(SUM(st.concluidos), 0)::int AS total_concluidos,
+           COALESCE(SUM(st.nao_compareceu), 0)::int AS total_faltas
+         FROM clientes c
+         LEFT JOIN (
+           SELECT
+             cliente_id,
+             COUNT(*) FILTER (WHERE status IN ('agendado', 'confirmado'))::int AS agendamentos_ativos,
+             COUNT(*) FILTER (WHERE status != 'cancelado')::int AS nao_cancelados,
+             COUNT(*) FILTER (WHERE status = 'completo')::int AS concluidos,
+             COUNT(*) FILTER (WHERE status = 'nao_compareceu')::int AS nao_compareceu
+           FROM agendamentos
+           GROUP BY cliente_id
+         ) st ON st.cliente_id = c.id`,
+    ),
+    pool.query<ServicoEscolhido>(
+      `SELECT s.nome, COUNT(*)::int AS total
+         FROM agendamentos a
+         JOIN servicos s ON s.id = a.servico_id
+         WHERE a.status != 'cancelado'
+         GROUP BY s.id, s.nome
+         ORDER BY total DESC, s.nome ASC
+         LIMIT 1`,
+    ),
+    pool.query<{ hora: number; total: number }>(
+      `SELECT
+           EXTRACT(HOUR FROM a.data_hora AT TIME ZONE 'America/Sao_Paulo')::int AS hora,
+           COUNT(*)::int AS total
+         FROM agendamentos a
+         WHERE a.status != 'cancelado'
+         GROUP BY 1
+         ORDER BY total DESC, hora ASC
+         LIMIT 1`,
+    ),
+  ]);
+
+  const resumoRow = resumoRows[0];
+  const concluidosGeral = resumoRow?.total_concluidos ?? 0;
+  const faltasGeral = resumoRow?.total_faltas ?? 0;
+  const baseGeral = concluidosGeral + faltasGeral;
+
+  const resumo: ResumoGeralClientes = {
+    totalClientes: resumoRow?.total_clientes ?? 0,
+    clientesAtivos: resumoRow?.clientes_ativos ?? 0,
+    clientesRecorrentes: resumoRow?.clientes_recorrentes ?? 0,
+    aceitamLembretes: resumoRow?.aceitam_lembretes ?? 0,
+    taxaComparecimentoGeral: baseGeral > 0 ? Math.round((concluidosGeral / baseGeral) * 100) : null,
+    servicoMaisEscolhido: topServicoRows[0] ?? null,
+    horarioPreferido:
+      topHoraRows[0] !== undefined ? `${String(topHoraRows[0].hora).padStart(2, '0')}h` : null,
+  };
+
+  return {
+    resumo,
+    clientes: clienteRows.map((row) => mapearClienteComEstatisticas(row, incluirReceita)),
+  };
+}
+
+export async function obterDetalheClienteComEstatisticas(
+  id: number,
+  opcoes?: { incluirReceita?: boolean },
+): Promise<DetalheClienteComEstatisticas> {
+  const incluirReceita = opcoes?.incluirReceita === true;
+
+  const [{ rows: clienteRows }, { rows: agendamentosRows }] = await Promise.all([
+    pool.query<LinhaClienteComStats>(
+      `${CTE_ESTATISTICAS_POR_CLIENTE}
+       ${SELECT_CLIENTE_COM_STATS}
+       WHERE c.id = $1`,
+      [id],
+    ),
+    pool.query<AgendamentoResumoCliente>(
+      `SELECT
+         a.id,
+         a.data_hora,
+         a.status,
+         a.duracao_minutos,
+         a.observacoes,
+         ${incluirReceita ? 'a.preco,' : ''}
+         s.nome AS servico_nome,
+         p.nome AS profissional_nome
+       FROM agendamentos a
+       JOIN servicos s ON s.id = a.servico_id
+       JOIN profissionais p ON p.id = a.profissional_id
+       WHERE a.cliente_id = $1
+       ORDER BY a.data_hora DESC
+       LIMIT 20`,
+      [id],
+    ),
+  ]);
+
+  if (clienteRows.length === 0) {
+    throw new AppError('Cliente não encontrado', 404);
+  }
+
+  return {
+    ...mapearClienteComEstatisticas(clienteRows[0], incluirReceita),
+    agendamentosRecentes: agendamentosRows,
+  };
+}

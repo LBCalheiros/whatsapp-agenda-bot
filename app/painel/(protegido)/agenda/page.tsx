@@ -429,425 +429,485 @@ function AgendaConteudo() {
   }
 
   return (
-    <div className="flex flex-col gap-5 lg:h-[calc(100vh-3.5rem)] lg:flex-row">
-      <section
-        aria-label="Lista e filtros da agenda"
-        className={`w-full shrink-0 flex-col overflow-y-auto lg:flex lg:w-84 ${
-          mostrandoDetalheMobile ? 'hidden' : 'flex'
-        }`}
-      >
-        <div className="mb-4 flex items-center justify-between gap-2">
+    <div className="flex flex-col gap-4 lg:h-[calc(100vh-3.25rem)]">
+      {/* Cabeçalho superior em largura total */}
+      <div className="flex shrink-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-center justify-between gap-3">
           <h1 className="text-2xl font-bold tracking-tight text-tinta">Agenda</h1>
-          <Button tamanho="sm" onClick={iniciarCriacao} disabled={criando}>
-            Novo
+          <Button tamanho="sm" onClick={iniciarCriacao} disabled={criando} className="lg:hidden">
+            Novo agendamento
           </Button>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Visualização da agenda"
-          className={`relative mb-4 grid rounded-2xl border border-borda bg-subtle p-1 ${
-            abasVisiveis.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
-          }`}
-        >
-          <span
-            aria-hidden="true"
-            style={{
-              width: `calc((100% - 0.5rem) / ${abasVisiveis.length})`,
-              transform: `translateX(${indiceAbaAtiva * 100}%)`,
-            }}
-            className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-elevated shadow-xs transition-transform duration-250 ease-[cubic-bezier(0.32,0.72,0,1)]"
-          />
-          {abasVisiveis.map((item) => {
-            const selecionada = aba === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={selecionada}
-                onMouseEnter={() => precarregarAba(item.id)}
-                onFocus={() => precarregarAba(item.id)}
-                onClick={() => trocarAba(item.id)}
-                className={`foco-visivel relative z-10 cursor-pointer truncate rounded-xl px-1.5 py-2 text-[11px] font-semibold transition-colors duration-150 sm:text-xs ${
-                  selecionada ? 'text-tinta' : 'text-tinta-suave hover:text-tinta'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+        <div className="flex items-center gap-3">
+          <div
+            role="tablist"
+            aria-label="Visualização da agenda"
+            className={`relative grid w-full rounded-2xl border border-borda bg-subtle p-1 lg:w-auto lg:min-w-[380px] ${
+              abasVisiveis.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: `calc((100% - 0.5rem) / ${abasVisiveis.length})`,
+                transform: `translateX(${indiceAbaAtiva * 100}%)`,
+              }}
+              className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-elevated shadow-xs transition-transform duration-250 ease-[cubic-bezier(0.32,0.72,0,1)]"
+            />
+            {abasVisiveis.map((item) => {
+              const selecionada = aba === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selecionada}
+                  onMouseEnter={() => precarregarAba(item.id)}
+                  onFocus={() => precarregarAba(item.id)}
+                  onClick={() => trocarAba(item.id)}
+                  className={`foco-visivel relative z-10 cursor-pointer truncate rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors duration-150 sm:px-3 sm:text-sm ${
+                    selecionada ? 'text-tinta' : 'text-tinta-suave hover:text-tinta'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <Button
+            tamanho="sm"
+            onClick={iniciarCriacao}
+            disabled={criando}
+            className="hidden shrink-0 lg:inline-flex"
+          >
+            Novo agendamento
+          </Button>
         </div>
+      </div>
+
+      {/* Área principal */}
+      <div className="min-h-0 flex-1">
+        {aba === 'receita' && (
+          <div className="h-full overflow-y-auto pr-0.5">
+            <SecaoReceita />
+          </div>
+        )}
 
         {aba === 'calendario' && (
-          <PainelDiaCalendario
-            calendario={calendario}
-            onAbrirAgendamento={abrirAgendamentoDoCalendario}
-            className="hidden lg:flex"
-          />
+          <div className="grid h-full min-h-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="min-h-0">
+              <SecaoCalendario
+                calendario={calendario}
+                onAbrirAgendamento={abrirAgendamentoDoCalendario}
+              />
+            </div>
+            <Card className="hidden h-full min-h-0 overflow-y-auto p-4 xl:flex xl:flex-col">
+              <PainelDiaCalendario
+                calendario={calendario}
+                onAbrirAgendamento={abrirAgendamentoDoCalendario}
+              />
+            </Card>
+          </div>
         )}
 
         {abaLista && (
-          <div className="mb-4 flex flex-col gap-2">
-            {aba === 'proximos' && (
-              <select
-                aria-label="Filtrar por período"
-                value={periodo}
-                onChange={(e) => setPeriodo(e.target.value as Periodo)}
-                className="campo-base w-full"
-              >
-                <option value="todos">Todos os períodos</option>
-                <option value="hoje">Hoje</option>
-                <option value="semana">Próximos 7 dias</option>
-                <option value="mes">Próximo mês</option>
-              </select>
-            )}
-            {aba === 'historico' && (
-              <select
-                aria-label="Filtrar por status do histórico"
-                value={filtroStatusHistorico}
-                onChange={(e) =>
-                  setFiltroStatusHistorico(e.target.value as typeof filtroStatusHistorico)
-                }
-                className="campo-base w-full"
-              >
-                <option value="">Todos os status</option>
-                <option value="cancelado">Só cancelados</option>
-                <option value="completo">Só concluídos</option>
-                <option value="nao_compareceu">Só não compareceu</option>
-              </select>
-            )}
-            <select
-              aria-label="Filtrar por serviço"
-              value={filtroServicoId}
-              onChange={(e) => setFiltroServicoId(e.target.value)}
-              className="campo-base w-full"
+          <div className="flex h-full min-h-0 flex-col gap-3.5">
+            {/* Barra de filtros horizontal */}
+            <div
+              className={`shrink-0 flex-col gap-2 ${
+                mostrandoDetalheMobile ? 'hidden lg:flex' : 'flex'
+              }`}
             >
-              <option value="">Todos os serviços</option>
-              {servicos.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nome}
-                </option>
-              ))}
-            </select>
-            <input
-              aria-label="Buscar cliente por nome ou telefone"
-              type="search"
-              value={filtroCliente}
-              onChange={(e) => setFiltroCliente(e.target.value)}
-              placeholder="Buscar nome ou telefone…"
-              className="campo-base w-full"
-            />
-          </div>
-        )}
-
-        {abaLista && listaEstado.status === 'carregando' && (
-          <SkeletonLinhas linhas={4} alturaLinha="h-[68px]" rotulo="Carregando agenda…" />
-        )}
-        {abaLista && listaEstado.status === 'erro' && (
-          <ErrorState mensagem={listaEstado.mensagem} />
-        )}
-
-        {abaLista && listaEstado.status === 'sucesso' && (
-          <div className="flex flex-col gap-2">
-            {aba === 'historico' && souGerente && (
-              <div className="mb-1 flex flex-col gap-1.5">
-                <Button
-                  variante="secundario"
-                  tamanho="sm"
-                  onClick={limparAntigos}
-                  disabled={limpando}
-                >
-                  {limpando ? 'Limpando…' : 'Limpar agendamentos antigos'}
-                </Button>
-                {resultadoLimpeza && (
-                  <p role="status" aria-live="polite" className="text-xs text-tinta-suave">
-                    {resultadoLimpeza}
-                  </p>
-                )}
-                {erroLimpeza && <ErrorState mensagem={erroLimpeza} />}
-              </div>
-            )}
-
-            <ul className="flex flex-col gap-1.5">
-              {lista.length === 0 && (
-                <li className="rounded-xl border border-dashed border-borda p-6 text-center text-xs text-tinta-suave">
-                  Nenhum agendamento encontrado.
-                </li>
-              )}
-
-              {lista.map((agendamento) => {
-                const ativo = selecionadoId === agendamento.id;
-                return (
-                  <li key={agendamento.id}>
-                    <button
-                      type="button"
-                      onClick={() => selecionar(agendamento)}
-                      className={`foco-visivel w-full cursor-pointer rounded-xl border px-3.5 py-2.5 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.99] ${
-                        ativo
-                          ? 'border-acento bg-acento-suave text-acento-suave-tinta'
-                          : 'border-borda bg-elevated text-tinta hover:border-borda-forte hover:bg-subtle'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-semibold">
-                          {agendamento.cliente_nome ?? agendamento.cliente_telefone}
-                        </span>
-                        <span className="shrink-0 font-mono text-[11px] opacity-80 tabular-nums">
-                          {formatarDataHora(agendamento.data_hora)}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center justify-between gap-2 text-xs opacity-80">
-                        <span className="truncate">{agendamento.servico_nome}</span>
-                        <Badge
-                          tom={TONS_STATUS[agendamento.status]}
-                          className="shrink-0 text-[10px]"
-                        >
-                          {ROTULOS_STATUS[agendamento.status]}
-                        </Badge>
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
-      </section>
-
-      <section
-        aria-label="Detalhes do agendamento"
-        className={`min-w-0 flex-1 ${
-          !abaLista || mostrandoDetalheMobile ? 'block' : 'hidden lg:block'
-        }`}
-      >
-        {aba === 'receita' && <SecaoReceita />}
-
-        {aba === 'calendario' && (
-          <SecaoCalendario
-            calendario={calendario}
-            onAbrirAgendamento={abrirAgendamentoDoCalendario}
-          />
-        )}
-
-        {criando && (
-          <FormNovoAgendamento
-            servicos={servicos}
-            onCriado={aoCriarAgendamento}
-            onCancelar={() => setCriando(false)}
-          />
-        )}
-
-        {!criando && abaLista && !selecionado && (
-          <Card className="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 text-center">
-            <p className="text-sm font-medium text-tinta-secundaria">
-              Nenhum agendamento selecionado
-            </p>
-            <p className="text-xs text-tinta-suave">
-              Escolha um item na lista ou clique em Novo para criar um agendamento manual.
-            </p>
-          </Card>
-        )}
-
-        {!criando && abaLista && selecionado && (
-          <Card
-            key={selecionado.id}
-            className="animate-painel flex flex-col gap-5 overflow-y-auto lg:h-full"
-          >
-            <div className="lg:hidden">
-              <Button
-                variante="fantasma"
-                tamanho="sm"
-                onClick={() => setSelecionadoId(null)}
-                className="-ml-2"
-              >
-                Voltar para agenda
-              </Button>
-            </div>
-
-            <div className="border-b border-borda pb-4">
-              {editandoNome ? (
-                <form onSubmit={salvarNome} className="flex flex-wrap items-center gap-2">
-                  <input
-                    aria-label="Nome do cliente"
-                    name="nomeCliente"
-                    value={nomeRascunho}
-                    onChange={(e) => setNomeRascunho(e.target.value)}
-                    className="campo-base min-w-0 flex-1 sm:max-w-xs"
-                  />
-                  <Button
-                    type="submit"
-                    tamanho="sm"
-                    disabled={salvandoNome || !nomeRascunho.trim()}
+              <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(160px,200px)_minmax(180px,220px)_minmax(0,1fr)_auto]">
+                {aba === 'proximos' ? (
+                  <select
+                    aria-label="Filtrar por período"
+                    value={periodo}
+                    onChange={(e) => setPeriodo(e.target.value as Periodo)}
+                    className="campo-base w-full"
                   >
-                    Salvar
-                  </Button>
-                  <Button variante="fantasma" tamanho="sm" onClick={() => setEditandoNome(false)}>
-                    Cancelar
-                  </Button>
-                </form>
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <h2 className="truncate text-lg font-bold text-tinta">
-                      {selecionado.cliente_nome ?? 'Cliente sem nome'}
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={iniciarEdicaoNome}
-                      className="foco-visivel cursor-pointer rounded text-xs font-medium text-acento hover:underline"
-                    >
-                      Editar nome
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setFiltroCliente(
-                          filtroCliente === selecionado.cliente_telefone
-                            ? ''
-                            : selecionado.cliente_telefone,
-                        )
-                      }
-                      className="foco-visivel cursor-pointer rounded text-xs font-medium text-acento hover:underline"
-                    >
-                      {filtroCliente === selecionado.cliente_telefone
-                        ? 'Limpar filtro do cliente'
-                        : 'Filtrar agendamentos deste cliente'}
-                    </button>
-                  </div>
-                  <Badge tom={TONS_STATUS[selecionado.status]}>
-                    {ROTULOS_STATUS[selecionado.status]}
-                  </Badge>
-                </div>
-              )}
+                    <option value="todos">Todos os períodos</option>
+                    <option value="hoje">Hoje</option>
+                    <option value="semana">Próximos 7 dias</option>
+                    <option value="mes">Próximo mês</option>
+                  </select>
+                ) : (
+                  <select
+                    aria-label="Filtrar por status do histórico"
+                    value={filtroStatusHistorico}
+                    onChange={(e) =>
+                      setFiltroStatusHistorico(e.target.value as typeof filtroStatusHistorico)
+                    }
+                    className="campo-base w-full"
+                  >
+                    <option value="">Todos os status</option>
+                    <option value="cancelado">Só cancelados</option>
+                    <option value="completo">Só concluídos</option>
+                    <option value="nao_compareceu">Só não compareceu</option>
+                  </select>
+                )}
 
-              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-tinta-secundaria">
-                <a
-                  href={linkWhatsapp(selecionado.cliente_telefone)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="foco-visivel rounded font-mono text-acento hover:underline tabular-nums"
+                <select
+                  aria-label="Filtrar por serviço"
+                  value={filtroServicoId}
+                  onChange={(e) => setFiltroServicoId(e.target.value)}
+                  className="campo-base w-full"
                 >
-                  {selecionado.cliente_telefone}
-                </a>
-                <span className="font-mono tabular-nums">
-                  {formatarDataHora(selecionado.data_hora)}
-                </span>
-                <span>
-                  {selecionado.servico_nome} ({selecionado.duracao_minutos} min)
-                </span>
-                <span>Profissional: {selecionado.profissional_nome}</span>
+                  <option value="">Todos os serviços</option>
+                  {servicos.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.nome}
+                    </option>
+                  ))}
+                </select>
+
+                <input
+                  aria-label="Buscar cliente por nome ou telefone"
+                  type="search"
+                  value={filtroCliente}
+                  onChange={(e) => setFiltroCliente(e.target.value)}
+                  placeholder="Buscar nome ou telefone…"
+                  className="campo-base w-full sm:col-span-2 lg:col-span-1"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 lg:col-span-1 lg:justify-end">
+                  {listaEstado.status === 'sucesso' && (
+                    <span className="text-xs font-medium text-tinta-suave tabular-nums">
+                      {lista.length} {lista.length === 1 ? 'agendamento' : 'agendamentos'}
+                    </span>
+                  )}
+                  {aba === 'historico' && souGerente && (
+                    <Button
+                      variante="secundario"
+                      tamanho="sm"
+                      onClick={limparAntigos}
+                      disabled={limpando}
+                    >
+                      {limpando ? 'Limpando…' : 'Limpar agendamentos antigos'}
+                    </Button>
+                  )}
+                </div>
               </div>
+
+              {aba === 'historico' && souGerente && resultadoLimpeza && (
+                <p role="status" aria-live="polite" className="text-xs text-tinta-suave">
+                  {resultadoLimpeza}
+                </p>
+              )}
+              {aba === 'historico' && souGerente && erroLimpeza && (
+                <ErrorState mensagem={erroLimpeza} />
+              )}
             </div>
 
-            {erroAcao && <ErrorState mensagem={erroAcao} />}
+            {/* Grade lista + detalhes */}
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,420px)_minmax(0,1fr)] xl:grid-cols-[minmax(380px,460px)_minmax(0,1fr)]">
+              <section
+                aria-label="Lista de agendamentos"
+                className={`min-h-0 flex-col overflow-y-auto pr-0.5 lg:flex ${
+                  mostrandoDetalheMobile ? 'hidden' : 'flex'
+                }`}
+              >
+                {listaEstado.status === 'carregando' && (
+                  <SkeletonLinhas linhas={5} alturaLinha="h-[68px]" rotulo="Carregando agenda…" />
+                )}
+                {listaEstado.status === 'erro' && <ErrorState mensagem={listaEstado.mensagem} />}
 
-            {aba === 'proximos' && (
-              <>
-                {selecionado.status === 'agendado' && (
-                  <SecaoServico
-                    key={`${selecionado.id}-${selecionado.servico_id}`}
-                    agendamento={selecionado}
+                {listaEstado.status === 'sucesso' && (
+                  <ul className="flex flex-col gap-2">
+                    {lista.length === 0 && (
+                      <li className="rounded-xl border border-dashed border-borda p-6 text-center text-xs text-tinta-suave">
+                        Nenhum agendamento encontrado.
+                      </li>
+                    )}
+
+                    {lista.map((agendamento) => {
+                      const ativo = selecionadoId === agendamento.id;
+                      return (
+                        <li key={agendamento.id}>
+                          <button
+                            type="button"
+                            onClick={() => selecionar(agendamento)}
+                            className={`foco-visivel w-full cursor-pointer rounded-xl border px-3.5 py-3 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.99] ${
+                              ativo
+                                ? 'border-acento bg-acento-suave text-acento-suave-tinta'
+                                : 'border-borda bg-elevated text-tinta hover:border-borda-forte hover:bg-subtle'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate font-semibold">
+                                {agendamento.cliente_nome ?? agendamento.cliente_telefone}
+                              </span>
+                              <Badge
+                                tom={TONS_STATUS[agendamento.status]}
+                                className="shrink-0 text-[10px]"
+                              >
+                                {ROTULOS_STATUS[agendamento.status]}
+                              </Badge>
+                            </div>
+                            <div className="mt-1.5 flex items-center justify-between gap-2 text-xs opacity-80">
+                              <span className="truncate">
+                                {agendamento.servico_nome} · {agendamento.profissional_nome}
+                              </span>
+                              <span className="shrink-0 font-mono text-xs opacity-90 tabular-nums">
+                                {formatarDataHora(agendamento.data_hora)}
+                              </span>
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              <section
+                aria-label="Detalhes do agendamento"
+                className={`min-h-0 overflow-y-auto ${
+                  mostrandoDetalheMobile ? 'block' : 'hidden lg:block'
+                }`}
+              >
+                {criando && (
+                  <FormNovoAgendamento
                     servicos={servicos}
-                    onAlterado={forcarAtualizacao}
+                    onCriado={aoCriarAgendamento}
+                    onCancelar={() => setCriando(false)}
                   />
                 )}
 
-                {souGerente && (
-                  <SecaoReagendar
-                    key={`${selecionado.id}-${selecionado.data_hora}-${selecionado.duracao_minutos}`}
-                    agendamento={selecionado}
-                    onReagendado={forcarAtualizacao}
-                  />
+                {!criando && !selecionado && (
+                  <Card className="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 text-center">
+                    <p className="text-sm font-medium text-tinta-secundaria">
+                      Nenhum agendamento selecionado
+                    </p>
+                    <p className="text-xs text-tinta-suave">
+                      Escolha um item na lista ou clique em Novo agendamento para criar um
+                      agendamento manual.
+                    </p>
+                  </Card>
                 )}
 
-                <div className="flex flex-col gap-2">
-                  <h3 className="text-sm font-semibold text-tinta">Observações</h3>
-                  <form onSubmit={salvarObservacoes} className="flex flex-col gap-2.5">
-                    <textarea
-                      aria-label="Observações do agendamento"
-                      value={observacoesRascunho}
-                      onChange={(e) => setObservacoesRascunho(e.target.value)}
-                      rows={4}
-                      placeholder="Nenhuma observação registrada…"
-                      className="campo-base w-full resize-y"
-                    />
-                    <div>
-                      <Button type="submit" tamanho="sm" disabled={salvando}>
-                        {salvando ? 'Salvando…' : 'Salvar observações'}
+                {!criando && selecionado && (
+                  <Card
+                    key={selecionado.id}
+                    className="animate-painel flex flex-col gap-5 overflow-y-auto lg:h-full"
+                  >
+                    <div className="lg:hidden">
+                      <Button
+                        variante="fantasma"
+                        tamanho="sm"
+                        onClick={() => setSelecionadoId(null)}
+                        className="-ml-2"
+                      >
+                        Voltar para agenda
                       </Button>
                     </div>
-                  </form>
-                </div>
 
-                <div className="mt-auto flex flex-wrap gap-2 border-t border-borda pt-4">
-                  {['agendado', 'confirmado'].includes(selecionado.status) &&
-                    (new Date(selecionado.data_hora) <= new Date() ? (
-                      <>
-                        <Button onClick={concluir} disabled={salvando}>
-                          Marcar como concluído
-                        </Button>
-                        <Button variante="perigo" onClick={naoCompareceu} disabled={salvando}>
-                          Não compareceu
-                        </Button>
-                      </>
-                    ) : (
+                    <div className="border-b border-borda pb-4">
+                      {editandoNome ? (
+                        <form onSubmit={salvarNome} className="flex flex-wrap items-center gap-2">
+                          <input
+                            aria-label="Nome do cliente"
+                            name="nomeCliente"
+                            value={nomeRascunho}
+                            onChange={(e) => setNomeRascunho(e.target.value)}
+                            className="campo-base min-w-0 flex-1 sm:max-w-xs"
+                          />
+                          <Button
+                            type="submit"
+                            tamanho="sm"
+                            disabled={salvandoNome || !nomeRascunho.trim()}
+                          >
+                            Salvar
+                          </Button>
+                          <Button
+                            variante="fantasma"
+                            tamanho="sm"
+                            onClick={() => setEditandoNome(false)}
+                          >
+                            Cancelar
+                          </Button>
+                        </form>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <h2 className="truncate text-lg font-bold text-tinta">
+                              {selecionado.cliente_nome ?? 'Cliente sem nome'}
+                            </h2>
+                            <button
+                              type="button"
+                              onClick={iniciarEdicaoNome}
+                              className="foco-visivel cursor-pointer rounded text-xs font-medium text-acento hover:underline"
+                            >
+                              Editar nome
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFiltroCliente(
+                                  filtroCliente === selecionado.cliente_telefone
+                                    ? ''
+                                    : selecionado.cliente_telefone,
+                                )
+                              }
+                              className="foco-visivel cursor-pointer rounded text-xs font-medium text-acento hover:underline"
+                            >
+                              {filtroCliente === selecionado.cliente_telefone
+                                ? 'Limpar filtro do cliente'
+                                : 'Filtrar agendamentos deste cliente'}
+                            </button>
+                          </div>
+                          <Badge tom={TONS_STATUS[selecionado.status]}>
+                            {ROTULOS_STATUS[selecionado.status]}
+                          </Badge>
+                        </div>
+                      )}
+
+                      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-tinta-secundaria">
+                        <a
+                          href={linkWhatsapp(selecionado.cliente_telefone)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="foco-visivel rounded font-mono text-acento hover:underline tabular-nums"
+                        >
+                          {selecionado.cliente_telefone}
+                        </a>
+                        <span className="font-mono tabular-nums">
+                          {formatarDataHora(selecionado.data_hora)}
+                        </span>
+                        <span>
+                          {selecionado.servico_nome} ({selecionado.duracao_minutos} min)
+                        </span>
+                        <span>Profissional: {selecionado.profissional_nome}</span>
+                      </div>
+                    </div>
+
+                    {erroAcao && <ErrorState mensagem={erroAcao} />}
+
+                    {aba === 'proximos' && (
                       <>
                         {selecionado.status === 'agendado' && (
-                          <Button onClick={confirmar} disabled={salvando}>
-                            Confirmar agendamento
-                          </Button>
+                          <SecaoServico
+                            key={`${selecionado.id}-${selecionado.servico_id}`}
+                            agendamento={selecionado}
+                            servicos={servicos}
+                            onAlterado={forcarAtualizacao}
+                          />
                         )}
-                        <Button variante="perigo" onClick={cancelar} disabled={salvando}>
-                          Cancelar agendamento
-                        </Button>
-                      </>
-                    ))}
-                  {['completo', 'cancelado', 'nao_compareceu'].includes(selecionado.status) ? (
-                    <Button variante="perigo" onClick={excluir} disabled={salvando}>
-                      Excluir agendamento
-                    </Button>
-                  ) : (
-                    <p className="self-center text-xs text-tinta-suave">
-                      Para excluir, finalize o agendamento como concluído, cancelado ou não
-                      compareceu.
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
 
-            {aba === 'historico' && (
-              <div className="flex flex-1 flex-col gap-3">
-                <h3 className="text-sm font-semibold text-tinta">Observações</h3>
-                <p className="rounded-xl border border-borda bg-subtle/60 p-3.5 text-sm text-tinta-secundaria whitespace-pre-wrap">
-                  {selecionado.observacoes || 'Nenhuma observação registrada.'}
-                </p>
-                <p className="text-xs text-tinta-suave">
-                  Agendamentos no histórico não podem ser reagendados nem ter observações editadas.
-                </p>
-                <div className="mt-auto flex flex-wrap gap-2 border-t border-borda pt-4">
-                  {selecionado.status === 'completo' && (
-                    <Button variante="secundario" onClick={naoCompareceu} disabled={salvando}>
-                      Alterar para não compareceu
-                    </Button>
-                  )}
-                  {selecionado.status === 'nao_compareceu' && (
-                    <Button variante="secundario" onClick={concluir} disabled={salvando}>
-                      Alterar para concluído
-                    </Button>
-                  )}
-                  {['completo', 'cancelado', 'nao_compareceu'].includes(selecionado.status) && (
-                    <Button variante="perigo" onClick={excluir} disabled={salvando}>
-                      Excluir agendamento
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )}
-          </Card>
+                        {souGerente && (
+                          <SecaoReagendar
+                            key={`${selecionado.id}-${selecionado.data_hora}-${selecionado.duracao_minutos}`}
+                            agendamento={selecionado}
+                            onReagendado={forcarAtualizacao}
+                          />
+                        )}
+
+                        <div className="flex flex-col gap-2">
+                          <h3 className="text-sm font-semibold text-tinta">Observações</h3>
+                          <form onSubmit={salvarObservacoes} className="flex flex-col gap-2.5">
+                            <textarea
+                              aria-label="Observações do agendamento"
+                              value={observacoesRascunho}
+                              onChange={(e) => setObservacoesRascunho(e.target.value)}
+                              rows={4}
+                              placeholder="Nenhuma observação registrada…"
+                              className="campo-base w-full resize-y"
+                            />
+                            <div>
+                              <Button type="submit" tamanho="sm" disabled={salvando}>
+                                {salvando ? 'Salvando…' : 'Salvar observações'}
+                              </Button>
+                            </div>
+                          </form>
+                        </div>
+
+                        <div className="mt-auto flex flex-wrap gap-2 border-t border-borda pt-4">
+                          {['agendado', 'confirmado'].includes(selecionado.status) &&
+                            (new Date(selecionado.data_hora) <= new Date() ? (
+                              <>
+                                <Button onClick={concluir} disabled={salvando}>
+                                  Marcar como concluído
+                                </Button>
+                                <Button
+                                  variante="perigo"
+                                  onClick={naoCompareceu}
+                                  disabled={salvando}
+                                >
+                                  Não compareceu
+                                </Button>
+                              </>
+                            ) : (
+                              <>
+                                {selecionado.status === 'agendado' && (
+                                  <Button onClick={confirmar} disabled={salvando}>
+                                    Confirmar agendamento
+                                  </Button>
+                                )}
+                                <Button variante="perigo" onClick={cancelar} disabled={salvando}>
+                                  Cancelar agendamento
+                                </Button>
+                              </>
+                            ))}
+                          {['completo', 'cancelado', 'nao_compareceu'].includes(
+                            selecionado.status,
+                          ) ? (
+                            <Button variante="perigo" onClick={excluir} disabled={salvando}>
+                              Excluir agendamento
+                            </Button>
+                          ) : (
+                            <p className="self-center text-xs text-tinta-suave">
+                              Para excluir, finalize o agendamento como concluído, cancelado ou não
+                              compareceu.
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {aba === 'historico' && (
+                      <div className="flex flex-1 flex-col gap-3">
+                        <h3 className="text-sm font-semibold text-tinta">Observações</h3>
+                        <p className="rounded-xl border border-borda bg-subtle/60 p-3.5 text-sm text-tinta-secundaria whitespace-pre-wrap">
+                          {selecionado.observacoes || 'Nenhuma observação registrada.'}
+                        </p>
+                        <p className="text-xs text-tinta-suave">
+                          Agendamentos no histórico não podem ser reagendados nem ter observações
+                          editadas.
+                        </p>
+                        <div className="mt-auto flex flex-wrap gap-2 border-t border-borda pt-4">
+                          {selecionado.status === 'completo' && (
+                            <Button
+                              variante="secundario"
+                              onClick={naoCompareceu}
+                              disabled={salvando}
+                            >
+                              Alterar para não compareceu
+                            </Button>
+                          )}
+                          {selecionado.status === 'nao_compareceu' && (
+                            <Button variante="secundario" onClick={concluir} disabled={salvando}>
+                              Alterar para concluído
+                            </Button>
+                          )}
+                          {['completo', 'cancelado', 'nao_compareceu'].includes(
+                            selecionado.status,
+                          ) && (
+                            <Button variante="perigo" onClick={excluir} disabled={salvando}>
+                              Excluir agendamento
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </Card>
+                )}
+              </section>
+            </div>
+          </div>
         )}
-      </section>
+      </div>
     </div>
   );
 }
