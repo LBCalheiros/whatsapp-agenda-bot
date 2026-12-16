@@ -75,6 +75,13 @@ export const BOTAO_ATENDENTE_E_VOLTAR = [
   ...BOTAO_VOLTAR,
 ];
 
+// Opções ao tentar cancelar fora do prazo mínimo de 24h (títulos com até 20 caracteres da Meta)
+export const BOTOES_CANCELAMENTO_FORA_DO_PRAZO = [
+  { id: 'menu_atendente', titulo: 'Falar com atendente' },
+  { id: 'cancelamento_outros_agendamentos', titulo: 'Outros agendamentos' },
+  { id: 'cancelamento_encerrar_bot', titulo: 'Encerrar atendimento' },
+];
+
 export type EstadoConversa = {
   id: number;
   telefone: string;

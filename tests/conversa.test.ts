@@ -30,6 +30,12 @@ const mockEnviarTexto = enviarMensagemTexto as jest.Mock;
 const mockEnviarBotoes = enviarMensagemBotoes as jest.Mock;
 const mockEnviarLista = enviarMensagemLista as jest.Mock;
 
+const BOTOES_FORA_DO_PRAZO = [
+  { id: 'menu_atendente', titulo: 'Falar com atendente' },
+  { id: 'cancelamento_outros_agendamentos', titulo: 'Outros agendamentos' },
+  { id: 'cancelamento_encerrar_bot', titulo: 'Encerrar atendimento' },
+];
+
 describe('models/conversa (integração)', () => {
   const TELEFONE = '5511900000201';
   const OUTRO_TELEFONE = '5511900000202';
@@ -559,16 +565,18 @@ describe('models/conversa (integração)', () => {
       [cliente.id, profissionalId, servicosIds[1], new Date(Date.now() + 6 * 3600_000)],
     );
 
-    // < 24h: continua bloqueado, oferece atendente/voltar e a conversa segue ativa
+    // < 24h: continua bloqueado, oferece as 3 opções e a conversa segue ativa
+    mockEnviarBotoes.mockClear();
+    mockEnviarTexto.mockClear();
     await processarMensagem(TELEFONE, {
       tipo: 'botao',
       id: `lembrete_cancelar_${foraDoPrazo.id}`,
     });
-    mockEnviarBotoes.mockClear();
-    mockEnviarTexto.mockClear();
-    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_cancelamento' });
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
-      expect.objectContaining({ corpo: expect.stringContaining('24h') }),
+      expect.objectContaining({
+        corpo: expect.stringContaining('24h'),
+        botoes: BOTOES_FORA_DO_PRAZO,
+      }),
     );
     const { rows: ainda } = await pool.query(`SELECT status FROM agendamentos WHERE id = $1`, [
       foraDoPrazo.id,
@@ -1381,22 +1389,21 @@ describe('models/conversa (integração)', () => {
       tipo: 'botao',
       id: `agendamento_${agendamentoAlvo.id}`,
     });
-    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_cancelar' });
 
     mockEnviarTexto.mockClear();
     mockEnviarBotoes.mockClear();
-    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_cancelamento' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_cancelar' });
 
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
       expect.objectContaining({
         telefone: TELEFONE,
         corpo: expect.stringContaining('24h'),
-        botoes: [
-          { id: 'menu_atendente', titulo: 'Falar com atendente' },
-          { id: 'voltar_menu', titulo: 'Voltar' },
-        ],
+        botoes: BOTOES_FORA_DO_PRAZO,
       }),
     );
+    for (const botao of BOTOES_FORA_DO_PRAZO) {
+      expect(botao.titulo.length).toBeLessThanOrEqual(20);
+    }
 
     const { rows: conversas } = await pool.query(
       `SELECT estado, contexto FROM conversas WHERE telefone = $1`,
@@ -1416,6 +1423,78 @@ describe('models/conversa (integração)', () => {
     expect(atendimentos).toEqual([
       { status: 'aguardando_humano', agendamento_id: agendamentoAlvo.id },
     ]);
+  });
+
+  describe('cancelamento fora do prazo de 24h', () => {
+    async function prepararForaDoPrazo() {
+      const {
+        rows: [cliente],
+      } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+      const {
+        rows: [proximo],
+      } = await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+        [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 6 * 3600_000)],
+      );
+      const {
+        rows: [distante],
+      } = await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+        [cliente.id, profissionalId, servicosIds[1], new Date(Date.now() + 72 * 3600_000)],
+      );
+
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_ver_agendamentos' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: `agendamento_${proximo.id}` });
+      mockEnviarBotoes.mockClear();
+      mockEnviarTexto.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_cancelar' });
+      return { clienteId: cliente.id as number, proximo, distante };
+    }
+
+    it('botão Outros agendamentos volta à lista de agendamentos futuros', async () => {
+      const { distante } = await prepararForaDoPrazo();
+      expect(mockEnviarBotoes).toHaveBeenCalledWith(
+        expect.objectContaining({ botoes: BOTOES_FORA_DO_PRAZO }),
+      );
+
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, {
+        tipo: 'botao',
+        id: 'cancelamento_outros_agendamentos',
+      });
+
+      const chamada = mockEnviarBotoes.mock.calls.at(-1)?.[0];
+      expect(chamada.botoes).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: `agendamento_${distante.id}` })]),
+      );
+    });
+
+    it('botão Encerrar atendimento encerra a conversa com o bot sem cancelar o agendamento', async () => {
+      const { proximo } = await prepararForaDoPrazo();
+
+      mockEnviarTexto.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'cancelamento_encerrar_bot' });
+
+      expect(mockEnviarTexto).toHaveBeenCalledWith(
+        TELEFONE,
+        expect.stringContaining('Atendimento encerrado'),
+      );
+      const { rows: conversas } = await pool.query(
+        `SELECT estado FROM conversas WHERE telefone = $1`,
+        [TELEFONE],
+      );
+      expect(conversas[0].estado).toBe('encerrada');
+      const { rows: agendamentos } = await pool.query(
+        `SELECT status FROM agendamentos WHERE id = $1`,
+        [proximo.id],
+      );
+      expect(agendamentos[0].status).toBe('agendado');
+    });
   });
 
   it('exibe todos os horários até o fim do expediente às 19h com serviço Combo preservando paginação', async () => {
@@ -2591,6 +2670,103 @@ describe('models/conversa (integração)', () => {
         profTeste.id,
       ]);
       await pool.query(`DELETE FROM servicos WHERE id = $1`, [servico180.id]);
+      await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profTeste.id]);
+      await pool.query(`DELETE FROM clientes WHERE id = $1`, [outroCliente.id]);
+      if (idsAtivosAntes.length > 0) {
+        await pool.query(`UPDATE profissionais SET ativo = true WHERE id = ANY($1::int[])`, [
+          idsAtivosAntes,
+        ]);
+      }
+    }
+  });
+
+  it('lista no WhatsApp apenas horários da grade de 30 min respeitando expediente, bloqueio e intervalo_minutos como margem', async () => {
+    const { rows: ativosAntes } = await pool.query<{ id: number }>(
+      `SELECT id FROM profissionais WHERE ativo = true`,
+    );
+    const idsAtivosAntes = ativosAntes.map((p) => p.id);
+    await pool.query(`UPDATE profissionais SET ativo = false`);
+
+    const {
+      rows: [profTeste],
+    } = await pool.query(
+      `INSERT INTO profissionais (nome, ativo, padrao, antecedencia_minima_horas)
+       VALUES ('Prof Intervalo Jest', true, false, 2) RETURNING id`,
+    );
+    const {
+      rows: [servico30],
+    } = await pool.query(
+      `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+       VALUES ('000 Serviço 30min Intervalo Jest', 30, 40, true) RETURNING id`,
+    );
+    const {
+      rows: [outroCliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ('5511966664444') RETURNING id`);
+
+    const dataAlvo = formatarDataYYYYMMDD(new Date(Date.now() + 8 * 24 * 3600_000));
+    const diaSemanaAlvo = criarDataBRT(dataAlvo).getUTCDay();
+    const horaBRT = (hora: number, minuto = 0) =>
+      // criarDataBRT devolve o meio-dia de Brasília (15:00Z)
+      new Date(criarDataBRT(dataAlvo).getTime() + (hora - 12) * 3600_000 + minuto * 60_000);
+
+    try {
+      await pool.query(
+        `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+        [profTeste.id, servico30.id],
+      );
+      // expediente 09:00 às 15:00 com folga de 15 min entre atendimentos
+      await pool.query(
+        `INSERT INTO regras_disponibilidade
+         (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
+         VALUES ($1, $2, '09:00', '15:00', 15)`,
+        [profTeste.id, diaSemanaAlvo],
+      );
+      for (const hora of [9, 12]) {
+        await pool.query(
+          `INSERT INTO agendamentos
+           (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+           VALUES ($1, $2, $3, $4, 'agendado', 60, 60)`,
+          [outroCliente.id, profTeste.id, servico30.id, horaBRT(hora)],
+        );
+      }
+      // bloqueio 14:00 às 14:30 remove apenas esse encaixe
+      await pool.query(
+        `INSERT INTO indisponibilidades (profissional_id, inicio, fim, motivo)
+         VALUES ($1, $2, $3, 'Bloqueio WhatsApp Jest')`,
+        [profTeste.id, horaBRT(14), horaBRT(14, 30)],
+      );
+
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servico30.id}` });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'proxima_pagina_datas' });
+
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: `data_${dataAlvo}` });
+      const opcoes = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+        id: string;
+        titulo: string;
+      }[];
+      const slots = opcoes.filter((b) => b.id.startsWith('slot_')).map((b) => b.id);
+
+      // 09:00-10:00 e 12:00-13:00 ocupados com folga de 15 min: a grade segue de 30 em 30
+      expect(slots).toEqual(
+        [horaBRT(10, 30), horaBRT(11), horaBRT(13, 30), horaBRT(14, 30)].map(
+          (h) => `slot_${h.toISOString()}`,
+        ),
+      );
+      expect(opcoes.some((b) => b.id === 'mais_horarios')).toBe(false);
+      expect(opcoes.some((b) => b.id === 'escolher_outra_data')).toBe(true);
+    } finally {
+      await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profTeste.id]);
+      await pool.query(`DELETE FROM indisponibilidades WHERE profissional_id = $1`, [profTeste.id]);
+      await pool.query(`DELETE FROM regras_disponibilidade WHERE profissional_id = $1`, [
+        profTeste.id,
+      ]);
+      await pool.query(`DELETE FROM profissional_servicos WHERE profissional_id = $1`, [
+        profTeste.id,
+      ]);
+      await pool.query(`DELETE FROM servicos WHERE id = $1`, [servico30.id]);
       await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profTeste.id]);
       await pool.query(`DELETE FROM clientes WHERE id = $1`, [outroCliente.id]);
       if (idsAtivosAntes.length > 0) {

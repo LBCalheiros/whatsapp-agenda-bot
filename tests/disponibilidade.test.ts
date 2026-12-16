@@ -278,6 +278,79 @@ describe('models/disponibilidade (integração)', () => {
     expect(horariosServico180).toEqual(esperados);
   });
 
+  it('intervalo_minutos e margem de folga entre agendamentos ativos e nunca altera a grade de 30 min', async () => {
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana: diaSemanaFuturo,
+      horarioInicio: '09:00',
+      horarioFim: '19:00',
+      intervaloMinutos: 15,
+    });
+    expect((await listarRegras(prof1Id))[0].intervalo_minutos).toBe(15);
+
+    for (const hora of [9, 12]) {
+      await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', 60, 60)`,
+        [clienteId, prof1Id, servicoId, horarioBRT(diaFuturo, hora, 0)],
+      );
+    }
+
+    const entreAgendamentos = (horarios: Date[]) =>
+      horarios.filter((h) => h >= horarioBRT(diaFuturo, 9, 0) && h < horarioBRT(diaFuturo, 13, 30));
+
+    // 09:00-10:00 e 12:00-13:00 com folga de 15 min: a grade continua de 30 em 30 min,
+    // então só sobram 10:30 e 11:00 (10:00 e 11:30 ficam sem folga; 10:15 nunca existe)
+    const comFolga = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 30);
+    expect(entreAgendamentos(comFolga)).toEqual([
+      horarioBRT(diaFuturo, 10, 30),
+      horarioBRT(diaFuturo, 11, 0),
+    ]);
+    expect(comFolga).toContainEqual(horarioBRT(diaFuturo, 13, 30));
+    expect(comFolga).not.toContainEqual(horarioBRT(diaFuturo, 13, 0));
+
+    // mesma regra na consulta em lote usada pelo bot
+    const porServico = await consultarHorariosDisponiveisParaServico(servicoId, diaFuturo, 30);
+    expect(entreAgendamentos(porServico)).toEqual(entreAgendamentos(comFolga));
+    const datas = await consultarDatasDisponiveisParaServico(
+      servicoId,
+      30,
+      diaFuturoStr,
+      diaFuturoStr,
+    );
+    expect(datas).toEqual([diaFuturoStr]);
+
+    // sem folga (padrão 0) os horários colados voltam a aparecer
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana: diaSemanaFuturo,
+      horarioInicio: '09:00',
+      horarioFim: '19:00',
+    });
+    expect((await listarRegras(prof1Id))[0].intervalo_minutos).toBe(0);
+    const semFolga = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 30);
+    expect(entreAgendamentos(semFolga)).toEqual([
+      horarioBRT(diaFuturo, 10, 0),
+      horarioBRT(diaFuturo, 10, 30),
+      horarioBRT(diaFuturo, 11, 0),
+      horarioBRT(diaFuturo, 11, 30),
+      horarioBRT(diaFuturo, 13, 0),
+    ]);
+  });
+
+  it('rejeita intervalo_minutos negativo', async () => {
+    await expect(
+      upsertRegraDisponibilidade({
+        profissionalId: prof1Id,
+        diaSemana: diaSemanaFuturo,
+        horarioInicio: '09:00',
+        horarioFim: '19:00',
+        intervaloMinutos: -5,
+      }),
+    ).rejects.toThrow('Intervalo');
+  });
+
   it('filtra agendamentos ativos e bloqueios, libera cancelados/concluídos e suporta agendamentoIdIgnorado', async () => {
     await upsertRegraDisponibilidade({
       profissionalId: prof1Id,

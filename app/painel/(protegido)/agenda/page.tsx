@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useMemo, useState, FormEvent } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError, precarregarApi } from '@/lib/apiClient';
@@ -48,6 +49,7 @@ type Agendamento = {
 type Servico = {
   id: number;
   nome: string;
+  duracao_minutos: number;
 };
 
 const ROTULOS_STATUS: Record<StatusAgendamento, string> = {
@@ -680,6 +682,12 @@ function AgendaConteudo() {
                     >
                       Editar nome
                     </button>
+                    <Link
+                      href={`/painel/atendimentos?cliente=${encodeURIComponent(selecionado.cliente_telefone)}`}
+                      className="foco-visivel rounded text-xs font-medium text-acento hover:underline"
+                    >
+                      Filtrar atendimentos deste cliente
+                    </Link>
                   </div>
                   <Badge tom={TONS_STATUS[selecionado.status]}>
                     {ROTULOS_STATUS[selecionado.status]}

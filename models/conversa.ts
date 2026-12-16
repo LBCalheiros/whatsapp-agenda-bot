@@ -38,6 +38,7 @@ import {
   atualizarEstado,
   BOTAO_ATENDENTE_E_VOLTAR,
   BOTAO_VOLTAR,
+  BOTOES_CANCELAMENTO_FORA_DO_PRAZO,
   buscarOuCriarConversa,
   calcularHashEntrada,
   conversaExpirou,
@@ -119,6 +120,8 @@ const ROTULOS_BOTOES_CONHECIDOS: Record<string, string> = {
   menu_agendar: 'Agendar horário',
   menu_ver_agendamentos: 'Ver agendamentos',
   menu_atendente: 'Falar com atendente',
+  cancelamento_outros_agendamentos: 'Outros agendamentos',
+  cancelamento_encerrar_bot: 'Encerrar atendimento',
   voltar_menu: 'Voltar',
   mais_servicos: 'Mais serviços',
   servicos_anteriores: 'Serviços anteriores',
@@ -429,6 +432,19 @@ async function processarMenu(
         }
         return;
       }
+      case 'cancelamento_outros_agendamentos':
+        await iniciarFluxoVerAgendamentos(telefone, suportaListaServicos, {
+          fallbackParaMenu: true,
+        });
+        return;
+      case 'cancelamento_encerrar_bot':
+        await atualizarEstado(telefone, ESTADO_ENCERRADA);
+        await enviarMensagemTexto(
+          telefone,
+          'Atendimento encerrado. Quando precisar, é só mandar uma mensagem. 👋',
+        );
+        await encerrarConversaBotAtual();
+        return;
     }
   }
 
@@ -1375,12 +1391,37 @@ async function processarAcaoAgendamento(
   await enviarMensagemTexto(telefone, 'Por favor, toque em Cancelar, Reagendar ou Voltar.');
 }
 
+// Cancelamento pelo cliente só vale até 24h antes: oferece atendente, outros agendamentos
+// ou encerrar. As respostas são tratadas em processarMenu (estado 'menu' com agendamentoId).
+async function avisarCancelamentoForaDoPrazo(
+  telefone: string,
+  agendamentoId: number,
+  suportaListaServicos: boolean,
+) {
+  await enviarMensagemBotoes({
+    telefone,
+    corpo:
+      'Não é possível cancelar esse agendamento automaticamente, pois faltam menos de 24h para o horário marcado. O que você prefere fazer?',
+    botoes: BOTOES_CANCELAMENTO_FORA_DO_PRAZO,
+  });
+  await atualizarEstado(
+    telefone,
+    'menu',
+    contextoMenuComFormatoServicos(suportaListaServicos, { agendamentoId }),
+  );
+}
+
 async function abrirConfirmacaoCancelamento(
   telefone: string,
   agendamentoId: number,
   dataHora: Date,
   suportaListaServicos = false,
 ) {
+  if (!dentroDoPrazoDeAlteracaoDoCliente(dataHora)) {
+    await avisarCancelamentoForaDoPrazo(telefone, agendamentoId, suportaListaServicos);
+    return;
+  }
+
   await enviarMensagemBotoes({
     telefone,
     corpo: `Confirmar cancelamento do agendamento de ${formatarDataHora(dataHora)}?`,
@@ -1429,8 +1470,12 @@ async function processarConfirmacaoCancelamento(
       await enviarMenu(telefone);
       return;
     }
+    if (error instanceof AppError && error.message.includes('24h')) {
+      // prazo de 24h estourou entre a listagem e a confirmação
+      await avisarCancelamentoForaDoPrazo(telefone, agendamentoId, suportaListaServicos);
+      return;
+    }
     if (error instanceof AppError) {
-      // ex: regra de 24h não cumprida (pode ter mudado entre a listagem e a confirmação)
       await enviarMensagemBotoes({
         telefone,
         corpo: error.message,
