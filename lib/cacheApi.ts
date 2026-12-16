@@ -1,3 +1,8 @@
+import {
+  garantirEscopoPreferenciaDisponibilidade,
+  limparProfissionalDisponibilidadeSalvo,
+} from '@/lib/preferenciaDisponibilidade';
+
 type EntradaCache<T = unknown> = {
   dados: T;
   atualizadoEm: number;
@@ -75,6 +80,7 @@ export function definirEscopoCacheSessao(escopo: string | null) {
     limparCacheApi();
   }
   escopoSessaoAtual = escopo;
+  garantirEscopoPreferenciaDisponibilidade(escopo);
 }
 
 export function limparCacheApi() {
@@ -82,6 +88,7 @@ export function limparCacheApi() {
   entradas.clear();
   requisicoesEmAndamento.clear();
   escopoSessaoAtual = null;
+  limparProfissionalDisponibilidadeSalvo();
 }
 
 export function obterGeracaoCache(): number {

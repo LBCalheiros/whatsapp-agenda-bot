@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { apiFetch, precarregarApi } from '@/lib/apiClient';
 import { definirEscopoCacheSessao, limparCacheApi } from '@/lib/cacheApi';
+import { lerProfissionalDisponibilidadeSalvo } from '@/lib/preferenciaDisponibilidade';
 import { ThemeToggle } from './ThemeToggle';
 import { IconeMarca } from './IconeMarca';
 import { IconeNav } from './IconesNav';
@@ -127,12 +128,25 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
     (href: string) => {
       router.prefetch(href);
       if (href === '/painel/funcionarios' && role !== 'gerente') return;
+
+      if (href === '/painel/disponibilidade' && role === 'gerente') {
+        const idSalvo = lerProfissionalDisponibilidadeSalvo(escopoSessao);
+        const query = idSalvo ? `?profissionalId=${idSalvo}` : '';
+        precarregarApi([
+          '/api/profissionais',
+          `/api/disponibilidade/regras${query}`,
+          `/api/disponibilidade/bloqueios${query}`,
+          `/api/disponibilidade/configuracoes${query}`,
+        ]);
+        return;
+      }
+
       const endpoints = PREFETCH_POR_ROTA[href];
       if (endpoints) {
         precarregarApi(endpoints);
       }
     },
-    [router, role],
+    [router, role, escopoSessao],
   );
 
   // Aquece suavemente em segundo plano apenas uma vez após montar o layout.
