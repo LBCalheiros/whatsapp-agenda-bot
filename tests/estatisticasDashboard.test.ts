@@ -6,6 +6,7 @@ import { pool } from '@/infra/database';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
 import {
   listarAgendamentosEmDiasBloqueados,
+  listarAvisosDashboard,
   obterEstatisticasDashboard,
 } from '@/models/agendamento';
 import { GET as getDashboard } from '@/app/api/dashboard/route';
@@ -135,9 +136,68 @@ describe('models/agendamento + /api/dashboard estatísticas (integração)', () 
     expect(body).toHaveProperty('resumo');
     expect(body).toHaveProperty('estatisticas');
     expect(body).toHaveProperty('agendamentosEmDiasBloqueados');
+    expect(body).toHaveProperty('avisos');
     expect(Array.isArray(body.agendamentosEmDiasBloqueados)).toBe(true);
+    expect(Array.isArray(body.avisos)).toBe(true);
     expect(body.estatisticas.ultimos7Dias).toHaveLength(7);
     expect(body.estatisticas.proximos7Dias).toHaveLength(7);
+  });
+
+  it('listarAvisosDashboard filtra exclusivamente futuros e detecta bloqueio e intervalo atualizado sem expor preco', async () => {
+    await pool.query(`UPDATE servicos SET intervalo_minutos = 30 WHERE id = $1`, [servicoAId]);
+    await pool.query(
+      `INSERT INTO profissional_servicos (profissional_id, servico_id)
+       VALUES ($1, $2), ($1, $3)
+       ON CONFLICT DO NOTHING`,
+      [profissionalId, servicoAId, servicoBId],
+    );
+    await pool.query(
+      `INSERT INTO regras_disponibilidade (profissional_id, dia_semana, horario_inicio, horario_fim)
+       VALUES ($1, 4, '08:00', '18:00')
+       ON CONFLICT (profissional_id, dia_semana) DO UPDATE
+       SET horario_inicio = EXCLUDED.horario_inicio, horario_fim = EXCLUDED.horario_fim`,
+      [profissionalId],
+    );
+
+    const {
+      rows: [agExtra],
+    } = await pool.query<{ id: number }>(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco)
+       VALUES ($1, $2, $3, '2026-07-16T14:40:00Z', 'agendado', 30, 0, 80)
+       RETURNING id`,
+      [clienteId, profissionalId, servicoAId],
+    );
+
+    const {
+      rows: [bloqueio],
+    } = await pool.query<{ id: number }>(
+      `INSERT INTO indisponibilidades (profissional_id, inicio, fim, motivo)
+       VALUES ($1, '2026-07-17T13:30:00Z', '2026-07-17T15:00:00Z', 'Bloqueio Dashboard Jest')
+       RETURNING id`,
+      [profissionalId],
+    );
+
+    try {
+      const avisos = await listarAvisosDashboard(agoraFixo);
+      const doProf = avisos.filter((a) => a.profissionalId === profissionalId);
+
+      // Todos os avisos devem ser futuros em relacao a agoraFixo
+      expect(doProf.length).toBeGreaterThan(0);
+      for (const aviso of doProf) {
+        expect(new Date(aviso.dataHora).getTime()).toBeGreaterThanOrEqual(agoraFixo.getTime());
+        expect(aviso).not.toHaveProperty('preco');
+      }
+
+      // Margem menor entre 11:00-11:30 BRT (servico A com intervalo 30 min) e 11:40 BRT (folga de 10 min)
+      expect(doProf.some((a) => a.tipo === 'margem_intervalo')).toBe(true);
+      // Bloqueio no agendamento futuro de 17/07
+      expect(doProf.some((a) => a.tipo === 'colisao_bloqueio')).toBe(true);
+    } finally {
+      await pool.query(`DELETE FROM indisponibilidades WHERE id = $1`, [bloqueio.id]);
+      await pool.query(`DELETE FROM agendamentos WHERE id = $1`, [agExtra.id]);
+      await pool.query(`UPDATE servicos SET intervalo_minutos = 0 WHERE id = $1`, [servicoAId]);
+    }
   });
 
   it('lista agendamentos ativos em dias bloqueados sem expor preço e consulta bloqueios por período', async () => {

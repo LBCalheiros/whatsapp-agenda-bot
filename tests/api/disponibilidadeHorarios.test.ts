@@ -219,31 +219,36 @@ describe('app/api/disponibilidade/horarios e regras com intervalo como margem (i
     );
     expect(respRegra.status).toBe(200);
 
-    await pool.query(
-      `INSERT INTO agendamentos
-       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco)
-       VALUES ($1, $2, $3, $4, 'agendado', 60, 15, 120)`,
-      [clienteId, profissionalId, servicoId, horarioBRT(diaFuturo, 9, 0)],
-    );
+    await pool.query(`UPDATE servicos SET intervalo_minutos = 15 WHERE id = $1`, [servicoId]);
+    try {
+      await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', 60, 15, 120)`,
+        [clienteId, profissionalId, servicoId, horarioBRT(diaFuturo, 9, 0)],
+      );
 
-    const respInvalido = await getHorarios(
-      new Request(
-        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&intervaloMinutos=-1&data=${diaFuturoStr}&ignorarAntecedencia=true`,
-      ),
-    );
-    expect(respInvalido.status).toBe(400);
+      const respInvalido = await getHorarios(
+        new Request(
+          `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&intervaloMinutos=-1&data=${diaFuturoStr}&ignorarAntecedencia=true`,
+        ),
+      );
+      expect(respInvalido.status).toBe(400);
 
-    const resp = await getHorarios(
-      new Request(
-        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&intervaloMinutos=15&data=${diaFuturoStr}&ignorarAntecedencia=true`,
-      ),
-    );
-    expect(resp.status).toBe(200);
-    const { horarios } = (await resp.json()) as { horarios: string[] };
-    expect(horarios[0]).toBe(horarioBRT(diaFuturo, 10, 30).toISOString());
-    expect(horarios[1]).toBe(horarioBRT(diaFuturo, 11, 0).toISOString());
-    expect(horarios).not.toContain(horarioBRT(diaFuturo, 10, 0).toISOString());
-    expect(horarios).not.toContain(horarioBRT(diaFuturo, 10, 15).toISOString());
+      const resp = await getHorarios(
+        new Request(
+          `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&intervaloMinutos=15&data=${diaFuturoStr}&ignorarAntecedencia=true`,
+        ),
+      );
+      expect(resp.status).toBe(200);
+      const { horarios } = (await resp.json()) as { horarios: string[] };
+      expect(horarios[0]).toBe(horarioBRT(diaFuturo, 10, 30).toISOString());
+      expect(horarios[1]).toBe(horarioBRT(diaFuturo, 11, 0).toISOString());
+      expect(horarios).not.toContain(horarioBRT(diaFuturo, 10, 0).toISOString());
+      expect(horarios).not.toContain(horarioBRT(diaFuturo, 10, 15).toISOString());
+    } finally {
+      await pool.query(`UPDATE servicos SET intervalo_minutos = 0 WHERE id = $1`, [servicoId]);
+    }
   });
 
   it('no modoManual=true percorre de 00:00 a 23:30 ignorando expediente, bloqueios e antecedência, bloqueando apenas conflitos', async () => {
@@ -254,48 +259,53 @@ describe('app/api/disponibilidade/horarios e regras com intervalo como margem (i
       [profissionalId, horarioBRT(diaFuturo, 0, 0), horarioBRT(diaFuturo, 23, 59)],
     );
 
-    // Agendamento ativo às 10:00 (60 min + 15 min de margem = ocupa 10:00 até 11:15)
-    await pool.query(
-      `INSERT INTO agendamentos
-       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco)
-       VALUES ($1, $2, $3, $4, 'agendado', 60, 15, 120)`,
-      [clienteId, profissionalId, servicoId, horarioBRT(diaFuturo, 10, 0)],
-    );
+    await pool.query(`UPDATE servicos SET intervalo_minutos = 15 WHERE id = $1`, [servicoId]);
+    try {
+      // Agendamento ativo às 10:00 (60 min + 15 min de margem = ocupa 10:00 até 11:15)
+      await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', 60, 15, 120)`,
+        [clienteId, profissionalId, servicoId, horarioBRT(diaFuturo, 10, 0)],
+      );
 
-    // Funcionário vinculado ao profissional também pode consultar modoManual
-    mockSessao.mockResolvedValue({
-      usuarioId: 2,
-      role: 'funcionario',
-      profissionalId,
-      versaoToken: 0,
-    });
+      // Funcionário vinculado ao profissional também pode consultar modoManual
+      mockSessao.mockResolvedValue({
+        usuarioId: 2,
+        role: 'funcionario',
+        profissionalId,
+        versaoToken: 0,
+      });
 
-    const respDatas = await getHorarios(
-      new Request(
-        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&intervaloMinutos=15&dataInicio=${diaFuturoStr}&dataFim=${diaFuturoStr}&modoManual=true`,
-      ),
-    );
-    expect(respDatas.status).toBe(200);
-    expect(await respDatas.json()).toEqual({ datasDisponiveis: [diaFuturoStr] });
+      const respDatas = await getHorarios(
+        new Request(
+          `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&intervaloMinutos=15&dataInicio=${diaFuturoStr}&dataFim=${diaFuturoStr}&modoManual=true`,
+        ),
+      );
+      expect(respDatas.status).toBe(200);
+      expect(await respDatas.json()).toEqual({ datasDisponiveis: [diaFuturoStr] });
 
-    const respHorarios = await getHorarios(
-      new Request(
-        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&intervaloMinutos=15&data=${diaFuturoStr}&modoManual=true`,
-      ),
-    );
-    expect(respHorarios.status).toBe(200);
-    const { horarios } = (await respHorarios.json()) as { data: string; horarios: string[] };
+      const respHorarios = await getHorarios(
+        new Request(
+          `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&intervaloMinutos=15&data=${diaFuturoStr}&modoManual=true`,
+        ),
+      );
+      expect(respHorarios.status).toBe(200);
+      const { horarios } = (await respHorarios.json()) as { data: string; horarios: string[] };
 
-    // Grade total de 00:00 a 23:30 tem 48 slots; 09:30, 10:00, 10:30 e 11:00 conflitam (restam 44)
-    expect(horarios[0]).toBe(horarioBRT(diaFuturo, 0, 0).toISOString());
-    expect(horarios[horarios.length - 1]).toBe(horarioBRT(diaFuturo, 23, 30).toISOString());
-    expect(horarios).not.toContain(horarioBRT(diaFuturo, 9, 30).toISOString());
-    expect(horarios).not.toContain(horarioBRT(diaFuturo, 10, 0).toISOString());
-    expect(horarios).not.toContain(horarioBRT(diaFuturo, 10, 30).toISOString());
-    expect(horarios).not.toContain(horarioBRT(diaFuturo, 11, 0).toISOString());
-    expect(horarios).toContain(horarioBRT(diaFuturo, 9, 0).toISOString());
-    expect(horarios).toContain(horarioBRT(diaFuturo, 11, 30).toISOString());
-    expect(horarios).toHaveLength(44);
+      // Grade total de 00:00 a 23:30 tem 48 slots; 09:30, 10:00, 10:30 e 11:00 conflitam (restam 44)
+      expect(horarios[0]).toBe(horarioBRT(diaFuturo, 0, 0).toISOString());
+      expect(horarios[horarios.length - 1]).toBe(horarioBRT(diaFuturo, 23, 30).toISOString());
+      expect(horarios).not.toContain(horarioBRT(diaFuturo, 9, 30).toISOString());
+      expect(horarios).not.toContain(horarioBRT(diaFuturo, 10, 0).toISOString());
+      expect(horarios).not.toContain(horarioBRT(diaFuturo, 10, 30).toISOString());
+      expect(horarios).not.toContain(horarioBRT(diaFuturo, 11, 0).toISOString());
+      expect(horarios).toContain(horarioBRT(diaFuturo, 9, 0).toISOString());
+      expect(horarios).toContain(horarioBRT(diaFuturo, 11, 30).toISOString());
+      expect(horarios).toHaveLength(44);
+    } finally {
+      await pool.query(`UPDATE servicos SET intervalo_minutos = 0 WHERE id = $1`, [servicoId]);
+    }
   });
 
   it('no modoManual=true permite serviço de 180 min às 23:00 (até 02:00 do dia seguinte) e bloqueia conflito na madrugada', async () => {

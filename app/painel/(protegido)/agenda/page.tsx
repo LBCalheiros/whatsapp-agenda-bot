@@ -1,11 +1,12 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useState, FormEvent } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, FormEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError, precarregarApi } from '@/lib/apiClient';
 import { useSessao } from '@/components/painel/SessaoProvider';
 import { formatarDataHoraBRT } from '@/lib/formatacao';
+import { separarProximosEPendenciasPassadas } from '@/lib/agendaProximos';
 import { expandirAgendamentoPorDiaBRT } from '@/lib/calendario';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -14,6 +15,7 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { SkeletonLinhas } from '@/components/ui/Skeleton';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { formatarDataYYYYMMDD } from '@/infra/data';
+import { BubblePendenciasPassadas } from './BubblePendenciasPassadas';
 import { AgendamentoCriado, FormNovoAgendamento } from './FormNovoAgendamento';
 import { SecaoReagendar } from './SecaoReagendar';
 import { SecaoServico } from './SecaoServico';
@@ -51,6 +53,7 @@ type Servico = {
   id: number;
   nome: string;
   duracao_minutos: number;
+  intervalo_minutos?: number;
 };
 
 const ROTULOS_STATUS: Record<StatusAgendamento, string> = {
@@ -93,6 +96,11 @@ function AgendaConteudo() {
   const semanaAPartirDeHoje = searchParams.get('inicio') === 'hoje';
   const dataBruta = searchParams.get('data');
   const dataParam = dataBruta && /^\d{4}-\d{2}-\d{2}$/.test(dataBruta) ? dataBruta : undefined;
+  const agendamentoParam = searchParams.get('agendamento');
+  const agendamentoIdInicial =
+    agendamentoParam && /^\d+$/.test(agendamentoParam) && Number(agendamentoParam) > 0
+      ? Number(agendamentoParam)
+      : null;
 
   const [abaEscolhida, setAba] = useState<Aba>(
     abaParam && ABAS_VALIDAS.has(abaParam) ? (abaParam as Aba) : 'proximos',
@@ -106,7 +114,7 @@ function AgendaConteudo() {
     '' | 'cancelado' | 'completo' | 'nao_compareceu'
   >('');
 
-  const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
+  const [selecionadoId, setSelecionadoId] = useState<number | null>(agendamentoIdInicial);
   const [criando, setCriando] = useState(false);
   const [editandoNome, setEditandoNome] = useState(false);
   const [nomeRascunho, setNomeRascunho] = useState('');
@@ -176,8 +184,32 @@ function AgendaConteudo() {
     abaLista ? caminhoLista : null,
     INTERVALO_LISTA_MS,
   );
-  const lista = listaEstado.status === 'sucesso' ? listaEstado.dados : [];
+  const lista = useMemo(
+    () => (listaEstado.status === 'sucesso' ? listaEstado.dados : []),
+    [listaEstado],
+  );
   const selecionado = lista.find((a) => a.id === selecionadoId) ?? null;
+
+  const ultimoIdSincronizadoRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!selecionado) {
+      if (selecionadoId === null) {
+        ultimoIdSincronizadoRef.current = null;
+      }
+      return;
+    }
+    if (ultimoIdSincronizadoRef.current !== selecionado.id) {
+      ultimoIdSincronizadoRef.current = selecionado.id;
+      setObservacoesRascunho(selecionado.observacoes ?? '');
+    }
+  }, [selecionado, selecionadoId]);
+
+  const { pendentesPassados, futuros: listaPrincipal } = useMemo(() => {
+    if (aba !== 'proximos') {
+      return { pendentesPassados: [], futuros: lista };
+    }
+    return separarProximosEPendenciasPassadas(lista);
+  }, [aba, lista]);
 
   const mostrandoDetalheMobile = abaLista && (criando || Boolean(selecionado));
 
@@ -634,70 +666,93 @@ function AgendaConteudo() {
                 {listaEstado.status === 'erro' && <ErrorState mensagem={listaEstado.mensagem} />}
 
                 {listaEstado.status === 'sucesso' && (
-                  <ul className="flex flex-col gap-2">
-                    {lista.length === 0 && (
-                      <li className="rounded-xl border border-dashed border-borda p-6 text-center text-xs text-tinta-suave">
-                        Nenhum agendamento encontrado.
-                      </li>
+                  <>
+                    {aba === 'proximos' && pendentesPassados.length > 0 && (
+                      <BubblePendenciasPassadas
+                        agendamentos={pendentesPassados}
+                        selecionadoId={selecionadoId}
+                        onSelecionar={selecionar}
+                      />
                     )}
 
-                    {lista.map((agendamento) => {
-                      const ativo = selecionadoId === agendamento.id;
-                      const segmentos = expandirAgendamentoPorDiaBRT(agendamento);
-                      const segInicio = segmentos[0];
-                      const ehContinuacaoNoPeriodo =
-                        Boolean(dataInicio) &&
-                        segInicio.cruzaMeiaNoite &&
-                        segInicio.dataBRT < dataInicio;
+                    {aba === 'proximos' && pendentesPassados.length > 0 && (
+                      <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                        <h2 className="text-xs font-semibold tracking-wide text-tinta-suave uppercase">
+                          Próximos agendamentos
+                        </h2>
+                        <span className="font-mono text-xs text-tinta-suave tabular-nums">
+                          {listaPrincipal.length}
+                        </span>
+                      </div>
+                    )}
 
-                      return (
-                        <li key={agendamento.id}>
-                          <button
-                            type="button"
-                            onClick={() => selecionar(agendamento)}
-                            className={`foco-visivel w-full cursor-pointer rounded-xl border px-3.5 py-3 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.99] ${
-                              ehContinuacaoNoPeriodo ? 'border-dashed ' : ''
-                            }${
-                              ativo
-                                ? 'border-acento bg-acento-suave text-acento-suave-tinta'
-                                : 'border-borda bg-elevated text-tinta hover:border-borda-forte hover:bg-subtle'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="truncate font-semibold">
-                                {agendamento.cliente_nome ?? agendamento.cliente_telefone}
-                              </span>
-                              <div className="flex shrink-0 items-center gap-1">
-                                {ehContinuacaoNoPeriodo && (
-                                  <Badge tom="neutro" className="text-[10px]">
-                                    Continuação do dia anterior
-                                  </Badge>
-                                )}
-                                <Badge
-                                  tom={TONS_STATUS[agendamento.status]}
-                                  className="text-[10px]"
-                                >
-                                  {ROTULOS_STATUS[agendamento.status]}
-                                </Badge>
-                              </div>
-                            </div>
-                            <div className="mt-1.5 flex items-center justify-between gap-2 text-xs opacity-80">
-                              <span className="truncate">
-                                {agendamento.servico_nome} · {agendamento.profissional_nome}
-                              </span>
-                              <span className="shrink-0 font-mono text-xs opacity-90 tabular-nums">
-                                {ehContinuacaoNoPeriodo
-                                  ? `00:00 - ${segInicio.horaFimBRT}`
-                                  : segInicio.cruzaMeiaNoite
-                                    ? `${formatarDataHora(agendamento.data_hora)} - ${segInicio.horaFimBRT} (+1d)`
-                                    : formatarDataHora(agendamento.data_hora)}
-                              </span>
-                            </div>
-                          </button>
+                    <ul className="flex flex-col gap-2">
+                      {listaPrincipal.length === 0 && (
+                        <li className="rounded-xl border border-dashed border-borda p-6 text-center text-xs text-tinta-suave">
+                          {aba === 'proximos' && pendentesPassados.length > 0
+                            ? 'Nenhum agendamento futuro encontrado.'
+                            : 'Nenhum agendamento encontrado.'}
                         </li>
-                      );
-                    })}
-                  </ul>
+                      )}
+
+                      {listaPrincipal.map((agendamento) => {
+                        const ativo = selecionadoId === agendamento.id;
+                        const segmentos = expandirAgendamentoPorDiaBRT(agendamento);
+                        const segInicio = segmentos[0];
+                        const ehContinuacaoNoPeriodo =
+                          Boolean(dataInicio) &&
+                          segInicio.cruzaMeiaNoite &&
+                          segInicio.dataBRT < dataInicio;
+
+                        return (
+                          <li key={agendamento.id}>
+                            <button
+                              type="button"
+                              onClick={() => selecionar(agendamento)}
+                              className={`foco-visivel w-full cursor-pointer rounded-xl border px-3.5 py-3 text-left text-sm transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.99] ${
+                                ehContinuacaoNoPeriodo ? 'border-dashed ' : ''
+                              }${
+                                ativo
+                                  ? 'border-acento bg-acento-suave text-acento-suave-tinta'
+                                  : 'border-borda bg-elevated text-tinta hover:border-borda-forte hover:bg-subtle'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate font-semibold">
+                                  {agendamento.cliente_nome ?? agendamento.cliente_telefone}
+                                </span>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {ehContinuacaoNoPeriodo && (
+                                    <Badge tom="neutro" className="text-[10px]">
+                                      Continuação do dia anterior
+                                    </Badge>
+                                  )}
+                                  <Badge
+                                    tom={TONS_STATUS[agendamento.status]}
+                                    className="text-[10px]"
+                                  >
+                                    {ROTULOS_STATUS[agendamento.status]}
+                                  </Badge>
+                                </div>
+                              </div>
+                              <div className="mt-1.5 flex items-center justify-between gap-2 text-xs opacity-80">
+                                <span className="truncate">
+                                  {agendamento.servico_nome} · {agendamento.profissional_nome}
+                                </span>
+                                <span className="shrink-0 font-mono text-xs opacity-90 tabular-nums">
+                                  {ehContinuacaoNoPeriodo
+                                    ? `00:00 - ${segInicio.horaFimBRT}`
+                                    : segInicio.cruzaMeiaNoite
+                                      ? `${formatarDataHora(agendamento.data_hora)} - ${segInicio.horaFimBRT} (+1d)`
+                                      : formatarDataHora(agendamento.data_hora)}
+                                </span>
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
                 )}
               </section>
 
@@ -835,13 +890,20 @@ function AgendaConteudo() {
                           />
                         )}
 
-                        {souGerente && (
-                          <SecaoReagendar
-                            key={`${selecionado.id}-${selecionado.data_hora}-${selecionado.duracao_minutos}`}
-                            agendamento={selecionado}
-                            onReagendado={forcarAtualizacao}
-                          />
-                        )}
+                        {souGerente &&
+                          (() => {
+                            const intervaloAtual = servicos.find(
+                              (s) => s.id === selecionado.servico_id,
+                            )?.intervalo_minutos;
+                            return (
+                              <SecaoReagendar
+                                key={`${selecionado.id}-${selecionado.data_hora}-${selecionado.duracao_minutos}-${intervaloAtual ?? 'padrao'}`}
+                                agendamento={selecionado}
+                                intervaloMinutosAtual={intervaloAtual}
+                                onReagendado={forcarAtualizacao}
+                              />
+                            );
+                          })()}
 
                         <div className="flex flex-col gap-2">
                           <h3 className="text-sm font-semibold text-tinta">Observações</h3>

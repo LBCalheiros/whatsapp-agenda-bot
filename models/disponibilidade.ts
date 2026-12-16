@@ -257,11 +257,12 @@ export async function consultarHorariosDisponiveis(
 
   const [{ rows: ocupados }, { rows: bloqueios }] = await Promise.all([
     pool.query<{ data_hora: string; duracao_minutos: number; intervalo_minutos: number }>(
-      `SELECT a.data_hora, a.duracao_minutos, a.intervalo_minutos
+      `SELECT a.data_hora, a.duracao_minutos, COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0) AS intervalo_minutos
        FROM agendamentos a
+       JOIN servicos s ON s.id = a.servico_id
        WHERE a.profissional_id = $1
          AND a.data_hora < $3
-         AND a.data_hora + make_interval(mins => a.duracao_minutos + a.intervalo_minutos) > $2
+         AND a.data_hora + make_interval(mins => a.duracao_minutos + COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0)) > $2
          AND a.status IN ('agendado', 'confirmado')
          AND ($4::integer IS NULL OR a.id <> $4)`,
       [
@@ -368,11 +369,12 @@ async function carregarDadosGradeParaProfissionais(
       duracao_minutos: number;
       intervalo_minutos: number;
     }>(
-      `SELECT a.profissional_id, a.data_hora, a.duracao_minutos, a.intervalo_minutos
+      `SELECT a.profissional_id, a.data_hora, a.duracao_minutos, COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0) AS intervalo_minutos
        FROM agendamentos a
+       JOIN servicos s ON s.id = a.servico_id
        WHERE a.profissional_id = ANY($1::int[])
          AND a.data_hora < $3
-         AND a.data_hora + make_interval(mins => a.duracao_minutos + a.intervalo_minutos) > $2
+         AND a.data_hora + make_interval(mins => a.duracao_minutos + COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0)) > $2
          AND a.status IN ('agendado', 'confirmado')
          AND ($4::integer IS NULL OR a.id <> $4)`,
       [
