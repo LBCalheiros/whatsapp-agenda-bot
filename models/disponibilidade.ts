@@ -19,16 +19,12 @@ type RegraDisponibilidade = {
   dia_semana: number;
   horario_inicio: string;
   horario_fim: string;
-  intervalo_minutos: number;
   antecedencia_minima_horas: number;
 };
 
-function validarRegra(horarioInicio: string, horarioFim: string, intervaloMinutos: number) {
+function validarRegra(horarioInicio: string, horarioFim: string) {
   if (horarioInicio >= horarioFim) {
     throw new AppError('Horário inicial precisa ser antes do horário final');
-  }
-  if (!Number.isInteger(intervaloMinutos) || intervaloMinutos < 0) {
-    throw new AppError('Intervalo entre consultas não pode ser negativo');
   }
 }
 
@@ -37,21 +33,20 @@ export async function criarRegraDisponibilidade(input: {
   diaSemana: number;
   horarioInicio: string;
   horarioFim: string;
-  intervaloMinutos?: number;
 }) {
-  const { profissionalId, diaSemana, horarioInicio, horarioFim, intervaloMinutos = 0 } = input;
+  const { profissionalId, diaSemana, horarioInicio, horarioFim } = input;
 
   if (diaSemana < 0 || diaSemana > 6) {
     throw new AppError('Dia da semana inválido, use um número de 0 (domingo) a 6 (sábado)');
   }
-  validarRegra(horarioInicio, horarioFim, intervaloMinutos);
+  validarRegra(horarioInicio, horarioFim);
 
   const { rows } = await pool.query(
     `INSERT INTO regras_disponibilidade
-       (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
-     VALUES ($1, $2, $3, $4, $5)
+       (profissional_id, dia_semana, horario_inicio, horario_fim)
+     VALUES ($1, $2, $3, $4)
      RETURNING *`,
-    [profissionalId, diaSemana, horarioInicio, horarioFim, intervaloMinutos],
+    [profissionalId, diaSemana, horarioInicio, horarioFim],
   );
 
   return rows[0] as RegraDisponibilidade;
@@ -62,26 +57,24 @@ export async function upsertRegraDisponibilidade(input: {
   diaSemana: number;
   horarioInicio: string;
   horarioFim: string;
-  intervaloMinutos?: number;
 }) {
-  const { profissionalId, diaSemana, horarioInicio, horarioFim, intervaloMinutos = 0 } = input;
+  const { profissionalId, diaSemana, horarioInicio, horarioFim } = input;
 
   if (diaSemana < 0 || diaSemana > 6) {
     throw new AppError('Dia da semana inválido, use um número de 0 (domingo) a 6 (sábado)');
   }
-  validarRegra(horarioInicio, horarioFim, intervaloMinutos);
+  validarRegra(horarioInicio, horarioFim);
 
   const { rows } = await pool.query(
     `INSERT INTO regras_disponibilidade
-       (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
-     VALUES ($1, $2, $3, $4, $5)
+       (profissional_id, dia_semana, horario_inicio, horario_fim)
+     VALUES ($1, $2, $3, $4)
      ON CONFLICT (profissional_id, dia_semana)
      DO UPDATE SET
        horario_inicio = EXCLUDED.horario_inicio,
-       horario_fim = EXCLUDED.horario_fim,
-       intervalo_minutos = EXCLUDED.intervalo_minutos
+       horario_fim = EXCLUDED.horario_fim
      RETURNING *`,
-    [profissionalId, diaSemana, horarioInicio, horarioFim, intervaloMinutos],
+    [profissionalId, diaSemana, horarioInicio, horarioFim],
   );
 
   return rows[0] as RegraDisponibilidade;
@@ -161,7 +154,7 @@ export async function consultarHorariosDisponiveis(
   data: Date,
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
-  opcoes?: { ignorarAntecedencia?: boolean },
+  opcoes?: { ignorarAntecedencia?: boolean; intervaloMinutos?: number },
 ): Promise<Date[]> {
   if (duracaoMinutos <= 0) return [];
 
@@ -213,12 +206,12 @@ export async function consultarHorariosDisponiveis(
   const fimDia = paraInstanteReal(fimDiaLocal);
 
   const [{ rows: ocupados }, { rows: bloqueios }] = await Promise.all([
-    pool.query(
-      `SELECT a.data_hora, a.duracao_minutos
+    pool.query<{ data_hora: string; duracao_minutos: number; intervalo_minutos: number }>(
+      `SELECT a.data_hora, a.duracao_minutos, a.intervalo_minutos
        FROM agendamentos a
        WHERE a.profissional_id = $1
          AND a.data_hora < $3
-         AND a.data_hora + make_interval(mins => a.duracao_minutos) > $2
+         AND a.data_hora + make_interval(mins => a.duracao_minutos + a.intervalo_minutos) > $2
          AND a.status IN ('agendado', 'confirmado')
          AND ($4::integer IS NULL OR a.id <> $4)`,
       [
@@ -235,12 +228,11 @@ export async function consultarHorariosDisponiveis(
     ),
   ]);
 
-  // intervalo_minutos e margem de folga entre agendamentos ativos, nunca o passo da grade
-  const margemMs = (regra.intervalo_minutos ?? 0) * 60_000;
+  const pausaNovaMs = Math.max(0, opcoes?.intervaloMinutos ?? 0) * 60_000;
   const faixasOcupadas = ocupados.map((r) => {
     const inicioMs = new Date(r.data_hora).getTime();
-    const inicio = new Date(inicioMs - margemMs);
-    const fim = new Date(inicioMs + r.duracao_minutos * 60_000 + margemMs);
+    const inicio = new Date(inicioMs);
+    const fim = new Date(inicioMs + (r.duracao_minutos + (r.intervalo_minutos ?? 0)) * 60_000);
     return { inicio, fim };
   });
 
@@ -257,8 +249,11 @@ export async function consultarHorariosDisponiveis(
     }
 
     const slotFim = new Date(slot.getTime() + duracaoMs);
+    const slotFimComPausa = new Date(slotFim.getTime() + pausaNovaMs);
 
-    const conflitaAgendamento = faixasOcupadas.some((f) => slot < f.fim && slotFim > f.inicio);
+    const conflitaAgendamento = faixasOcupadas.some(
+      (f) => slot < f.fim && slotFimComPausa > f.inicio,
+    );
     if (conflitaAgendamento) return false;
 
     const conflitaBloqueio = faixasBloqueadas.some((b) => slot < b.fim && slotFim > b.inicio);
@@ -275,7 +270,6 @@ type DadosGradeLote = {
       dia_semana: number;
       horario_inicio: string;
       horario_fim: string;
-      intervalo_minutos: number;
     }
   >;
   ocupadosPorProf: Map<number, Array<{ inicio: number; fim: number }>>;
@@ -298,19 +292,23 @@ async function carregarDadosGradeParaProfissionais(
       dia_semana: number;
       horario_inicio: string;
       horario_fim: string;
-      intervalo_minutos: number;
     }>(
-      `SELECT profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos
+      `SELECT profissional_id, dia_semana, horario_inicio, horario_fim
        FROM regras_disponibilidade
        WHERE profissional_id = ANY($1::int[])`,
       [ids],
     ),
-    pool.query<{ profissional_id: number; data_hora: string; duracao_minutos: number }>(
-      `SELECT a.profissional_id, a.data_hora, a.duracao_minutos
+    pool.query<{
+      profissional_id: number;
+      data_hora: string;
+      duracao_minutos: number;
+      intervalo_minutos: number;
+    }>(
+      `SELECT a.profissional_id, a.data_hora, a.duracao_minutos, a.intervalo_minutos
        FROM agendamentos a
        WHERE a.profissional_id = ANY($1::int[])
          AND a.data_hora < $3
-         AND a.data_hora + make_interval(mins => a.duracao_minutos) > $2
+         AND a.data_hora + make_interval(mins => a.duracao_minutos + a.intervalo_minutos) > $2
          AND a.status IN ('agendado', 'confirmado')
          AND ($4::integer IS NULL OR a.id <> $4)`,
       [
@@ -338,7 +336,10 @@ async function carregarDadosGradeParaProfissionais(
   for (const o of ocupados) {
     const ini = new Date(o.data_hora).getTime();
     const lista = ocupadosPorProf.get(o.profissional_id) ?? [];
-    lista.push({ inicio: ini, fim: ini + o.duracao_minutos * 60_000 });
+    lista.push({
+      inicio: ini,
+      fim: ini + (o.duracao_minutos + (o.intervalo_minutos ?? 0)) * 60_000,
+    });
     ocupadosPorProf.set(o.profissional_id, lista);
   }
 
@@ -357,24 +358,39 @@ async function carregarDadosGradeEmLote(
   inicioJanela: Date,
   fimJanela: Date,
   agendamentoIdIgnorado?: number,
-): Promise<DadosGradeLote | null> {
-  const { rows: profissionais } = await pool.query<{
-    id: number;
-    antecedencia_minima_horas: number;
+): Promise<(DadosGradeLote & { intervaloMinutos: number }) | null> {
+  const { rows } = await pool.query<{
+    id: number | null;
+    antecedencia_minima_horas: number | null;
+    intervalo_minutos: number;
   }>(
-    `SELECT p.id, p.antecedencia_minima_horas
-     FROM profissionais p
-     JOIN profissional_servicos ps ON ps.profissional_id = p.id
-     WHERE ps.servico_id = $1 AND p.ativo = true`,
+    `SELECT p.id, p.antecedencia_minima_horas, s.intervalo_minutos
+     FROM servicos s
+     LEFT JOIN profissional_servicos ps ON ps.servico_id = s.id
+     LEFT JOIN profissionais p ON p.id = ps.profissional_id AND p.ativo = true
+     WHERE s.id = $1`,
     [servicoId],
   );
 
-  return carregarDadosGradeParaProfissionais(
+  const intervaloMinutos = rows[0]?.intervalo_minutos ?? 0;
+  const profissionais = rows
+    .filter(
+      (r): r is { id: number; antecedencia_minima_horas: number; intervalo_minutos: number } =>
+        r.id !== null,
+    )
+    .map((r) => ({
+      id: r.id,
+      antecedencia_minima_horas: r.antecedencia_minima_horas ?? 0,
+    }));
+
+  const dados = await carregarDadosGradeParaProfissionais(
     profissionais,
     inicioJanela,
     fimJanela,
     agendamentoIdIgnorado,
   );
+  if (!dados) return null;
+  return { ...dados, intervaloMinutos };
 }
 
 function coletarSlotsDoDiaEmLote(
@@ -384,12 +400,14 @@ function coletarSlotsDoDiaEmLote(
   agoraMs: number,
   pararNoPrimeiro = false,
   ignorarAntecedencia = false,
+  intervaloMinutos = 0,
 ): Date[] {
   if (duracaoMinutos <= 0) return [];
 
   const diaSemana = dataLocal.getUTCDay();
   const conjuntoDia = new Map<number, Date>();
   const duracaoMs = duracaoMinutos * 60_000;
+  const pausaNovaMs = Math.max(0, intervaloMinutos) * 60_000;
 
   for (const prof of dados.profissionais) {
     const regra = dados.regrasPorProfDia.get(`${prof.id}:${diaSemana}`);
@@ -408,7 +426,6 @@ function coletarSlotsDoDiaEmLote(
     const antecedenciaMinimaMs = ignorarAntecedencia
       ? 0
       : prof.antecedencia_minima_horas * 60 * 60 * 1000;
-    const margemMs = (regra.intervalo_minutos ?? 0) * 60_000;
     const faixasOc = dados.ocupadosPorProf.get(prof.id) ?? [];
     const faixasBl = dados.bloqueiosPorProf.get(prof.id) ?? [];
 
@@ -421,7 +438,7 @@ function coletarSlotsDoDiaEmLote(
       if (conjuntoDia.has(slotMs)) continue;
 
       const slotFimMs = slotMs + duracaoMs;
-      if (faixasOc.some((f) => slotMs < f.fim + margemMs && slotFimMs + margemMs > f.inicio)) {
+      if (faixasOc.some((f) => slotMs < f.fim && slotFimMs + pausaNovaMs > f.inicio)) {
         continue;
       }
       if (faixasBl.some((b) => slotMs < b.fim && slotFimMs > b.inicio)) continue;
@@ -470,7 +487,15 @@ export async function consultarDatasDisponiveisParaServico(
   for (let i = 0; i <= totalDias; i += 1) {
     const dia = new Date(inicioBase.getTime() + i * 24 * 60 * 60 * 1000);
     const dataLocal = paraHorarioLocal(dia);
-    const slots = coletarSlotsDoDiaEmLote(dados, dataLocal, duracaoMinutos, agoraMs, true);
+    const slots = coletarSlotsDoDiaEmLote(
+      dados,
+      dataLocal,
+      duracaoMinutos,
+      agoraMs,
+      true,
+      false,
+      dados.intervaloMinutos,
+    );
     if (slots.length > 0) {
       datasDisponiveis.push(formatarDataYYYYMMDD(dia));
     }
@@ -485,7 +510,7 @@ export async function consultarDatasDisponiveisParaProfissional(
   dataInicioYYYYMMDD: string,
   dataFimYYYYMMDD: string,
   agendamentoIdIgnorado?: number,
-  opcoes?: { ignorarAntecedencia?: boolean },
+  opcoes?: { ignorarAntecedencia?: boolean; intervaloMinutos?: number },
 ): Promise<string[]> {
   if (duracaoMinutos <= 0) return [];
 
@@ -526,6 +551,7 @@ export async function consultarDatasDisponiveisParaProfissional(
       agoraMs,
       true,
       ignorarAntecedencia,
+      opcoes?.intervaloMinutos ?? 0,
     );
     if (slots.length > 0) {
       datasDisponiveis.push(formatarDataYYYYMMDD(dia));
@@ -573,6 +599,9 @@ export async function consultarProximosHorariosParaServico(
       paraHorarioLocal(dia),
       duracaoMinutos,
       agoraMs,
+      false,
+      false,
+      dados.intervaloMinutos,
     );
     for (const horario of ordenadosDia) {
       if (encontrados.length >= maxHorarios) break;
@@ -589,12 +618,19 @@ export async function consultarHorariosDisponiveisParaServico(
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
 ): Promise<Date[]> {
-  const { rows: profissionais } = await pool.query(
-    `SELECT p.id FROM profissionais p
-     JOIN profissional_servicos ps ON ps.profissional_id = p.id
-     WHERE ps.servico_id = $1 AND p.ativo = true`,
-    [servicoId],
-  );
+  const [{ rows: profissionais }, { rows: servicos }] = await Promise.all([
+    pool.query(
+      `SELECT p.id FROM profissionais p
+       JOIN profissional_servicos ps ON ps.profissional_id = p.id
+       WHERE ps.servico_id = $1 AND p.ativo = true`,
+      [servicoId],
+    ),
+    pool.query<{ intervalo_minutos: number }>(
+      `SELECT intervalo_minutos FROM servicos WHERE id = $1`,
+      [servicoId],
+    ),
+  ]);
+  const intervaloMinutos = servicos[0]?.intervalo_minutos ?? 0;
 
   const conjunto = new Map<number, Date>();
   for (const { id: profissionalId } of profissionais) {
@@ -603,6 +639,7 @@ export async function consultarHorariosDisponiveisParaServico(
       data,
       duracaoMinutos,
       agendamentoIdIgnorado,
+      { intervaloMinutos },
     );
     for (const horario of horarios) {
       conjunto.set(horario.getTime(), horario);
@@ -629,29 +666,36 @@ export async function obterProfissionalDisponivel(
 
   // Prioriza o profissional preferencial (ex.: na remarcação) e distribui os demais
   // pela menor carga de agendamentos ativos no dia, evitando lotar sempre o menor id.
-  const { rows: profissionais } = await pool.query<{ id: number }>(
-    `SELECT p.id
-     FROM profissionais p
-     JOIN profissional_servicos ps ON ps.profissional_id = p.id
-     LEFT JOIN agendamentos a
-       ON a.profissional_id = p.id
-      AND a.status IN ('agendado', 'confirmado')
-      AND a.data_hora BETWEEN $2 AND $3
-      AND ($4::integer IS NULL OR a.id <> $4)
-     WHERE ps.servico_id = $1 AND p.ativo = true
-     GROUP BY p.id
-     ORDER BY
-       CASE WHEN $5::integer IS NOT NULL AND p.id = $5 THEN 0 ELSE 1 END ASC,
-       COUNT(a.id) ASC,
-       p.id ASC`,
-    [
-      servicoId,
-      inicioDia,
-      fimDia,
-      agendamentoIdIgnorado ?? null,
-      profissionalPreferencialId ?? null,
-    ],
-  );
+  const [{ rows: profissionais }, { rows: servicos }] = await Promise.all([
+    pool.query<{ id: number }>(
+      `SELECT p.id
+       FROM profissionais p
+       JOIN profissional_servicos ps ON ps.profissional_id = p.id
+       LEFT JOIN agendamentos a
+         ON a.profissional_id = p.id
+        AND a.status IN ('agendado', 'confirmado')
+        AND a.data_hora BETWEEN $2 AND $3
+        AND ($4::integer IS NULL OR a.id <> $4)
+       WHERE ps.servico_id = $1 AND p.ativo = true
+       GROUP BY p.id
+       ORDER BY
+         CASE WHEN $5::integer IS NOT NULL AND p.id = $5 THEN 0 ELSE 1 END ASC,
+         COUNT(a.id) ASC,
+         p.id ASC`,
+      [
+        servicoId,
+        inicioDia,
+        fimDia,
+        agendamentoIdIgnorado ?? null,
+        profissionalPreferencialId ?? null,
+      ],
+    ),
+    pool.query<{ intervalo_minutos: number }>(
+      `SELECT intervalo_minutos FROM servicos WHERE id = $1`,
+      [servicoId],
+    ),
+  ]);
+  const intervaloMinutos = servicos[0]?.intervalo_minutos ?? 0;
 
   for (const { id: profissionalId } of profissionais) {
     const horarios = await consultarHorariosDisponiveis(
@@ -659,6 +703,7 @@ export async function obterProfissionalDisponivel(
       dataHora,
       duracaoMinutos,
       agendamentoIdIgnorado,
+      { intervaloMinutos },
     );
     if (horarios.some((h) => h.getTime() === dataHora.getTime())) {
       return profissionalId;
@@ -673,12 +718,14 @@ export async function validarHorarioDisponivel(
   dataHora: Date,
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
+  intervaloMinutos = 0,
 ) {
   const disponiveis = await consultarHorariosDisponiveis(
     profissionalId,
     dataHora,
     duracaoMinutos,
     agendamentoIdIgnorado,
+    { intervaloMinutos },
   );
 
   const valido = disponiveis.some((d) => d.getTime() === dataHora.getTime());

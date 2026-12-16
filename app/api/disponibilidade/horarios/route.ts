@@ -15,6 +15,7 @@ const MAX_DIAS_JANELA = 45;
 
 const schemaConsultaHorarios = z.object({
   duracaoMinutos: z.coerce.number().int().positive().max(720),
+  intervaloMinutos: z.coerce.number().int().min(0).max(720).optional(),
   data: z.string().regex(REGEX_DATA, 'Use o formato YYYY-MM-DD').optional(),
   dataInicio: z.string().regex(REGEX_DATA, 'Use o formato YYYY-MM-DD').optional(),
   dataFim: z.string().regex(REGEX_DATA, 'Use o formato YYYY-MM-DD').optional(),
@@ -38,6 +39,7 @@ export async function GET(request: Request) {
 
     const dados = validar(schemaConsultaHorarios, {
       duracaoMinutos: searchParams.get('duracaoMinutos') ?? undefined,
+      intervaloMinutos: searchParams.get('intervaloMinutos') ?? undefined,
       data: searchParams.get('data') ?? undefined,
       dataInicio: searchParams.get('dataInicio') ?? undefined,
       dataFim: searchParams.get('dataFim') ?? undefined,
@@ -46,7 +48,10 @@ export async function GET(request: Request) {
         searchParams.get('ignorarAntecedencia') === 'true' && auth.sessao.role === 'gerente',
     });
 
-    const opcoes = { ignorarAntecedencia: dados.ignorarAntecedencia };
+    const opcoes = {
+      ignorarAntecedencia: dados.ignorarAntecedencia,
+      intervaloMinutos: dados.intervaloMinutos,
+    };
 
     if (dados.data) {
       const horarios = await consultarHorariosDisponiveis(

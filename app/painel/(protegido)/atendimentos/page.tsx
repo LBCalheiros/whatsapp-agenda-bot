@@ -64,6 +64,7 @@ function formatarHora(iso: string): string {
 function AtendimentosConteudo() {
   const searchParams = useSearchParams();
   const filtroClienteParam = (searchParams.get('cliente') ?? '').trim();
+  const filtroStatusParam = (searchParams.get('status') ?? '').trim() as StatusAtendimento | '';
   const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
   const [rascunho, setRascunho] = useState('');
   const [enviando, setEnviando] = useState(false);
@@ -105,6 +106,10 @@ function AtendimentosConteudo() {
     { titulo: 'Em atendimento', status: 'humano_ativo' },
     { titulo: 'Encerradas', status: 'encerrado' },
   ];
+  const gruposVisiveis =
+    filtroStatusParam && grupos.some((g) => g.status === filtroStatusParam)
+      ? grupos.filter((g) => g.status === filtroStatusParam)
+      : grupos;
 
   function iniciarEdicaoNome() {
     if (!selecionado) return;
@@ -205,11 +210,17 @@ function AtendimentosConteudo() {
           <p className="mt-0.5 text-xs text-tinta-suave">
             Conversas ativas com o bot e atendimentos humanos via WhatsApp.
           </p>
-          {telefonesFiltro && (
+          {(telefonesFiltro || (filtroStatusParam && gruposVisiveis.length === 1)) && (
             <p className="mt-2 flex flex-wrap items-center gap-x-2 text-xs text-tinta-secundaria">
               <span>
-                Filtrando pelo cliente{' '}
-                <span className="font-mono tabular-nums">{filtroClienteParam}</span>
+                {telefonesFiltro ? (
+                  <>
+                    Filtrando pelo cliente{' '}
+                    <span className="font-mono tabular-nums">{filtroClienteParam}</span>
+                  </>
+                ) : (
+                  <>Filtrando por {gruposVisiveis[0].titulo.toLowerCase()}</>
+                )}
               </span>
               <Link
                 href="/painel/atendimentos"
@@ -225,7 +236,7 @@ function AtendimentosConteudo() {
         {listaEstado.status === 'erro' && <ErrorState mensagem={listaEstado.mensagem} />}
 
         {listaEstado.status === 'sucesso' &&
-          grupos.map((grupo) => {
+          gruposVisiveis.map((grupo) => {
             const itens = listaFiltrada.filter((a) => a.status === grupo.status);
             return (
               <div key={grupo.status} className="mb-5">

@@ -121,7 +121,6 @@ describe('app/api/disponibilidade/horarios e regras com intervalo como margem (i
     const regraSalva = await respRegra.json();
     expect(regraSalva.horario_inicio).toContain('09:00');
     expect(regraSalva.horario_fim).toContain('19:00');
-    expect(regraSalva.intervalo_minutos).toBe(0);
 
     // Ocupa 10:00 com o próprio agendamento que será reagendado
     const {
@@ -203,40 +202,40 @@ describe('app/api/disponibilidade/horarios e regras com intervalo como margem (i
     ]);
   });
 
-  it('aplica intervaloMinutos como margem de folga mantendo a grade de 30 min', async () => {
+  it('aplica intervaloMinutos como pausa do serviço mantendo a grade de 30 min', async () => {
     mockSessao.mockResolvedValue(sessaoGerente);
 
-    const put = (corpo: Record<string, unknown>) =>
-      putRegra(
-        new Request('http://localhost/api/disponibilidade/regras', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            profissionalId,
-            diaSemana: diaSemanaFuturo,
-            horarioInicio: '09:00',
-            horarioFim: '19:00',
-            ...corpo,
-          }),
+    const respRegra = await putRegra(
+      new Request('http://localhost/api/disponibilidade/regras', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profissionalId,
+          diaSemana: diaSemanaFuturo,
+          horarioInicio: '09:00',
+          horarioFim: '19:00',
         }),
-      );
-
-    expect((await put({ intervaloMinutos: -1 })).status).toBe(400);
-
-    const respRegra = await put({ intervaloMinutos: 15 });
+      }),
+    );
     expect(respRegra.status).toBe(200);
-    expect((await respRegra.json()).intervalo_minutos).toBe(15);
 
     await pool.query(
       `INSERT INTO agendamentos
-       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
-       VALUES ($1, $2, $3, $4, 'agendado', 60, 120)`,
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 60, 15, 120)`,
       [clienteId, profissionalId, servicoId, horarioBRT(diaFuturo, 9, 0)],
     );
 
+    const respInvalido = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&intervaloMinutos=-1&data=${diaFuturoStr}&ignorarAntecedencia=true`,
+      ),
+    );
+    expect(respInvalido.status).toBe(400);
+
     const resp = await getHorarios(
       new Request(
-        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&data=${diaFuturoStr}&ignorarAntecedencia=true`,
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&intervaloMinutos=15&data=${diaFuturoStr}&ignorarAntecedencia=true`,
       ),
     );
     expect(resp.status).toBe(200);

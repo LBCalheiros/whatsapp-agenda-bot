@@ -24,7 +24,6 @@ type Regra = {
   dia_semana: number;
   horario_inicio: string;
   horario_fim: string;
-  intervalo_minutos: number;
 };
 
 type Bloqueio = {
@@ -71,21 +70,19 @@ function LinhaDia({
     diaSemana: number;
     horarioInicio: string;
     horarioFim: string;
-    intervaloMinutos: number;
   }) => Promise<void>;
   onRemover: (diaSemana: number) => Promise<void>;
 }) {
   const [editando, setEditando] = useState(false);
   const [horarioInicio, setHorarioInicio] = useState(regra?.horario_inicio.slice(0, 5) ?? '09:00');
   const [horarioFim, setHorarioFim] = useState(regra?.horario_fim.slice(0, 5) ?? '18:00');
-  const [intervaloMinutos, setIntervaloMinutos] = useState(regra?.intervalo_minutos ?? 0);
   const [salvando, setSalvando] = useState(false);
 
   async function salvar(evento: FormEvent) {
     evento.preventDefault();
     setSalvando(true);
     try {
-      await onSalvar({ diaSemana, horarioInicio, horarioFim, intervaloMinutos });
+      await onSalvar({ diaSemana, horarioInicio, horarioFim });
       setEditando(false);
     } finally {
       setSalvando(false);
@@ -127,17 +124,6 @@ function LinhaDia({
             onChange={(e) => setHorarioFim(e.target.value)}
             className="campo-base font-mono tabular-nums"
           />
-          <input
-            aria-label={`Intervalo entre agendamentos de ${NOMES_DIAS[diaSemana]} em minutos`}
-            type="number"
-            min={0}
-            max={720}
-            step={5}
-            value={intervaloMinutos}
-            onChange={(e) => setIntervaloMinutos(Number(e.target.value))}
-            className="campo-base w-20 font-mono tabular-nums"
-          />
-          <span className="text-xs text-tinta-suave">min de folga entre agendamentos</span>
         </div>
         <div className="flex items-center gap-2 sm:ml-auto">
           <Button type="submit" tamanho="sm" disabled={salvando}>
@@ -163,11 +149,6 @@ function LinhaDia({
             <span className="font-mono text-xs text-tinta-secundaria tabular-nums">
               {regra.horario_inicio.slice(0, 5)} às {regra.horario_fim.slice(0, 5)}
             </span>
-            {regra.intervalo_minutos > 0 && (
-              <span className="text-xs text-tinta-suave">
-                folga de {regra.intervalo_minutos} min entre agendamentos
-              </span>
-            )}
           </div>
         ) : (
           <Badge tom="neutro">Fechado</Badge>
@@ -248,6 +229,7 @@ function SecaoAntecedenciaMinima({ profissionalId }: { profissionalId: number | 
       </div>
     );
   }
+
   if (configEstado.status === 'erro') {
     return <ErrorState mensagem={configEstado.mensagem} />;
   }
@@ -300,13 +282,15 @@ export default function DisponibilidadePage() {
 
   const [profissionalSelecionadoId, setProfissionalSelecionadoId] = useState<number | null>(null);
 
+  const hoje = useMemo(() => obterHojeYYYYMMDD(), []);
   const [inicioBloqueio, setInicioBloqueio] = useState(() => paraInputDatetimeLocal(new Date()));
   const [fimBloqueio, setFimBloqueio] = useState(() =>
     paraInputDatetimeLocal(new Date(Date.now() + 60 * 60 * 1000)),
   );
   const [motivoBloqueio, setMotivoBloqueio] = useState('');
-  const [mesCalendario, setMesCalendario] = useState(() => obterHojeYYYYMMDD());
-  const [diaSelecionado, setDiaSelecionado] = useState(() => obterHojeYYYYMMDD());
+  const [mesCalendario, setMesCalendario] = useState(hoje);
+  const [diaSelecionado, setDiaSelecionado] = useState(hoje);
+  const [ancoraSelecao, setAncoraSelecao] = useState<string | null>(null);
 
   const { role } = useSessao();
   const souGerente = role === 'gerente';
@@ -355,23 +339,36 @@ export default function DisponibilidadePage() {
     [bloqueios, diaSelecionado],
   );
 
+  const intervaloInicioData = inicioBloqueio.slice(0, 10) || null;
+  const intervaloFimData = fimBloqueio.slice(0, 10) || null;
+
   function selecionarDiaCalendario(dataYYYYMMDD: string) {
     setDiaSelecionado(dataYYYYMMDD);
     if (!dataYYYYMMDD.startsWith(mesCalendario.slice(0, 7))) {
       setMesCalendario(dataYYYYMMDD);
     }
-    const regra = regrasPorDiaSemana.get(obterDiaSemana(dataYYYYMMDD));
-    const horaIni = regra ? regra.horario_inicio.slice(0, 5) : '09:00';
-    const horaFim = regra ? regra.horario_fim.slice(0, 5) : '18:00';
-    setInicioBloqueio(`${dataYYYYMMDD}T${horaIni}`);
-    setFimBloqueio(`${dataYYYYMMDD}T${horaFim}`);
+
+    if (!ancoraSelecao) {
+      setAncoraSelecao(dataYYYYMMDD);
+      const regra = regrasPorDiaSemana.get(obterDiaSemana(dataYYYYMMDD));
+      const horaIni = regra ? regra.horario_inicio.slice(0, 5) : '09:00';
+      const horaFim = regra ? regra.horario_fim.slice(0, 5) : '18:00';
+      setInicioBloqueio(`${dataYYYYMMDD}T${horaIni}`);
+      setFimBloqueio(`${dataYYYYMMDD}T${horaFim}`);
+      return;
+    }
+
+    const [inicio, fim] =
+      dataYYYYMMDD < ancoraSelecao ? [dataYYYYMMDD, ancoraSelecao] : [ancoraSelecao, dataYYYYMMDD];
+    setInicioBloqueio(`${inicio}T00:00`);
+    setFimBloqueio(`${fim}T23:59`);
+    setAncoraSelecao(null);
   }
 
   async function salvarRegra(dados: {
     diaSemana: number;
     horarioInicio: string;
     horarioFim: string;
-    intervaloMinutos: number;
   }) {
     setErroBloqueio(null);
     try {
@@ -414,6 +411,7 @@ export default function DisponibilidadePage() {
         }),
       });
       setMotivoBloqueio('');
+      setAncoraSelecao(null);
     } catch (error) {
       setErroBloqueio(error instanceof ApiError ? error.message : 'Erro inesperado');
     } finally {
@@ -469,17 +467,67 @@ export default function DisponibilidadePage() {
         </div>
       </div>
 
+      <Card>
+        <h2 className="mb-3 border-b border-borda pb-3 text-base font-semibold text-tinta">
+          Dias de atendimento
+        </h2>
+
+        <div className="min-h-[346px]">
+          {regrasEstado.status === 'carregando' && (
+            <SkeletonLinhas
+              linhas={7}
+              alturaLinha="h-[41px]"
+              rotulo="Carregando expediente semanal…"
+            />
+          )}
+          {regrasEstado.status === 'erro' && <ErrorState mensagem={regrasEstado.mensagem} />}
+
+          {regrasEstado.status === 'sucesso' && (
+            <div className="flex flex-col">
+              {Array.from({ length: 7 }, (_, diaSemana) => (
+                <LinhaDia
+                  key={`${profissionalSelecionadoId ?? 'padrao'}-${diaSemana}`}
+                  diaSemana={diaSemana}
+                  regra={regrasEstado.dados.find((r) => r.dia_semana === diaSemana)}
+                  onSalvar={salvarRegra}
+                  onRemover={removerRegra}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Card>
+        <h2 className="mb-3 border-b border-borda pb-3 text-base font-semibold text-tinta">
+          Antecedência mínima
+        </h2>
+        <SecaoAntecedenciaMinima
+          key={profissionalSelecionadoId ?? 'padrao'}
+          profissionalId={profissionalSelecionadoId}
+        />
+      </Card>
+
       <Card className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borda pb-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-borda pb-3">
           <div>
-            <h2 className="text-base font-semibold text-tinta">
-              Calendário de disponibilidade e bloqueios
-            </h2>
+            <h2 className="text-base font-semibold text-tinta">Bloqueios</h2>
             <p className="text-xs text-tinta-suave">
-              Visualize os dias abertos e bloqueados. Clique em um dia para inspecionar ou preencher
-              um bloqueio.
+              {ancoraSelecao
+                ? `Início em ${formatarDataCurtaDDMMYYYY(ancoraSelecao)}: clique em outra data para fechar o intervalo ou ajuste os horários abaixo.`
+                : 'Clique em um dia para inspecionar ou selecione início e fim no calendário.'}
             </p>
           </div>
+          {ancoraSelecao && (
+            <Button
+              type="button"
+              variante="fantasma"
+              tamanho="sm"
+              onClick={() => setAncoraSelecao(null)}
+            >
+              Cancelar seleção
+            </Button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_260px]">
@@ -490,10 +538,18 @@ export default function DisponibilidadePage() {
               onMudarMesReferencia={setMesCalendario}
               onSelecionarDia={selecionarDiaCalendario}
               diaSelecionado={diaSelecionado}
+              intervaloInicio={intervaloInicioData}
+              intervaloFim={intervaloFimData}
               carregando={
                 regrasEstado.status === 'carregando' || bloqueiosEstado.status === 'carregando'
               }
+              onIrParaHoje={() => {
+                setAncoraSelecao(null);
+                selecionarDiaCalendario(hoje);
+              }}
+              desabilitarDia={(dia) => dia.data < hoje}
               descreverDia={(dia) => {
+                if (dia.data < hoje) return 'data passada';
                 const regra = regrasPorDiaSemana.get(obterDiaSemana(dia.data));
                 const temBloqueio = bloqueios.some((b) =>
                   bloquearSobrepoeDiaBRT(b.inicio, b.fim, dia.data),
@@ -504,47 +560,43 @@ export default function DisponibilidadePage() {
                   : 'fechado';
               }}
               renderConteudoDia={(dia) => {
+                if (dia.data < hoje) return null;
                 const regra = regrasPorDiaSemana.get(obterDiaSemana(dia.data));
                 const temBloqueio = bloqueios.some((b) =>
                   bloquearSobrepoeDiaBRT(b.inicio, b.fim, dia.data),
                 );
                 return (
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span
-                      aria-hidden="true"
-                      className={`h-2 w-2 shrink-0 rounded-full ${
-                        temBloqueio
-                          ? 'bg-[var(--status-warning-ink)]'
-                          : regra
-                            ? 'bg-[var(--status-success-ink)]'
-                            : 'bg-tinta-suave/40'
-                      }`}
-                    />
-                    <span className="hidden truncate font-mono text-[10px] text-tinta-suave tabular-nums sm:inline">
-                      {temBloqueio ? 'Bloq.' : regra ? regra.horario_inicio.slice(0, 5) : 'Fech.'}
-                    </span>
-                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      temBloqueio
+                        ? 'bg-[var(--status-warning-ink)]'
+                        : regra
+                          ? 'bg-[var(--status-success-ink)]'
+                          : 'bg-tinta-suave/30'
+                    }`}
+                  />
                 );
               }}
             />
 
-            <div className="flex flex-wrap items-center gap-4 border-t border-borda/80 pt-3 text-xs text-tinta-suave">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-tinta-suave">
               <span className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
-                  className="h-2 w-2 rounded-full bg-[var(--status-success-ink)]"
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--status-success-ink)]"
                 />
                 <span>Aberto pelo expediente</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
-                  className="h-2 w-2 rounded-full bg-[var(--status-warning-ink)]"
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--status-warning-ink)]"
                 />
                 <span>Com bloqueio</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-tinta-suave/40" />
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-tinta-suave/30" />
                 <span>Fechado</span>
               </span>
             </div>
@@ -610,66 +662,22 @@ export default function DisponibilidadePage() {
               variante="secundario"
               tamanho="sm"
               onClick={() => {
+                setAncoraSelecao(null);
                 setInicioBloqueio(`${diaSelecionado}T00:00`);
                 setFimBloqueio(`${diaSelecionado}T23:59`);
               }}
               className="mt-auto w-full"
             >
-              Preencher bloqueio dia inteiro
+              Preencher dia inteiro
             </Button>
           </aside>
         </div>
-      </Card>
-
-      <Card>
-        <h2 className="mb-3 border-b border-borda pb-3 text-base font-semibold text-tinta">
-          Dias de atendimento
-        </h2>
-
-        <div className="min-h-[346px]">
-          {regrasEstado.status === 'carregando' && (
-            <SkeletonLinhas
-              linhas={7}
-              alturaLinha="h-[41px]"
-              rotulo="Carregando expediente semanal…"
-            />
-          )}
-          {regrasEstado.status === 'erro' && <ErrorState mensagem={regrasEstado.mensagem} />}
-
-          {regrasEstado.status === 'sucesso' && (
-            <div className="flex flex-col">
-              {Array.from({ length: 7 }, (_, diaSemana) => (
-                <LinhaDia
-                  key={`${profissionalSelecionadoId ?? 'padrao'}-${diaSemana}`}
-                  diaSemana={diaSemana}
-                  regra={regrasEstado.dados.find((r) => r.dia_semana === diaSemana)}
-                  onSalvar={salvarRegra}
-                  onRemover={removerRegra}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      </Card>
-
-      <Card>
-        <h2 className="mb-3 border-b border-borda pb-3 text-base font-semibold text-tinta">
-          Antecedência mínima
-        </h2>
-        <SecaoAntecedenciaMinima
-          key={profissionalSelecionadoId ?? 'padrao'}
-          profissionalId={profissionalSelecionadoId}
-        />
-      </Card>
-
-      <Card className="flex flex-col gap-4">
-        <h2 className="border-b border-borda pb-3 text-base font-semibold text-tinta">Bloqueios</h2>
 
         {erroBloqueio && <ErrorState mensagem={erroBloqueio} />}
 
         <form
           onSubmit={criarBloqueio}
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+          className="grid grid-cols-1 gap-3 border-t border-borda pt-4 sm:grid-cols-2 lg:grid-cols-4"
         >
           <label className="flex flex-col gap-1 text-xs font-medium text-tinta-suave">
             Início
@@ -677,7 +685,10 @@ export default function DisponibilidadePage() {
               name="inicioBloqueio"
               type="datetime-local"
               value={inicioBloqueio}
-              onChange={(e) => setInicioBloqueio(e.target.value)}
+              onChange={(e) => {
+                setAncoraSelecao(null);
+                setInicioBloqueio(e.target.value);
+              }}
               className="campo-base w-full font-mono tabular-nums"
             />
           </label>
@@ -687,7 +698,10 @@ export default function DisponibilidadePage() {
               name="fimBloqueio"
               type="datetime-local"
               value={fimBloqueio}
-              onChange={(e) => setFimBloqueio(e.target.value)}
+              onChange={(e) => {
+                setAncoraSelecao(null);
+                setFimBloqueio(e.target.value);
+              }}
               className="campo-base w-full font-mono tabular-nums"
             />
           </label>
@@ -709,7 +723,8 @@ export default function DisponibilidadePage() {
           </div>
         </form>
 
-        <div className="min-h-[56px]">
+        <div className="min-h-[56px] border-t border-borda pt-3">
+          <h3 className="mb-2 text-xs font-semibold text-tinta-secundaria">Bloqueios futuros</h3>
           {bloqueiosEstado.status === 'carregando' && (
             <SkeletonLinhas linhas={1} alturaLinha="h-12" rotulo="Carregando bloqueios…" />
           )}

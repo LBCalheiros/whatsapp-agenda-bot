@@ -1,5 +1,5 @@
 import { pool } from '@/infra/database';
-import { inicioDoDiaBRT, fimDoDiaBRT } from '@/infra/data';
+import { inicioDoDiaBRT, fimDoDiaBRT, formatarDataYYYYMMDD, paraHorarioLocal } from '@/infra/data';
 
 export const DIAS_HISTORICO = 30;
 
@@ -195,5 +195,113 @@ export async function calcularReceita(filtros: { dataInicio?: Date; dataFim?: Da
       total: Number(r.total),
       quantidadeSemPreco: r.sem_preco,
     })),
+  };
+}
+
+const DIAS_SEMANA_ROTULO = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+export async function obterEstatisticasDashboard(agora: Date = new Date()) {
+  const inicioHistorico = inicioDoDiaBRT(new Date(agora.getTime() - 6 * 24 * 60 * 60 * 1000));
+  const fimFuturo = fimDoDiaBRT(new Date(agora.getTime() + 6 * 24 * 60 * 60 * 1000));
+  const inicio30Dias = inicioDoDiaBRT(new Date(agora.getTime() - 29 * 24 * 60 * 60 * 1000));
+
+  const [
+    { rows: porDiaRows },
+    { rows: resumo30Rows },
+    { rows: topServicoRows },
+    { rows: picoRows },
+  ] = await Promise.all([
+    pool.query<{
+      dia: string;
+      agendado: number;
+      confirmado: number;
+      completo: number;
+      cancelado: number;
+      nao_compareceu: number;
+    }>(
+      `SELECT
+           to_char(a.data_hora AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') AS dia,
+           COUNT(*) FILTER (WHERE a.status = 'agendado')::int AS agendado,
+           COUNT(*) FILTER (WHERE a.status = 'confirmado')::int AS confirmado,
+           COUNT(*) FILTER (WHERE a.status = 'completo')::int AS completo,
+           COUNT(*) FILTER (WHERE a.status = 'cancelado')::int AS cancelado,
+           COUNT(*) FILTER (WHERE a.status = 'nao_compareceu')::int AS nao_compareceu
+         FROM agendamentos a
+         WHERE a.data_hora BETWEEN $1 AND $2
+         GROUP BY 1
+         ORDER BY 1`,
+      [inicioHistorico, fimFuturo],
+    ),
+    pool.query<{ concluidos: number; faltas: number }>(
+      `SELECT
+           COUNT(*) FILTER (WHERE status = 'completo')::int AS concluidos,
+           COUNT(*) FILTER (WHERE status = 'nao_compareceu')::int AS faltas
+         FROM agendamentos
+         WHERE data_hora BETWEEN $1 AND $2`,
+      [inicio30Dias, fimDoDiaBRT(agora)],
+    ),
+    pool.query<{ nome: string; total: number }>(
+      `SELECT s.nome, COUNT(*)::int AS total
+         FROM agendamentos a
+         JOIN servicos s ON s.id = a.servico_id
+         WHERE a.data_hora >= $1 AND a.status != 'cancelado'
+         GROUP BY s.id, s.nome
+         ORDER BY total DESC, s.nome ASC
+         LIMIT 1`,
+      [inicio30Dias],
+    ),
+    pool.query<{ hora: number; total: number }>(
+      `SELECT
+           EXTRACT(HOUR FROM a.data_hora AT TIME ZONE 'America/Sao_Paulo')::int AS hora,
+           COUNT(*)::int AS total
+         FROM agendamentos a
+         WHERE a.data_hora >= $1 AND a.status != 'cancelado'
+         GROUP BY 1
+         ORDER BY total DESC, hora ASC
+         LIMIT 1`,
+      [inicio30Dias],
+    ),
+  ]);
+
+  const mapaDias = new Map(porDiaRows.map((r) => [r.dia, r]));
+
+  const criarSerie = (offsetInicial: number) =>
+    Array.from({ length: 7 }, (_, i) => {
+      const dataObj = new Date(agora.getTime() + (offsetInicial + i) * 24 * 60 * 60 * 1000);
+      const data = formatarDataYYYYMMDD(dataObj);
+      const diaSemana = paraHorarioLocal(dataObj).getUTCDay();
+      const row = mapaDias.get(data);
+      const agendado = row?.agendado ?? 0;
+      const confirmado = row?.confirmado ?? 0;
+      const completo = row?.completo ?? 0;
+      const cancelado = row?.cancelado ?? 0;
+      const naoCompareceu = row?.nao_compareceu ?? 0;
+
+      return {
+        data,
+        rotulo: DIAS_SEMANA_ROTULO[diaSemana],
+        ativos: agendado + confirmado,
+        confirmados: confirmado,
+        pendentes: agendado,
+        concluidos: completo,
+        faltasCancelados: cancelado + naoCompareceu,
+      };
+    });
+
+  const concluidos30 = resumo30Rows[0]?.concluidos ?? 0;
+  const faltas30 = resumo30Rows[0]?.faltas ?? 0;
+  const baseComparecimento = concluidos30 + faltas30;
+  const taxaComparecimento =
+    baseComparecimento > 0 ? Math.round((concluidos30 / baseComparecimento) * 100) : null;
+
+  return {
+    ultimos7Dias: criarSerie(-6),
+    proximos7Dias: criarSerie(0),
+    resumoPeriodo: {
+      taxaComparecimento,
+      servicoMaisProcurado: topServicoRows[0] ?? null,
+      horarioPico:
+        picoRows[0] !== undefined ? `${String(picoRows[0].hora).padStart(2, '0')}h` : null,
+    },
   };
 }
