@@ -27,7 +27,7 @@ function prefixosRelacionados(caminhoMutado: string): string[] {
   const base = caminhoSemQuery(caminhoMutado);
 
   if (base.startsWith('/api/agendamentos')) {
-    return ['/api/agendamentos', '/api/dashboard'];
+    return ['/api/agendamentos', '/api/dashboard', '/api/disponibilidade/horarios'];
   }
   if (base.startsWith('/api/atendimentos')) {
     return ['/api/atendimentos', '/api/dashboard'];

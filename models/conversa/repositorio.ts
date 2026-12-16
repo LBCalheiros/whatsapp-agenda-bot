@@ -57,7 +57,6 @@ export async function enviarListaBot(params: Parameters<typeof enviarMensagemLis
 export const TIMEOUT_MINUTOS = 10;
 export const DIAS_BUSCA_HORARIOS = 7;
 export const DIAS_MAXIMOS_AGENDAMENTO = 30;
-export const PASSO_HORARIOS_MINUTOS = 30; // slots de 30 em 30 minutos
 export const MAX_HORARIOS_EXIBIDOS = 7;
 export const MAX_BOTOES_WHATSAPP = 3;
 export const MAX_AGENDAMENTOS_LISTADOS = 3; // até 2 agendamentos + Voltar, ou 3 agendamentos sem Voltar (limite de 3 botões)

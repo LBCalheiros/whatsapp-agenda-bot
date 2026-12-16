@@ -1,0 +1,159 @@
+jest.mock('@/infra/autenticacaoMiddleware', () => ({
+  obterSessaoAtual: jest.fn(),
+}));
+
+import { pool } from '@/infra/database';
+import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import {
+  criarDataBRT,
+  formatarDataYYYYMMDD,
+  paraHorarioLocal,
+  paraInstanteReal,
+} from '@/infra/data';
+import { GET as getHorarios } from '@/app/api/disponibilidade/horarios/route';
+import { PUT as putRegra } from '@/app/api/disponibilidade/regras/route';
+
+const mockSessao = obterSessaoAtual as jest.Mock;
+
+function horarioBRT(diaBase: Date, hora: number, minuto: number): Date {
+  const local = paraHorarioLocal(diaBase);
+  local.setUTCHours(hora, minuto, 0, 0);
+  return paraInstanteReal(local);
+}
+
+describe('app/api/disponibilidade/horarios e regras sem intervalo (integração)', () => {
+  let profissionalId: number;
+  let servicoId: number;
+  let clienteId: number;
+
+  const sessaoGerente = { usuarioId: 1, role: 'gerente', profissionalId: null, versaoToken: 0 };
+
+  const diaFuturoStr = formatarDataYYYYMMDD(new Date(Date.now() + 9 * 24 * 60 * 60 * 1000));
+  const diaFuturo = criarDataBRT(diaFuturoStr);
+  const diaSemanaFuturo = paraHorarioLocal(diaFuturo).getUTCDay();
+
+  beforeAll(async () => {
+    profissionalId = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo, antecedencia_minima_horas)
+         VALUES ('Prof Horarios API Jest', true, 24) RETURNING id`,
+      )
+    ).rows[0].id;
+
+    servicoId = (
+      await pool.query(
+        `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+         VALUES ('Combo API Jest', 60, 120, true) RETURNING id`,
+      )
+    ).rows[0].id;
+
+    await pool.query(
+      `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+      [profissionalId, servicoId],
+    );
+
+    clienteId = (
+      await pool.query(
+        `INSERT INTO clientes (telefone, nome)
+         VALUES ('5511900000599', 'Cliente Horarios API Jest') RETURNING id`,
+      )
+    ).rows[0].id;
+  });
+
+  afterEach(async () => {
+    mockSessao.mockReset();
+    await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profissionalId]);
+    await pool.query(`DELETE FROM indisponibilidades WHERE profissional_id = $1`, [profissionalId]);
+    await pool.query(`DELETE FROM regras_disponibilidade WHERE profissional_id = $1`, [
+      profissionalId,
+    ]);
+  });
+
+  afterAll(async () => {
+    await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profissionalId]);
+    await pool.query(`DELETE FROM indisponibilidades WHERE profissional_id = $1`, [profissionalId]);
+    await pool.query(`DELETE FROM regras_disponibilidade WHERE profissional_id = $1`, [
+      profissionalId,
+    ]);
+    await pool.query(`DELETE FROM profissional_servicos WHERE profissional_id = $1`, [
+      profissionalId,
+    ]);
+    await pool.query(`DELETE FROM clientes WHERE id = $1`, [clienteId]);
+    await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoId]);
+    await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profissionalId]);
+    await pool.end();
+  });
+
+  it('exige autenticação e valida parâmetros obrigatórios', async () => {
+    mockSessao.mockResolvedValueOnce(null);
+    const semAuth = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=60&data=${diaFuturoStr}`,
+      ),
+    );
+    expect(semAuth.status).toBe(401);
+
+    mockSessao.mockResolvedValue(sessaoGerente);
+    const semData = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=60`,
+      ),
+    );
+    expect(semData.status).toBe(400);
+  });
+
+  it('salva regra sem intervaloMinutos e consulta datas e horários disponíveis para reagendamento', async () => {
+    mockSessao.mockResolvedValue(sessaoGerente);
+
+    const respRegra = await putRegra(
+      new Request('http://localhost/api/disponibilidade/regras', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profissionalId,
+          diaSemana: diaSemanaFuturo,
+          horarioInicio: '09:00',
+          horarioFim: '19:00',
+        }),
+      }),
+    );
+    expect(respRegra.status).toBe(200);
+    const regraSalva = await respRegra.json();
+    expect(regraSalva.horario_inicio).toContain('09:00');
+    expect(regraSalva.horario_fim).toContain('19:00');
+    expect(regraSalva).not.toHaveProperty('intervalo_minutos');
+
+    // Ocupa 10:00 com o próprio agendamento que será reagendado
+    const {
+      rows: [agendamento],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 60, 120) RETURNING id`,
+      [clienteId, profissionalId, servicoId, horarioBRT(diaFuturo, 10, 0)],
+    );
+
+    const respDatas = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=60&agendamentoIdIgnorado=${agendamento.id}&dataInicio=${diaFuturoStr}&dataFim=${diaFuturoStr}&ignorarAntecedencia=true`,
+      ),
+    );
+    expect(respDatas.status).toBe(200);
+    expect(await respDatas.json()).toEqual({ datasDisponiveis: [diaFuturoStr] });
+
+    const respHorarios = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=60&agendamentoIdIgnorado=${agendamento.id}&data=${diaFuturoStr}&ignorarAntecedencia=true`,
+      ),
+    );
+    expect(respHorarios.status).toBe(200);
+    const body = (await respHorarios.json()) as { data: string; horarios: string[] };
+    expect(body.data).toBe(diaFuturoStr);
+    expect(body.horarios).toHaveLength(10);
+    expect(body.horarios[0]).toBe(horarioBRT(diaFuturo, 9, 0).toISOString());
+    expect(body.horarios[1]).toBe(horarioBRT(diaFuturo, 10, 0).toISOString());
+    expect(body.horarios[body.horarios.length - 1]).toBe(
+      horarioBRT(diaFuturo, 18, 0).toISOString(),
+    );
+  });
+});

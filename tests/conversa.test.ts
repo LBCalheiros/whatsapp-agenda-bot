@@ -70,8 +70,8 @@ describe('models/conversa (integração)', () => {
 
     await pool.query(
       `INSERT INTO regras_disponibilidade
-       (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
-       SELECT $1, dia, '00:00', '23:59', 30
+       (profissional_id, dia_semana, horario_inicio, horario_fim)
+       SELECT $1, dia, '00:00', '23:59'
        FROM generate_series(0, 6) AS dia`,
       [profissionalId],
     );
@@ -293,16 +293,22 @@ describe('models/conversa (integração)', () => {
     expect(agendamentos).toEqual([{ status: 'agendado', servico_id: servicosIds[0] }]);
   });
 
-  it('confirma um slot listado em passo de 30 minutos mesmo com intervalo da regra diferente', async () => {
+  it('gera e confirma slots seguindo exclusivamente a duração configurada do serviço (45 min)', async () => {
+    const servico45Id = (
+      await pool.query(
+        `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+         VALUES ('000 Serviço 45min Jest', 45, 70, true) RETURNING id`,
+      )
+    ).rows[0].id as number;
     await pool.query(
-      `UPDATE regras_disponibilidade SET intervalo_minutos = 45 WHERE profissional_id = $1`,
-      [profissionalId],
+      `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+      [profissionalId, servico45Id],
     );
 
     try {
       await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
       await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
-      await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servico45Id}` });
       const dataMaisDistante = mockEnviarBotoes.mock.calls
         .at(-1)?.[0]
         .botoes.filter((botao: { id: string }) => botao.id.startsWith('data_'))
@@ -311,10 +317,13 @@ describe('models/conversa (integração)', () => {
       mockEnviarBotoes.mockClear();
       await processarMensagem(TELEFONE, { tipo: 'botao', id: dataMaisDistante });
 
-      const slotId = mockEnviarBotoes.mock.calls[0][0].botoes.find((botao: { id: string }) =>
+      const slots = mockEnviarBotoes.mock.calls[0][0].botoes.filter((botao: { id: string }) =>
         botao.id.startsWith('slot_'),
-      )?.id as string;
-      expect(slotId).toMatch(/^slot_/);
+      ) as { id: string; titulo: string }[];
+      expect(slots[0].titulo).toContain('00:00');
+      expect(slots[1].titulo).toContain('00:45');
+
+      const slotId = slots[1].id;
       mockEnviarBotoes.mockClear();
       await processarMensagem(TELEFONE, { tipo: 'botao', id: slotId });
       await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_agendamento' });
@@ -331,10 +340,9 @@ describe('models/conversa (integração)', () => {
       expect(rows).toHaveLength(1);
       expect(new Date(rows[0].data_hora).toISOString()).toBe(slotId.slice('slot_'.length));
     } finally {
-      await pool.query(
-        `UPDATE regras_disponibilidade SET intervalo_minutos = 30 WHERE profissional_id = $1`,
-        [profissionalId],
-      );
+      await pool.query(`DELETE FROM agendamentos WHERE servico_id = $1`, [servico45Id]);
+      await pool.query(`DELETE FROM profissional_servicos WHERE servico_id = $1`, [servico45Id]);
+      await pool.query(`DELETE FROM servicos WHERE id = $1`, [servico45Id]);
     }
   });
 
@@ -1410,7 +1418,7 @@ describe('models/conversa (integração)', () => {
     ]);
   });
 
-  it('exibe todos os horários de grade parcial e serviço longo (Combo) após agendamento no mesmo dia preservando paginação', async () => {
+  it('exibe todos os horários até o fim do expediente às 19h com serviço Combo preservando paginação', async () => {
     const profComboId = (
       await pool.query(
         `INSERT INTO profissionais (nome, ativo, antecedencia_minima_horas)
@@ -1420,7 +1428,7 @@ describe('models/conversa (integração)', () => {
     const servicoComboId = (
       await pool.query(
         `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
-         VALUES ('000 Combo Longo Audit Jest', 90, 120, true) RETURNING id`,
+         VALUES ('000 Combo Audit Jest', 60, 120, true) RETURNING id`,
       )
     ).rows[0].id as number;
 
@@ -1429,15 +1437,15 @@ describe('models/conversa (integração)', () => {
         `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
         [profComboId, servicoComboId],
       );
-      // Grade parcial com 10h00 a 16h30 em passos de 30min (suficiente para paginação com 90min)
+      // Expediente 09:00 às 19:00: com serviço de 60 min gera 09:00 até 18:00 (10 slots)
       await pool.query(
         `INSERT INTO regras_disponibilidade
-         (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
-         SELECT $1, dia, '10:00', '16:30', 30 FROM generate_series(0, 6) AS dia`,
+         (profissional_id, dia_semana, horario_inicio, horario_fim)
+         SELECT $1, dia, '09:00', '19:00' FROM generate_series(0, 6) AS dia`,
         [profComboId],
       );
 
-      // Cria um agendamento já existente no dia alvo (daqui a 8 dias -> 2a página de datas!) das 10:00 às 11:00 BRT
+      // Cria um agendamento já existente no dia alvo (daqui a 8 dias -> 2a página de datas!) das 09:00 às 10:00 BRT
       const dataAlvo = formatarDataYYYYMMDD(new Date(Date.now() + 8 * 24 * 3600_000));
       const {
         rows: [outroCliente],
@@ -1445,7 +1453,7 @@ describe('models/conversa (integração)', () => {
         OUTRO_TELEFONE,
       ]);
       const dataBaseMeioDia = criarDataBRT(dataAlvo);
-      const inicioOcupado = new Date(dataBaseMeioDia.getTime() - 2 * 3600_000); // 10:00 BRT
+      const inicioOcupado = new Date(dataBaseMeioDia.getTime() - 3 * 3600_000); // 09:00 BRT
       await pool.query(
         `INSERT INTO agendamentos
          (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
@@ -1463,9 +1471,8 @@ describe('models/conversa (integração)', () => {
       const botoesDatas = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
       expect(botoesDatas.some((b) => b.id === `data_${dataAlvo}`)).toBe(true);
 
-      // Seleciona a dataAlvo e confere a 1ª página de horários para o Combo (90 min)
-      // Ocupado 10:00-11:00 -> para duração 90min, 10:00 e 10:30 conflitam; primeiro livre é 11:00 BRT.
-      // Último válido para terminar até 16:30 com 90min é 15:00 BRT -> 11:00, 11:30, ..., 15:00 (9 slots).
+      // Seleciona a dataAlvo e confere a 1ª página de horários para o Combo (60 min)
+      // Ocupado 09:00-10:00 -> livres: 10:00..18:00 (9 slots -> 7 na pág 1 + 2 na pág 2)
       mockEnviarBotoes.mockClear();
       await processarMensagem(TELEFONE, { tipo: 'botao', id: `data_${dataAlvo}` });
       const pag1 = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
@@ -1474,7 +1481,8 @@ describe('models/conversa (integração)', () => {
       }[];
       const slotsPag1 = pag1.filter((b) => b.id.startsWith('slot_'));
       expect(slotsPag1).toHaveLength(MAX_HORARIOS_EXIBIDOS);
-      expect(slotsPag1[0].titulo).toContain('11:00');
+      expect(slotsPag1[0].titulo).toContain('10:00');
+      expect(slotsPag1[6].titulo).toContain('16:00');
       expect(pag1.some((b) => b.id === 'mais_horarios')).toBe(true);
 
       // Avança para a 2ª página de horários (deslocamento = 7, deslocamentoDatas = 7)
@@ -1486,8 +1494,8 @@ describe('models/conversa (integração)', () => {
       }[];
       const slotsPag2 = pag2.filter((b) => b.id.startsWith('slot_'));
       expect(slotsPag2.map((s) => s.titulo)).toEqual([
-        expect.stringContaining('14:30'),
-        expect.stringContaining('15:00'),
+        expect.stringContaining('17:00'),
+        expect.stringContaining('18:00'),
       ]);
       expect(pag2.some((b) => b.id === 'horarios_anteriores')).toBe(true);
 
@@ -1522,7 +1530,7 @@ describe('models/conversa (integração)', () => {
     }
   });
 
-  it('confirma remarcação em slot de 30 min com profissional de intervalo 45 min e encerra sem reabrir menu', async () => {
+  it('confirma remarcação em slot guiado pela duração do serviço (45 min) e encerra sem reabrir menu', async () => {
     const prof45Id = (
       await pool.query(
         `INSERT INTO profissionais (nome, ativo, antecedencia_minima_horas)
@@ -1532,7 +1540,7 @@ describe('models/conversa (integração)', () => {
     const servico45Id = (
       await pool.query(
         `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
-         VALUES ('000 Servico 45min Jest', 30, 60, true) RETURNING id`,
+         VALUES ('000 Servico 45min Jest', 45, 60, true) RETURNING id`,
       )
     ).rows[0].id as number;
 
@@ -1543,8 +1551,8 @@ describe('models/conversa (integração)', () => {
       );
       await pool.query(
         `INSERT INTO regras_disponibilidade
-         (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
-         SELECT $1, dia, '08:00', '18:00', 45 FROM generate_series(0, 6) AS dia`,
+         (profissional_id, dia_semana, horario_inicio, horario_fim)
+         SELECT $1, dia, '08:00', '18:00' FROM generate_series(0, 6) AS dia`,
         [prof45Id],
       );
 
@@ -1557,7 +1565,7 @@ describe('models/conversa (integração)', () => {
       } = await pool.query(
         `INSERT INTO agendamentos
          (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
-         VALUES ($1, $2, $3, $4, 'agendado', 30, 60) RETURNING id`,
+         VALUES ($1, $2, $3, $4, 'agendado', 45, 60) RETURNING id`,
         [cliente.id, prof45Id, servico45Id, dataAtual],
       );
 
@@ -1569,10 +1577,14 @@ describe('models/conversa (integração)', () => {
       const dataId = datas.find((b) => b.id.startsWith('remarcar_data_'))!.id;
       await processarMensagem(TELEFONE, { tipo: 'botao', id: dataId });
 
-      const slots = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
-      // slots[1] é 08:30 (não múltiplo de 45 min!), exigindo passoMinutos na confirmação
-      const slot30Min = slots[1].id;
-      await processarMensagem(TELEFONE, { tipo: 'botao', id: slot30Min });
+      const slots = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+        id: string;
+        titulo: string;
+      }[];
+      // slots[1] é 08:45 (passo igual à duração do serviço de 45 min)
+      expect(slots[1].titulo).toContain('08:45');
+      const slot45Min = slots[1].id;
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: slot45Min });
 
       mockEnviarTexto.mockClear();
       mockEnviarBotoes.mockClear();
@@ -2157,7 +2169,7 @@ describe('models/conversa (integração)', () => {
     const servicoComboId = (
       await pool.query(
         `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
-         VALUES ('000 Combo Especial Jest', 90, 150, true) RETURNING id`,
+         VALUES ('000 Combo Especial Jest', 60, 150, true) RETURNING id`,
       )
     ).rows[0].id as number;
 
@@ -2168,8 +2180,8 @@ describe('models/conversa (integração)', () => {
       );
       await pool.query(
         `INSERT INTO regras_disponibilidade
-         (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
-         SELECT $1, dia, '09:00', '16:30', 30 FROM generate_series(0, 6) AS dia`,
+         (profissional_id, dia_semana, horario_inicio, horario_fim)
+         SELECT $1, dia, '09:00', '19:00' FROM generate_series(0, 6) AS dia`,
         [profEspecialId],
       );
 
@@ -2201,9 +2213,9 @@ describe('models/conversa (integração)', () => {
       ]);
       await processarMensagem(TELEFONE, { tipo: 'botao', id: 'voltar_menu' });
 
-      // Para 90 min em 09:00-16:30 com bloqueio 11:30-12:30:
-      // Livres antes do bloqueio: 09:00, 09:30, 10:00 (10:30-12:00 colide com 11:30-12:30)
-      // Livres depois do bloqueio: 12:30, 13:00, 13:30, 14:00, 14:30, 15:00 (9 slots no total -> 2 páginas)
+      // Para 60 min em 09:00-19:00 com bloqueio 11:30-12:30:
+      // Livres antes do bloqueio: 09:00, 10:00 (11:00-12:00 e 12:00-13:00 colidem com 11:30-12:30)
+      // Livres depois do bloqueio: 13:00, 14:00, 15:00, 16:00, 17:00, 18:00 (8 slots no total -> 2 páginas)
       await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
       await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicoComboId}` });
       await processarMensagem(TELEFONE, { tipo: 'botao', id: `data_${dataAlvo}` });
@@ -2216,12 +2228,12 @@ describe('models/conversa (integração)', () => {
       expect(slotsPag1).toHaveLength(MAX_HORARIOS_EXIBIDOS);
       expect(slotsPag1.map((s) => s.titulo)).toEqual([
         expect.stringContaining('09:00'),
-        expect.stringContaining('09:30'),
         expect.stringContaining('10:00'),
-        expect.stringContaining('12:30'),
         expect.stringContaining('13:00'),
-        expect.stringContaining('13:30'),
         expect.stringContaining('14:00'),
+        expect.stringContaining('15:00'),
+        expect.stringContaining('16:00'),
+        expect.stringContaining('17:00'),
       ]);
       expect(pag1.some((b) => b.id === 'mais_horarios')).toBe(true);
 
@@ -2232,14 +2244,11 @@ describe('models/conversa (integração)', () => {
         titulo: string;
       }[];
       const slotsPag2 = pag2.filter((b) => b.id.startsWith('slot_'));
-      expect(slotsPag2.map((s) => s.titulo)).toEqual([
-        expect.stringContaining('14:30'),
-        expect.stringContaining('15:00'),
-      ]);
+      expect(slotsPag2.map((s) => s.titulo)).toEqual([expect.stringContaining('18:00')]);
       expect(pag2.some((b) => b.id === 'horarios_anteriores')).toBe(true);
 
-      // Confirma às 15:00 e depois testa paginação no fluxo de reagendamento
-      await processarMensagem(TELEFONE, { tipo: 'botao', id: slotsPag2[1].id });
+      // Confirma às 18:00 e depois testa paginação no fluxo de reagendamento
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: slotsPag2[0].id });
       await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_agendamento' });
 
       const {
@@ -2274,7 +2283,7 @@ describe('models/conversa (integração)', () => {
         id: string;
         titulo: string;
       }[];
-      expect(remarcarPag2.filter((b) => b.id.startsWith('remarcar_slot_'))).toHaveLength(2);
+      expect(remarcarPag2.filter((b) => b.id.startsWith('remarcar_slot_'))).toHaveLength(1);
       expect(remarcarPag2.some((b) => b.id === 'remarcar_horarios_anteriores')).toBe(true);
     } finally {
       await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profEspecialId]);

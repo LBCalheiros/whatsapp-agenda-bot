@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError, precarregarApi } from '@/lib/apiClient';
 import { useSessao } from '@/components/painel/SessaoProvider';
-import { formatarDataHoraBRT, paraInputDatetimeLocalBRT } from '@/lib/formatacao';
+import { formatarDataHoraBRT } from '@/lib/formatacao';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge, TomBadge } from '@/components/ui/Badge';
@@ -14,6 +14,7 @@ import { SkeletonLinhas } from '@/components/ui/Skeleton';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { formatarDataYYYYMMDD } from '@/infra/data';
 import { AgendamentoCriado, FormNovoAgendamento } from './FormNovoAgendamento';
+import { SecaoReagendar } from './SecaoReagendar';
 import { SecaoServico } from './SecaoServico';
 import { SecaoReceita } from './SecaoReceita';
 import {
@@ -69,10 +70,6 @@ const INTERVALO_LISTA_MS = 15000;
 
 const formatarDataHora = formatarDataHoraBRT;
 
-function paraInputDatetimeLocal(iso: string): string {
-  return paraInputDatetimeLocalBRT(new Date(iso));
-}
-
 function linkWhatsapp(telefone: string): string {
   return `https://wa.me/${telefone.replace(/\D/g, '')}`;
 }
@@ -94,7 +91,6 @@ function AgendaConteudo() {
   const [nomeRascunho, setNomeRascunho] = useState('');
   const [salvandoNome, setSalvandoNome] = useState(false);
   const [observacoesRascunho, setObservacoesRascunho] = useState('');
-  const [novaDataHora, setNovaDataHora] = useState('');
   const [erroAcao, setErroAcao] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [limpando, setLimpando] = useState(false);
@@ -185,7 +181,6 @@ function AgendaConteudo() {
     setCriando(false);
     setSelecionadoId(criado.id);
     setObservacoesRascunho(criado.observacoes ?? '');
-    setNovaDataHora(paraInputDatetimeLocal(criado.data_hora));
     setErroAcao(null);
     forcarAtualizacao();
   }
@@ -195,7 +190,6 @@ function AgendaConteudo() {
     setSelecionadoId(agendamento.id);
     setEditandoNome(false);
     setObservacoesRascunho(agendamento.observacoes ?? '');
-    setNovaDataHora(paraInputDatetimeLocal(agendamento.data_hora));
     setErroAcao(null);
   }
 
@@ -213,7 +207,6 @@ function AgendaConteudo() {
     setSelecionadoId(agendamento.id);
     setEditandoNome(false);
     setObservacoesRascunho(agendamento.observacoes ?? '');
-    setNovaDataHora(paraInputDatetimeLocal(agendamento.data_hora));
     setErroAcao(null);
   }
 
@@ -253,25 +246,6 @@ function AgendaConteudo() {
       await apiFetch(`/api/agendamentos/${selecionado.id}/observacoes`, {
         method: 'PATCH',
         body: JSON.stringify({ observacoes: observacoesRascunho.trim() || null }),
-      });
-      forcarAtualizacao();
-    } catch (error) {
-      setErroAcao(error instanceof ApiError ? error.message : 'Erro inesperado');
-    } finally {
-      setSalvando(false);
-    }
-  }
-
-  async function reagendar(evento: FormEvent) {
-    evento.preventDefault();
-    if (!selecionado || !novaDataHora) return;
-
-    setErroAcao(null);
-    setSalvando(true);
-    try {
-      await apiFetch(`/api/agendamentos/${selecionado.id}/reagendar`, {
-        method: 'PATCH',
-        body: JSON.stringify({ novaDataHora: `${novaDataHora}:00-03:00` }),
       });
       forcarAtualizacao();
     } catch (error) {
@@ -746,24 +720,11 @@ function AgendaConteudo() {
                 )}
 
                 {souGerente && (
-                  <div className="flex flex-col gap-2">
-                    <h3 className="text-sm font-semibold text-tinta">Reagendar</h3>
-                    <form onSubmit={reagendar} className="flex flex-wrap items-center gap-2">
-                      <input
-                        aria-label="Nova data e hora"
-                        type="datetime-local"
-                        value={novaDataHora}
-                        onChange={(e) => setNovaDataHora(e.target.value)}
-                        className="campo-base font-mono tabular-nums"
-                      />
-                      <Button type="submit" tamanho="sm" disabled={salvando || !novaDataHora}>
-                        {salvando ? 'Confirmando…' : 'Confirmar horário'}
-                      </Button>
-                    </form>
-                    <p className="text-xs text-tinta-suave">
-                      Reagendamento administrativo aceita qualquer horário sem conflito.
-                    </p>
-                  </div>
+                  <SecaoReagendar
+                    key={`${selecionado.id}-${selecionado.data_hora}-${selecionado.duracao_minutos}`}
+                    agendamento={selecionado}
+                    onReagendado={forcarAtualizacao}
+                  />
                 )}
 
                 <div className="flex flex-col gap-2">

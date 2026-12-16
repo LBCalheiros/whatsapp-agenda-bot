@@ -125,11 +125,9 @@ export async function criarAgendamento(input: {
   profissionalId: number;
   servicoId: number;
   dataHora: Date;
-  passoMinutos?: number;
   validarLimitesCliente?: boolean;
 }) {
-  const { clienteId, profissionalId, servicoId, dataHora, passoMinutos, validarLimitesCliente } =
-    input;
+  const { clienteId, profissionalId, servicoId, dataHora, validarLimitesCliente } = input;
 
   return comLockDeProfissional(profissionalId, async () => {
     if (validarLimitesCliente) {
@@ -172,13 +170,7 @@ export async function criarAgendamento(input: {
     const duracaoMinutos = servicos[0].duracao_minutos;
     const preco = servicos[0].preco;
 
-    await validarHorarioDisponivel(
-      profissionalId,
-      dataHora,
-      duracaoMinutos,
-      undefined,
-      passoMinutos,
-    );
+    await validarHorarioDisponivel(profissionalId, dataHora, duracaoMinutos);
     await validarConflitoDeHorarioCliente(clienteId, 0, dataHora, duracaoMinutos, true);
 
     try {
@@ -545,7 +537,7 @@ export async function marcarComoNaoCompareceu(agendamentoId: number): Promise<Ag
 export async function reagendarAgendamento(
   agendamentoId: number,
   novaDataHora: Date,
-  opcoes?: { passoMinutos?: number; validarLimitesCliente?: boolean },
+  opcoes?: { validarLimitesCliente?: boolean },
 ) {
   return comLockDeAgendamento(agendamentoId, async () => {
     const agendamento = await buscarPorId(agendamentoId);
@@ -589,7 +581,6 @@ export async function reagendarAgendamento(
       duracaoMinutos,
       agendamentoId,
       agendamento.profissional_id,
-      opcoes?.passoMinutos,
     );
 
     return comLockDeProfissional(profissionalId, async () => {
@@ -609,13 +600,7 @@ export async function reagendarAgendamento(
         );
       }
 
-      await validarHorarioDisponivel(
-        profissionalId,
-        novaDataHora,
-        duracaoMinutos,
-        agendamentoId,
-        opcoes?.passoMinutos,
-      );
+      await validarHorarioDisponivel(profissionalId, novaDataHora, duracaoMinutos, agendamentoId);
       await validarConflitoDeHorarioCliente(
         agendamento.cliente_id,
         agendamentoId,

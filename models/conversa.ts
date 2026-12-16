@@ -46,7 +46,6 @@ import {
   ehDuploClique,
   Entrada,
   EstadoConversa,
-  PASSO_HORARIOS_MINUTOS,
   enviarBotoesBot as enviarMensagemBotoes,
   enviarListaBot as enviarMensagemLista,
   enviarMenu,
@@ -448,10 +447,10 @@ async function listarServicosAtivos(): Promise<
   return rows.map((r) => ({ id: r.id, nome: r.nome, duracaoMinutos: r.duracao_minutos }));
 }
 
-// Horários livres pro serviço num dia, em passos de 30 min, agregando TODOS os
-// profissionais que atendem ele (não um profissional fixo) — o cliente escolhe o
-// horário, o sistema decide quem atende na hora de confirmar. Respeita expediente,
-// bloqueios, antecedência mínima e conflitos (consultarHorariosDisponiveis).
+// Horários livres pro serviço num dia, seguindo a duração do serviço configurado,
+// agregando TODOS os profissionais que atendem ele (não um profissional fixo):
+// o cliente escolhe o horário e o sistema decide quem atende na hora de confirmar.
+// Respeita expediente, bloqueios, antecedência mínima e conflitos.
 async function buscarHorariosDoDia(
   servicoId: number,
   duracaoMinutos: number,
@@ -463,7 +462,6 @@ async function buscarHorariosDoDia(
     criarDataBRT(data),
     duracaoMinutos,
     agendamentoIdIgnorado,
-    PASSO_HORARIOS_MINUTOS,
   );
 }
 
@@ -506,7 +504,6 @@ async function buscarDatasDisponiveis(
     inicio,
     ultimoDia,
     agendamentoIdIgnorado,
-    PASSO_HORARIOS_MINUTOS,
   );
 }
 
@@ -524,7 +521,6 @@ async function existeDataDisponivelNoPeriodo(
     inicioData,
     fimData,
     agendamentoIdIgnorado,
-    PASSO_HORARIOS_MINUTOS,
   );
   return datas.length > 0;
 }
@@ -1114,21 +1110,13 @@ async function processarConfirmacao(
     // decide AGORA (não na listagem) qual profissional específico atende -
     // reconfere do zero, porque o tempo passou entre o cliente ver a lista
     // e confirmar, e outro agendamento pode ter ocupado esse horário
-    const profissionalId = await obterProfissionalDisponivel(
-      servicoId,
-      dataHora,
-      duracaoMinutos,
-      undefined,
-      undefined,
-      PASSO_HORARIOS_MINUTOS,
-    );
+    const profissionalId = await obterProfissionalDisponivel(servicoId, dataHora, duracaoMinutos);
 
     const agendamento = await criarAgendamento({
       clienteId,
       profissionalId,
       servicoId,
       dataHora,
-      passoMinutos: PASSO_HORARIOS_MINUTOS,
       validarLimitesCliente: true,
     });
     agendamentoCriadoId = agendamento.id;
@@ -1917,7 +1905,6 @@ async function processarConfirmacaoRemarcacao(
   try {
     await buscarAgendamentoDoCliente(agendamentoId, clienteId, telefone);
     await reagendarAgendamento(agendamentoId, novaDataHora, {
-      passoMinutos: PASSO_HORARIOS_MINUTOS,
       validarLimitesCliente: true,
     });
   } catch (error) {

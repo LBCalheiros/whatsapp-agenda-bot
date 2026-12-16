@@ -91,8 +91,8 @@ describe('models/agendamento (integração)', () => {
     // expediente 24h todo dia, pra não depender de regras de disponibilidade
     await pool.query(
       `INSERT INTO regras_disponibilidade
-       (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
-       SELECT $1, dia, '00:00', '23:59', 30
+       (profissional_id, dia_semana, horario_inicio, horario_fim)
+       SELECT $1, dia, '00:00', '23:59'
        FROM generate_series(0, 6) AS dia`,
       [profissionalId],
     );

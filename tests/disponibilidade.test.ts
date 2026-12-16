@@ -6,6 +6,7 @@ import {
   paraInstanteReal,
 } from '@/infra/data';
 import {
+  consultarDatasDisponiveisParaProfissional,
   consultarDatasDisponiveisParaServico,
   consultarHorariosDisponiveis,
   consultarHorariosDisponiveisParaServico,
@@ -123,7 +124,6 @@ describe('models/disponibilidade (integração)', () => {
         diaSemana: 7,
         horarioInicio: '09:00',
         horarioFim: '12:00',
-        intervaloMinutos: 30,
       }),
     ).rejects.toMatchObject({ message: expect.stringContaining('Dia da semana inválido') });
 
@@ -133,40 +133,26 @@ describe('models/disponibilidade (integração)', () => {
         diaSemana: 1,
         horarioInicio: '12:00',
         horarioFim: '09:00',
-        intervaloMinutos: 30,
       }),
     ).rejects.toMatchObject({ message: expect.stringContaining('antes do horário final') });
-
-    await expect(
-      upsertRegraDisponibilidade({
-        profissionalId: prof1Id,
-        diaSemana: 1,
-        horarioInicio: '09:00',
-        horarioFim: '12:00',
-        intervaloMinutos: 0,
-      }),
-    ).rejects.toMatchObject({ message: expect.stringContaining('maior que zero') });
 
     await upsertRegraDisponibilidade({
       profissionalId: prof1Id,
       diaSemana: 1,
       horarioInicio: '09:00',
       horarioFim: '12:00',
-      intervaloMinutos: 30,
     });
     await upsertRegraDisponibilidade({
       profissionalId: prof1Id,
       diaSemana: 1,
       horarioInicio: '10:00',
       horarioFim: '14:00',
-      intervaloMinutos: 60,
     });
 
     const regras = await listarRegras(prof1Id);
     expect(regras).toHaveLength(1);
     expect(regras[0].horario_inicio).toContain('10:00');
     expect(regras[0].horario_fim).toContain('14:00');
-    expect(regras[0].intervalo_minutos).toBe(60);
 
     await removerRegraDisponibilidade(prof1Id, 1);
     expect(await listarRegras(prof1Id)).toHaveLength(0);
@@ -217,17 +203,29 @@ describe('models/disponibilidade (integração)', () => {
       profissionalId: prof1Id,
       diaSemana: diaSemanaFuturo,
       horarioInicio: '09:00',
-      horarioFim: '11:00',
-      intervaloMinutos: 30,
+      horarioFim: '19:00',
     });
 
-    // serviço de 60 min em 09:00–11:00 com passo de 30 min -> 09:00, 09:30, 10:00 (10:30 estouraria 11:00)
-    const horarios = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 60);
-    expect(horarios).toEqual([
+    // serviço de 60 min em 09:00-19:00 -> 09:00 até 18:00 (18:00 + 60 min = 19:00)
+    const horarios60 = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 60);
+    expect(horarios60).toEqual([
       horarioBRT(diaFuturo, 9, 0),
-      horarioBRT(diaFuturo, 9, 30),
       horarioBRT(diaFuturo, 10, 0),
+      horarioBRT(diaFuturo, 11, 0),
+      horarioBRT(diaFuturo, 12, 0),
+      horarioBRT(diaFuturo, 13, 0),
+      horarioBRT(diaFuturo, 14, 0),
+      horarioBRT(diaFuturo, 15, 0),
+      horarioBRT(diaFuturo, 16, 0),
+      horarioBRT(diaFuturo, 17, 0),
+      horarioBRT(diaFuturo, 18, 0),
     ]);
+
+    // serviço de 45 min em 09:00-19:00 -> último slot válido é 18:00 (termina 18:45; próximo 18:45 estouraria 19:00)
+    const horarios45 = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 45);
+    expect(horarios45[0]).toEqual(horarioBRT(diaFuturo, 9, 0));
+    expect(horarios45[1]).toEqual(horarioBRT(diaFuturo, 9, 45));
+    expect(horarios45[horarios45.length - 1]).toEqual(horarioBRT(diaFuturo, 18, 0));
   });
 
   it('filtra agendamentos ativos e bloqueios, libera cancelados/concluídos e suporta agendamentoIdIgnorado', async () => {
@@ -236,7 +234,6 @@ describe('models/disponibilidade (integração)', () => {
       diaSemana: diaSemanaFuturo,
       horarioInicio: '09:00',
       horarioFim: '12:00',
-      intervaloMinutos: 30,
     });
 
     // agendamento ativo de 60 min às 09:30 -> bloqueia 09:30 e 10:00 (para serviço de 30 min)
@@ -296,7 +293,6 @@ describe('models/disponibilidade (integração)', () => {
       diaSemana: diaHoje,
       horarioInicio: '00:00',
       horarioFim: '23:59',
-      intervaloMinutos: 60,
     });
 
     // qualquer horário de hoje tem menos de 24h de antecedência
@@ -310,21 +306,18 @@ describe('models/disponibilidade (integração)', () => {
       diaSemana: diaSemanaFuturo,
       horarioInicio: '09:00',
       horarioFim: '10:00',
-      intervaloMinutos: 30,
     });
     await upsertRegraDisponibilidade({
       profissionalId: prof2Id,
       diaSemana: diaSemanaFuturo,
       horarioInicio: '09:30',
       horarioFim: '10:30',
-      intervaloMinutos: 30,
     });
     await upsertRegraDisponibilidade({
       profissionalId: profInativoId,
       diaSemana: diaSemanaFuturo,
       horarioInicio: '14:00',
       horarioFim: '15:00',
-      intervaloMinutos: 30,
     });
 
     const combinados = await consultarHorariosDisponiveisParaServico(servicoId, diaFuturo, 30);
@@ -385,14 +378,12 @@ describe('models/disponibilidade (integração)', () => {
         diaSemana: dia,
         horarioInicio: '09:00',
         horarioFim: '12:00',
-        intervaloMinutos: 30,
       });
       await upsertRegraDisponibilidade({
         profissionalId: prof2Id,
         diaSemana: dia,
         horarioInicio: '09:00',
         horarioFim: '12:00',
-        intervaloMinutos: 30,
       });
     }
 
@@ -419,14 +410,12 @@ describe('models/disponibilidade (integração)', () => {
       diaSemana,
       horarioInicio: '09:00',
       horarioFim: '12:00',
-      intervaloMinutos: 30,
     });
     await upsertRegraDisponibilidade({
       profissionalId: prof2Id,
       diaSemana,
       horarioInicio: '09:00',
       horarioFim: '12:00',
-      intervaloMinutos: 30,
     });
 
     // prof1 recebe 1 agendamento às 09:00; às 10:00 ambos estão livres -> deve escolher prof2 (menor carga)
@@ -467,7 +456,6 @@ describe('models/disponibilidade (integração)', () => {
         diaSemana: dia,
         horarioInicio: '09:00',
         horarioFim: '11:00',
-        intervaloMinutos: 45,
       });
     }
 
@@ -486,16 +474,10 @@ describe('models/disponibilidade (integração)', () => {
       motivo: 'Bloqueio lote Jest 2',
     });
 
-    // Compara contra a consulta individual dia a dia para serviço de 90 min e passoMinutos = 30
+    // Compara contra a consulta individual dia a dia para serviço de 90 min
     const esperado: string[] = [];
     for (const d of diasJanela) {
-      const slots = await consultarHorariosDisponiveisParaServico(
-        servicoId,
-        criarDataBRT(d),
-        90,
-        undefined,
-        30,
-      );
+      const slots = await consultarHorariosDisponiveisParaServico(servicoId, criarDataBRT(d), 90);
       if (slots.length > 0) esperado.push(d);
     }
 
@@ -506,8 +488,6 @@ describe('models/disponibilidade (integração)', () => {
         90,
         diasJanela[0],
         diasJanela[diasJanela.length - 1],
-        undefined,
-        30,
       );
       expect(emLote).toEqual(esperado);
       expect(emLote).not.toContain(diasJanela[1]);
@@ -515,5 +495,56 @@ describe('models/disponibilidade (integração)', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('consultarDatasDisponiveisParaProfissional e ignorarAntecedencia suportam o calendário de reagendamento', async () => {
+    const baseMs = Date.now() + 2 * 24 * 60 * 60 * 1000;
+    const diasJanela = Array.from({ length: 5 }, (_, i) =>
+      formatarDataYYYYMMDD(new Date(baseMs + i * 24 * 60 * 60 * 1000)),
+    );
+
+    for (let dia = 0; dia <= 6; dia++) {
+      await upsertRegraDisponibilidade({
+        profissionalId: prof1Id,
+        diaSemana: dia,
+        horarioInicio: '09:00',
+        horarioFim: '12:00',
+      });
+    }
+
+    const diaBloqueado = criarDataBRT(diasJanela[2]);
+    await criarBloqueio({
+      profissionalId: prof1Id,
+      inicio: horarioBRT(diaBloqueado, 0, 0),
+      fim: horarioBRT(diaBloqueado, 23, 59),
+      motivo: 'Folga Jest',
+    });
+
+    const datas = await consultarDatasDisponiveisParaProfissional(
+      prof1Id,
+      60,
+      diasJanela[0],
+      diasJanela[diasJanela.length - 1],
+      undefined,
+      { ignorarAntecedencia: true },
+    );
+    expect(datas).toEqual([diasJanela[0], diasJanela[1], diasJanela[3], diasJanela[4]]);
+
+    // Com antecedência de 24h, ignorarAntecedencia ainda retorna horários futuros dentro do expediente
+    await pool.query(`UPDATE profissionais SET antecedencia_minima_horas = 24 WHERE id = $1`, [
+      prof1Id,
+    ]);
+    const horariosSemAntecedencia = await consultarHorariosDisponiveis(
+      prof1Id,
+      criarDataBRT(diasJanela[0]),
+      60,
+      undefined,
+      { ignorarAntecedencia: true },
+    );
+    expect(horariosSemAntecedencia).toEqual([
+      horarioBRT(criarDataBRT(diasJanela[0]), 9, 0),
+      horarioBRT(criarDataBRT(diasJanela[0]), 10, 0),
+      horarioBRT(criarDataBRT(diasJanela[0]), 11, 0),
+    ]);
   });
 });
