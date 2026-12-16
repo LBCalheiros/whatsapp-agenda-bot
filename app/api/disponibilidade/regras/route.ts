@@ -14,7 +14,6 @@ const schemaUpsertRegra = z.object({
   diaSemana: z.number().int().min(0).max(6),
   horarioInicio: z.string().regex(REGEX_HORA, 'Use o formato HH:mm (00:00 a 23:59)'),
   horarioFim: z.string().regex(REGEX_HORA, 'Use o formato HH:mm (00:00 a 23:59)'),
-  intervaloMinutos: z.number().int().positive().max(720),
   profissionalId: z.number().int().positive().max(MAX_INT4).optional(),
 });
 
@@ -58,7 +57,6 @@ export async function PUT(request: Request) {
       diaSemana: dados.diaSemana,
       horarioInicio: dados.horarioInicio,
       horarioFim: dados.horarioFim,
-      intervaloMinutos: dados.intervaloMinutos,
     });
 
     return Response.json(regra);
