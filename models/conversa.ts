@@ -7,9 +7,10 @@ import {
   formatarDataYYYYMMDD,
   paraHorarioLocal,
 } from '@/infra/data';
-import { variantesDoTelefone } from '@/infra/telefone';
-import { buscarOuCriarClientePorTelefone } from '@/models/cliente';
+import { mascararTelefone, variantesDoTelefone } from '@/infra/telefone';
+import { atualizarPreferenciaLembretes, buscarOuCriarClientePorTelefone } from '@/models/cliente';
 import {
+  consultarDatasDisponiveisParaServico,
   consultarHorariosDisponiveisParaServico,
   obterProfissionalDisponivel,
 } from '@/models/disponibilidade';
@@ -21,6 +22,7 @@ import {
   listarAgendamentos,
   buscarPorId,
   dentroDoPrazoDeAlteracaoDoCliente,
+  validarLimitesAntiSpamCliente,
 } from '@/models/agendamento';
 import {
   buscarAtendimentoAbertoPorTelefone,
@@ -37,9 +39,11 @@ import {
   BOTAO_ATENDENTE_E_VOLTAR,
   BOTAO_VOLTAR,
   buscarOuCriarConversa,
+  calcularHashEntrada,
   conversaExpirou,
   DIAS_BUSCA_HORARIOS,
   DIAS_MAXIMOS_AGENDAMENTO,
+  ehDuploClique,
   Entrada,
   EstadoConversa,
   PASSO_HORARIOS_MINUTOS,
@@ -52,6 +56,7 @@ import {
   MAX_HORARIOS_EXIBIDOS,
   MAX_BOTOES_WHATSAPP,
   obterConversaBotAtual,
+  registrarEntradaRecente,
   saudacaoInicial,
   truncarTituloBotao,
 } from '@/models/conversa/repositorio';
@@ -60,11 +65,64 @@ import {
 // o cliente mandar uma nova mensagem, que reabre o atendimento pelo menu
 const ESTADO_ENCERRADA = 'encerrada';
 
+const BOTOES_LIMITE_AGENDAMENTOS = [
+  { id: 'menu_ver_agendamentos', titulo: 'Ver agendamentos' },
+  { id: 'menu_atendente', titulo: 'Falar com atendente' },
+  ...BOTAO_VOLTAR,
+];
+
+const COMANDOS_OPTOUT_LEMBRETES = new Set([
+  'parar',
+  'cancelar lembretes',
+  'parar lembretes',
+  'nao quero lembretes',
+  'desativar lembretes',
+]);
+
+const COMANDOS_OPTIN_LEMBRETES = new Set(['ativar lembretes', 'reativar lembretes']);
+
+function normalizarComandoTexto(texto: string): string {
+  return texto
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function lerIdPositivoDoContexto(valor: unknown): number | null {
+  if (typeof valor === 'number') {
+    return Number.isSafeInteger(valor) && valor > 0 && valor <= MAX_INT4 ? valor : null;
+  }
+  if (typeof valor === 'string') return parseIdPositivo(valor);
+  return null;
+}
+
+const MAX_SERVICOS_EXIBIDOS = 7;
+
+function suportaListaServicosNoContexto(
+  contexto: Record<string, unknown> | null | undefined,
+): boolean {
+  return contexto?.suportaListaServicos === true;
+}
+
+function contextoMenuComFormatoServicos(
+  suportaListaServicos: boolean,
+  extra?: Record<string, unknown>,
+): Record<string, unknown> | null {
+  if (!suportaListaServicos) {
+    return extra ?? null;
+  }
+  return { ...(extra ?? {}), suportaListaServicos: true };
+}
+
 const ROTULOS_BOTOES_CONHECIDOS: Record<string, string> = {
   menu_agendar: 'Agendar horário',
   menu_ver_agendamentos: 'Ver agendamentos',
   menu_atendente: 'Falar com atendente',
   voltar_menu: 'Voltar',
+  mais_servicos: 'Mais serviços',
+  servicos_anteriores: 'Serviços anteriores',
   confirmar_agendamento: 'Confirmar',
   abortar_agendamento: 'Escolher outro',
   escolher_outra_data: 'Escolher outra data',
@@ -73,7 +131,7 @@ const ROTULOS_BOTOES_CONHECIDOS: Record<string, string> = {
   mais_horarios: 'Mais horários',
   horarios_anteriores: 'Horários anteriores',
   acao_cancelar: 'Cancelar',
-  acao_remarcar: 'Remarcar',
+  acao_remarcar: 'Reagendar',
   confirmar_cancelamento: 'Confirmar',
   manter_agendamento: 'Manter agendamento',
   confirmar_remarcacao: 'Confirmar',
@@ -91,11 +149,20 @@ function formatarEntradaCliente(entrada: Entrada): string {
   return ROTULOS_BOTOES_CONHECIDOS[entrada.id] ?? `[cliente tocou em um botão: ${entrada.id}]`;
 }
 
-export async function processarMensagem(telefone: string, entrada: Entrada) {
-  return comLockDeConversa(telefone, () => processarMensagemInterna(telefone, entrada));
+export async function processarMensagem(
+  telefone: string,
+  entrada: Entrada,
+  opcoes?: { nomePerfil?: string },
+) {
+  return comLockDeConversa(telefone, () => processarMensagemInterna(telefone, entrada, opcoes));
 }
 
-async function processarMensagemInterna(telefone: string, entrada: Entrada) {
+async function processarMensagemInterna(
+  telefone: string,
+  entrada: Entrada,
+  opcoes?: { nomePerfil?: string },
+) {
+  const cliente = await buscarOuCriarClientePorTelefone(telefone, opcoes?.nomePerfil);
   const atendimentoAberto = await buscarAtendimentoAbertoPorTelefone(telefone);
   if (atendimentoAberto) {
     // cliente em atendimento humano: tudo que ele manda vira mensagem no ticket,
@@ -104,7 +171,6 @@ async function processarMensagemInterna(telefone: string, entrada: Entrada) {
     return;
   }
 
-  const cliente = await buscarOuCriarClientePorTelefone(telefone);
   const ehGatilhoLembrete = entrada.tipo === 'botao' && entrada.id.startsWith('lembrete_');
   const contextoConversa = ehGatilhoLembrete ? null : await buscarOuCriarConversa(telefone);
   const conversaEncerrada = contextoConversa?.conversa.estado === ESTADO_ENCERRADA;
@@ -118,19 +184,57 @@ async function processarMensagemInterna(telefone: string, entrada: Entrada) {
     return;
   }
 
+  const hashEntrada =
+    contextoConversa && !conversaEncerrada
+      ? calcularHashEntrada(entrada, contextoConversa.conversa)
+      : null;
+
+  if (hashEntrada && ehDuploClique(hashEntrada, contextoConversa!.conversa)) {
+    return;
+  }
+
   const conversaBot = await buscarOuCriarConversaBot(cliente.id);
   await registrarMensagem(conversaBot.id, 'cliente', formatarEntradaCliente(entrada));
 
   await executarComConversaBot(conversaBot.id, () =>
-    processarFluxoBot(telefone, entrada, contextoConversa),
+    processarFluxoBot(telefone, entrada, contextoConversa, cliente.id),
   );
+
+  if (hashEntrada) {
+    await registrarEntradaRecente(telefone, hashEntrada);
+  }
 }
 
 async function processarFluxoBot(
   telefone: string,
   entrada: Entrada,
   contextoConversa: { conversa: EstadoConversa; novaConversa: boolean } | null,
+  clienteId: number,
 ) {
+  if (entrada.tipo === 'texto') {
+    const comando = normalizarComandoTexto(entrada.valor);
+    if (COMANDOS_OPTOUT_LEMBRETES.has(comando)) {
+      await atualizarPreferenciaLembretes(telefone, false);
+      await atualizarEstado(telefone, ESTADO_ENCERRADA);
+      await enviarMensagemTexto(
+        telefone,
+        'Lembretes automáticos desativados. Você não receberá mais lembretes de agendamentos. Se quiser reativar depois, digite "ativar lembretes".',
+      );
+      await encerrarConversaBotAtual();
+      return;
+    }
+    if (COMANDOS_OPTIN_LEMBRETES.has(comando)) {
+      await atualizarPreferenciaLembretes(telefone, true);
+      await atualizarEstado(telefone, ESTADO_ENCERRADA);
+      await enviarMensagemTexto(
+        telefone,
+        'Lembretes automáticos reativados! Você voltará a receber lembretes dos seus próximos agendamentos.',
+      );
+      await encerrarConversaBotAtual();
+      return;
+    }
+  }
+
   if (entrada.tipo === 'botao' && entrada.id.startsWith('lembrete_confirmar_')) {
     await processarGatilhoLembrete(
       telefone,
@@ -173,27 +277,44 @@ async function processarFluxoBot(
 
   const cliqueVoltar = entrada.tipo === 'botao' && entrada.id === 'voltar_menu';
   const expirou = conversaExpirou(conversa);
-  const precisaResetar = novaConversa || cliqueVoltar || expirou;
+  const suportaListaServicos = suportaListaServicosNoContexto(conversa.contexto);
 
-  if (precisaResetar) {
-    await atualizarEstado(telefone, 'menu');
-    const saudacao = novaConversa || expirou ? await saudacaoInicial() : '';
-    await enviarMenu(telefone, saudacao);
+  if (novaConversa || expirou) {
+    await atualizarEstado(telefone, 'menu', { suportaListaServicos: true });
+    await enviarMenu(telefone, await saudacaoInicial());
+    return;
+  }
+
+  if (cliqueVoltar) {
+    const voltarParaAgendamentos =
+      conversa.estado === 'fluxo_agendamento_acao' ||
+      conversa.estado === 'fluxo_remarcar_escolhendo_data' ||
+      conversa.estado === 'fluxo_remarcar_escolhendo_horario' ||
+      (conversa.estado === 'menu' &&
+        lerIdPositivoDoContexto(conversa.contexto?.agendamentoId) !== null);
+
+    if (voltarParaAgendamentos) {
+      await iniciarFluxoVerAgendamentos(telefone, suportaListaServicos);
+      return;
+    }
+
+    await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
+    await enviarMenu(telefone);
     return;
   }
 
   switch (conversa.estado) {
     case ESTADO_ENCERRADA:
-      await atualizarEstado(telefone, 'menu');
+      await atualizarEstado(telefone, 'menu', { suportaListaServicos: true });
       await enviarMenu(telefone, await saudacaoInicial());
       break;
 
     case 'menu':
-      await processarMenu(telefone, entrada, conversa.contexto);
+      await processarMenu(telefone, entrada, conversa.contexto, clienteId);
       break;
 
     case 'fluxo_agendamento_escolhendo_servico':
-      await processarEscolhaServico(telefone, entrada);
+      await processarEscolhaServico(telefone, entrada, conversa.contexto);
       break;
 
     case 'fluxo_agendamento_escolhendo_data':
@@ -205,19 +326,19 @@ async function processarFluxoBot(
       break;
 
     case 'fluxo_agendamento_confirmando':
-      await processarConfirmacao(telefone, entrada, conversa.contexto);
+      await processarConfirmacao(telefone, entrada, conversa.contexto, clienteId);
       break;
 
     case 'fluxo_ver_agendamentos':
-      await processarEscolhaAgendamento(telefone, entrada, conversa.contexto);
+      await processarEscolhaAgendamento(telefone, entrada, conversa.contexto, clienteId);
       break;
 
     case 'fluxo_agendamento_acao':
-      await processarAcaoAgendamento(telefone, entrada, conversa.contexto);
+      await processarAcaoAgendamento(telefone, entrada, conversa.contexto, clienteId);
       break;
 
     case 'fluxo_cancelamento_confirmando':
-      await processarConfirmacaoCancelamento(telefone, entrada, conversa.contexto);
+      await processarConfirmacaoCancelamento(telefone, entrada, conversa.contexto, clienteId);
       break;
 
     case 'fluxo_remarcar_escolhendo_horario':
@@ -229,7 +350,7 @@ async function processarFluxoBot(
       break;
 
     case 'fluxo_remarcar_confirmando':
-      await processarConfirmacaoRemarcacao(telefone, entrada, conversa.contexto);
+      await processarConfirmacaoRemarcacao(telefone, entrada, conversa.contexto, clienteId);
       break;
 
     // 'aguardando_atendente' não tem case aqui de propósito: enquanto existe um
@@ -238,7 +359,7 @@ async function processarFluxoBot(
     // do atendimento, por algum motivo), o default abaixo reseta pro menu.
 
     default:
-      await atualizarEstado(telefone, 'menu');
+      await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
       await enviarMenu(telefone);
   }
 }
@@ -279,21 +400,22 @@ async function processarMenu(
   telefone: string,
   entrada: Entrada,
   contexto: Record<string, unknown> | null,
+  clienteId: number,
 ) {
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
   if (entrada.tipo === 'botao') {
     switch (entrada.id) {
       case 'menu_agendar':
-        await iniciarFluxoAgendamento(telefone);
+        await iniciarFluxoAgendamento(telefone, clienteId, suportaListaServicos);
         return;
       case 'menu_ver_agendamentos':
-        await iniciarFluxoVerAgendamentos(telefone);
+        await iniciarFluxoVerAgendamentos(telefone, suportaListaServicos);
         return;
       case 'menu_atendente': {
-        const cliente = await buscarOuCriarClientePorTelefone(telefone);
         const agendamentoId =
-          (await obterAgendamentoDoContexto(cliente.id, contexto)) ??
-          (await buscarProximoAgendamentoFuturoDoCliente(cliente.id));
-        await iniciarAtendimento(cliente.id, agendamentoId);
+          (await obterAgendamentoDoContexto(clienteId, contexto)) ??
+          (await buscarProximoAgendamentoFuturoDoCliente(clienteId));
+        await iniciarAtendimento(clienteId, agendamentoId);
         await atualizarEstado(telefone, 'aguardando_atendente');
         try {
           await enviarMensagemTexto(
@@ -302,7 +424,7 @@ async function processarMenu(
           );
         } catch (error) {
           logger.error(
-            { error, telefone },
+            { error, telefone: mascararTelefone(telefone) },
             'Falha ao enviar confirmação de atendimento ao cliente',
           );
         }
@@ -312,7 +434,7 @@ async function processarMenu(
   }
 
   // reseta o estado pra limpar um agendamento que tenha ficado no contexto do menu
-  await atualizarEstado(telefone, 'menu');
+  await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
   await enviarMensagemTexto(telefone, 'Por favor, escolha uma das opções abaixo:');
   await enviarMenu(telefone);
 }
@@ -378,17 +500,33 @@ async function buscarDatasDisponiveis(
   if (inicio > limiteAgendamento) return [];
   const fimDaPagina = somarDias(inicio, DIAS_BUSCA_HORARIOS - 1);
   const ultimoDia = fimDaPagina < limiteAgendamento ? fimDaPagina : limiteAgendamento;
-  const datas: string[] = [];
-  for (let dia = inicio; dia <= ultimoDia; dia = somarDias(dia, 1)) {
-    const horarios = await buscarHorariosDoDia(
-      servicoId,
-      duracaoMinutos,
-      dia,
-      agendamentoIdIgnorado,
-    );
-    if (horarios.length > 0) datas.push(dia);
-  }
-  return datas;
+  return consultarDatasDisponiveisParaServico(
+    servicoId,
+    duracaoMinutos,
+    inicio,
+    ultimoDia,
+    agendamentoIdIgnorado,
+    PASSO_HORARIOS_MINUTOS,
+  );
+}
+
+async function existeDataDisponivelNoPeriodo(
+  servicoId: number,
+  duracaoMinutos: number,
+  inicioData: string,
+  fimData: string,
+  agendamentoIdIgnorado?: number,
+): Promise<boolean> {
+  if (inicioData > fimData) return false;
+  const datas = await consultarDatasDisponiveisParaServico(
+    servicoId,
+    duracaoMinutos,
+    inicioData,
+    fimData,
+    agendamentoIdIgnorado,
+    PASSO_HORARIOS_MINUTOS,
+  );
+  return datas.length > 0;
 }
 
 async function montarOpcoesHorarios(
@@ -399,12 +537,17 @@ async function montarOpcoesHorarios(
   deslocamento = 0,
 ): Promise<OpcoesHorarios> {
   const todos = await buscarHorariosDoDia(servicoId, duracaoMinutos, data, agendamentoIdIgnorado);
-  const horarios = todos.slice(deslocamento, deslocamento + MAX_HORARIOS_EXIBIDOS);
+  let deslocamentoEfetivo = Math.max(0, deslocamento);
+  if (todos.length > 0 && deslocamentoEfetivo >= todos.length) {
+    deslocamentoEfetivo =
+      Math.floor((todos.length - 1) / MAX_HORARIOS_EXIBIDOS) * MAX_HORARIOS_EXIBIDOS;
+  }
+  const horarios = todos.slice(deslocamentoEfetivo, deslocamentoEfetivo + MAX_HORARIOS_EXIBIDOS);
   return {
     data,
     horarios,
-    temMaisHorarios: deslocamento + horarios.length < todos.length,
-    deslocamento,
+    temMaisHorarios: deslocamentoEfetivo + horarios.length < todos.length,
+    deslocamento: deslocamentoEfetivo,
   };
 }
 
@@ -414,12 +557,67 @@ function formatarDiaMes(data: string): string {
 }
 
 function formatarDataLista(data: string): string {
-  const diasSemana = ['dom', 'seg', 'ter', 'quar', 'qui', 'sex', 'sab'];
+  const diasSemana = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
   const diaSemana = diasSemana[criarDataBRT(data).getUTCDay()];
   return truncarTituloBotao(`${formatarDiaMes(data)} (${diaSemana})`);
 }
 
-async function iniciarFluxoAgendamento(telefone: string) {
+async function exibirServicosEmLista(
+  telefone: string,
+  servicos: { id: number; nome: string; duracaoMinutos: number }[],
+  deslocamentoServicos = 0,
+) {
+  const deslocamentoSeguro =
+    deslocamentoServicos >= servicos.length ? 0 : Math.max(0, deslocamentoServicos);
+  const pagina = servicos.slice(deslocamentoSeguro, deslocamentoSeguro + MAX_SERVICOS_EXIBIDOS);
+  const podeVoltar = deslocamentoSeguro > 0;
+  const podeAvancar = deslocamentoSeguro + MAX_SERVICOS_EXIBIDOS < servicos.length;
+
+  await enviarMensagemLista({
+    telefone,
+    corpo: 'Qual serviço você quer agendar?',
+    tituloBotao: 'Ver serviços',
+    secoes: [
+      {
+        titulo: 'Serviços disponíveis',
+        linhas: [
+          ...pagina.map((s) => ({
+            id: `servico_${s.id}`,
+            titulo: truncarTituloBotao(s.nome),
+          })),
+          ...(podeVoltar ? [{ id: 'servicos_anteriores', titulo: 'Serviços anteriores' }] : []),
+          ...(podeAvancar ? [{ id: 'mais_servicos', titulo: 'Mais serviços' }] : []),
+          { id: 'voltar_menu', titulo: 'Voltar' },
+        ],
+      },
+    ],
+  });
+  await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_servico', {
+    suportaListaServicos: true,
+    deslocamentoServicos: deslocamentoSeguro,
+  });
+}
+
+async function iniciarFluxoAgendamento(
+  telefone: string,
+  clienteId: number,
+  suportaListaServicos = false,
+) {
+  try {
+    await validarLimitesAntiSpamCliente(clienteId, 'criar');
+  } catch (error) {
+    if (error instanceof AppError && error.statusCode === 429) {
+      await enviarMensagemBotoes({
+        telefone,
+        corpo: error.message,
+        botoes: BOTOES_LIMITE_AGENDAMENTOS,
+      });
+      await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
+      return;
+    }
+    throw error;
+  }
+
   const servicos = await listarServicosAtivos();
 
   if (servicos.length === 0) {
@@ -428,18 +626,27 @@ async function iniciarFluxoAgendamento(telefone: string) {
       corpo: 'No momento não há serviços configurados.',
       botoes: BOTAO_ATENDENTE_E_VOLTAR,
     });
-    await atualizarEstado(telefone, 'menu');
+    await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
     return;
   }
 
   if (servicos.length === 1) {
-    await exibirHorariosDisponiveis(telefone, servicos[0].id, servicos[0].duracaoMinutos);
+    await exibirHorariosDisponiveis(
+      telefone,
+      servicos[0].id,
+      servicos[0].duracaoMinutos,
+      0,
+      suportaListaServicos,
+    );
     return;
   }
 
-  // mais de um serviço: cliente escolhe primeiro. Limite de 3 botões por
-  // mensagem do WhatsApp — com mais de 3 serviços ativos, só os 3 primeiros
-  // (por nome) aparecem aqui; não existe paginação ainda.
+  if (servicos.length > MAX_BOTOES_WHATSAPP && suportaListaServicos) {
+    await exibirServicosEmLista(telefone, servicos, 0);
+    return;
+  }
+
+  // Até 3 serviços ativos (ou conversa legada iniciada antes da mudança): usa botões.
   await enviarMensagemBotoes({
     telefone,
     corpo: 'Qual serviço você quer agendar?',
@@ -448,14 +655,57 @@ async function iniciarFluxoAgendamento(telefone: string) {
       titulo: truncarTituloBotao(s.nome),
     })),
   });
-  await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_servico');
+  await atualizarEstado(
+    telefone,
+    'fluxo_agendamento_escolhendo_servico',
+    contextoMenuComFormatoServicos(suportaListaServicos),
+  );
 }
 
-async function processarEscolhaServico(telefone: string, entrada: Entrada) {
+async function processarEscolhaServico(
+  telefone: string,
+  entrada: Entrada,
+  contexto: Record<string, unknown> | null,
+) {
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+  const usandoLista = typeof contexto?.deslocamentoServicos === 'number';
+
+  if (suportaListaServicos && entrada.tipo === 'botao' && entrada.id === 'mais_servicos') {
+    const servicos = await listarServicosAtivos();
+    if (servicos.length === 0) {
+      await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
+      await enviarMenu(telefone);
+      return;
+    }
+    await exibirServicosEmLista(
+      telefone,
+      servicos,
+      Number(contexto?.deslocamentoServicos ?? 0) + MAX_SERVICOS_EXIBIDOS,
+    );
+    return;
+  }
+
+  if (suportaListaServicos && entrada.tipo === 'botao' && entrada.id === 'servicos_anteriores') {
+    const servicos = await listarServicosAtivos();
+    if (servicos.length === 0) {
+      await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
+      await enviarMenu(telefone);
+      return;
+    }
+    await exibirServicosEmLista(
+      telefone,
+      servicos,
+      Math.max(0, Number(contexto?.deslocamentoServicos ?? 0) - MAX_SERVICOS_EXIBIDOS),
+    );
+    return;
+  }
+
   if (entrada.tipo !== 'botao' || !entrada.id.startsWith('servico_')) {
     await enviarMensagemTexto(
       telefone,
-      'Por favor, escolha um dos serviços enviados, ou toque em Voltar.',
+      usandoLista
+        ? 'Por favor, toque em "Ver serviços" e escolha um dos serviços enviados.'
+        : 'Por favor, escolha um dos serviços enviados acima.',
     );
     return;
   }
@@ -463,7 +713,7 @@ async function processarEscolhaServico(telefone: string, entrada: Entrada) {
   const servicoId = parseIdPositivo(entrada.id.slice('servico_'.length));
   if (servicoId === null) {
     await enviarMensagemTexto(telefone, 'Esse serviço não está mais disponível.');
-    await atualizarEstado(telefone, 'menu');
+    await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
     await enviarMenu(telefone);
     return;
   }
@@ -475,12 +725,18 @@ async function processarEscolhaServico(telefone: string, entrada: Entrada) {
 
   if (rows.length === 0) {
     await enviarMensagemTexto(telefone, 'Esse serviço não está mais disponível.');
-    await atualizarEstado(telefone, 'menu');
+    await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
     await enviarMenu(telefone);
     return;
   }
 
-  await exibirHorariosDisponiveis(telefone, servicoId, rows[0].duracao_minutos);
+  await exibirHorariosDisponiveis(
+    telefone,
+    servicoId,
+    rows[0].duracao_minutos,
+    0,
+    suportaListaServicos,
+  );
 }
 
 async function exibirHorariosDisponiveis(
@@ -488,17 +744,42 @@ async function exibirHorariosDisponiveis(
   servicoId: number,
   duracaoMinutos: number,
   deslocamentoDatas = 0,
+  suportaListaServicos = false,
 ) {
   const dataInicial = somarDias(formatarDataYYYYMMDD(new Date()), deslocamentoDatas);
   const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, dataInicial);
   const podeVoltar = deslocamentoDatas > 0;
   const podeAvancar = deslocamentoDatas + DIAS_BUSCA_HORARIOS < DIAS_MAXIMOS_AGENDAMENTO;
+
+  if (datas.length === 0 && deslocamentoDatas === 0) {
+    const hoje = formatarDataYYYYMMDD(new Date());
+    const proximoInicio = somarDias(hoje, DIAS_BUSCA_HORARIOS);
+    const limite = somarDias(hoje, DIAS_MAXIMOS_AGENDAMENTO - 1);
+    const temMaisAdiante =
+      podeAvancar &&
+      (await existeDataDisponivelNoPeriodo(servicoId, duracaoMinutos, proximoInicio, limite));
+
+    if (!temMaisAdiante) {
+      await enviarMensagemBotoes({
+        telefone,
+        corpo: `Não há horários disponíveis nos próximos ${DIAS_MAXIMOS_AGENDAMENTO} dias no momento.`,
+        botoes: BOTAO_ATENDENTE_E_VOLTAR,
+      });
+      await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
+      return;
+    }
+  }
+
+  const corpo =
+    datas.length > 0
+      ? 'Escolha uma data disponível:'
+      : podeAvancar
+        ? `Não há horários disponíveis nesta semana. Avance para consultar os próximos ${DIAS_BUSCA_HORARIOS} dias:`
+        : 'Não há horários disponíveis nesta semana. Volte para consultar a semana anterior:';
+
   await enviarMensagemLista({
     telefone,
-    corpo:
-      datas.length > 0
-        ? 'Escolha uma data disponível:'
-        : `Não há horários disponíveis nesta semana. Avance para consultar os próximos ${DIAS_BUSCA_HORARIOS} dias:`,
+    corpo,
     tituloBotao: 'Ver datas',
     secoes: [
       {
@@ -507,15 +788,32 @@ async function exibirHorariosDisponiveis(
           ...datas.map((data) => ({ id: `data_${data}`, titulo: formatarDataLista(data) })),
           ...(podeVoltar ? [{ id: 'pagina_anterior_datas', titulo: 'Anterior' }] : []),
           ...(podeAvancar ? [{ id: 'proxima_pagina_datas', titulo: 'Próximo' }] : []),
+          { id: 'voltar_menu', titulo: 'Voltar' },
         ],
       },
     ],
   });
-  await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_data', {
-    servicoId,
-    duracaoMinutos,
-    deslocamentoDatas,
-  });
+  await atualizarEstado(
+    telefone,
+    'fluxo_agendamento_escolhendo_data',
+    contextoMenuComFormatoServicos(suportaListaServicos, {
+      servicoId,
+      duracaoMinutos,
+      deslocamentoDatas,
+    }),
+  );
+}
+
+async function resetarSessaoInvalida(telefone: string) {
+  await enviarMensagemTexto(telefone, 'Sua sessão expirou. Vamos recomeçar.');
+  await atualizarEstado(telefone, 'menu');
+  await enviarMenu(telefone);
+}
+
+function dataDentroDaJanelaAgendamento(data: string): boolean {
+  const hoje = formatarDataYYYYMMDD(new Date());
+  const limite = somarDias(hoje, DIAS_MAXIMOS_AGENDAMENTO - 1);
+  return data >= hoje && data <= limite;
 }
 
 async function processarEscolhaData(
@@ -523,14 +821,21 @@ async function processarEscolhaData(
   entrada: Entrada,
   contexto: Record<string, unknown> | null,
 ) {
-  const servicoId = contexto?.servicoId as number;
-  const duracaoMinutos = contexto?.duracaoMinutos as number;
+  const servicoId = lerIdPositivoDoContexto(contexto?.servicoId);
+  const duracaoMinutos = lerIdPositivoDoContexto(contexto?.duracaoMinutos);
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+  if (servicoId === null || duracaoMinutos === null) {
+    await resetarSessaoInvalida(telefone);
+    return;
+  }
+
   if (entrada.tipo === 'botao' && entrada.id === 'proxima_pagina_datas') {
     await exibirHorariosDisponiveis(
       telefone,
       servicoId,
       duracaoMinutos,
       Number(contexto?.deslocamentoDatas ?? 0) + DIAS_BUSCA_HORARIOS,
+      suportaListaServicos,
     );
     return;
   }
@@ -540,6 +845,7 @@ async function processarEscolhaData(
       servicoId,
       duracaoMinutos,
       Math.max(0, Number(contexto?.deslocamentoDatas ?? 0) - DIAS_BUSCA_HORARIOS),
+      suportaListaServicos,
     );
     return;
   }
@@ -549,14 +855,30 @@ async function processarEscolhaData(
   }
   const data = dataValidaDoContexto(entrada.id.slice('data_'.length));
   const deslocamentoDatas = Number(contexto?.deslocamentoDatas ?? 0);
-  const dataInicial = somarDias(formatarDataYYYYMMDD(new Date()), deslocamentoDatas);
-  const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, dataInicial);
-  if (!data || !datas.includes(data)) {
+  const horariosNaData =
+    data && dataDentroDaJanelaAgendamento(data)
+      ? await buscarHorariosDoDia(servicoId, duracaoMinutos, data)
+      : [];
+  if (!data || horariosNaData.length === 0) {
     await enviarMensagemTexto(telefone, 'Essa data não está mais disponível.');
-    await exibirHorariosDisponiveis(telefone, servicoId, duracaoMinutos, deslocamentoDatas);
+    await exibirHorariosDisponiveis(
+      telefone,
+      servicoId,
+      duracaoMinutos,
+      deslocamentoDatas,
+      suportaListaServicos,
+    );
     return;
   }
-  await exibirHorariosDaData(telefone, servicoId, duracaoMinutos, data, 0, deslocamentoDatas);
+  await exibirHorariosDaData(
+    telefone,
+    servicoId,
+    duracaoMinutos,
+    data,
+    0,
+    deslocamentoDatas,
+    suportaListaServicos,
+  );
 }
 
 async function exibirHorariosDaData(
@@ -566,6 +888,7 @@ async function exibirHorariosDaData(
   data: string,
   deslocamento = 0,
   deslocamentoDatas = 0,
+  suportaListaServicos = false,
 ) {
   const opcoes = await montarOpcoesHorarios(
     servicoId,
@@ -574,6 +897,18 @@ async function exibirHorariosDaData(
     undefined,
     deslocamento,
   );
+  if (opcoes.horarios.length === 0) {
+    await enviarMensagemTexto(telefone, 'Essa data não tem mais horários disponíveis.');
+    await exibirHorariosDisponiveis(
+      telefone,
+      servicoId,
+      duracaoMinutos,
+      deslocamentoDatas,
+      suportaListaServicos,
+    );
+    return;
+  }
+
   await enviarMensagemLista({
     telefone,
     corpo: `Escolha um horário para ${formatarDiaMes(opcoes.data)}:`,
@@ -596,13 +931,17 @@ async function exibirHorariosDaData(
     ],
   });
 
-  await atualizarEstado(telefone, 'fluxo_agendamento_escolhendo_horario', {
-    servicoId,
-    duracaoMinutos,
-    data: opcoes.data,
-    deslocamento: opcoes.deslocamento,
-    deslocamentoDatas,
-  });
+  await atualizarEstado(
+    telefone,
+    'fluxo_agendamento_escolhendo_horario',
+    contextoMenuComFormatoServicos(suportaListaServicos, {
+      servicoId,
+      duracaoMinutos,
+      data: opcoes.data,
+      deslocamento: opcoes.deslocamento,
+      deslocamentoDatas,
+    }),
+  );
 }
 
 async function processarEscolhaHorario(
@@ -610,14 +949,25 @@ async function processarEscolhaHorario(
   entrada: Entrada,
   contexto: Record<string, unknown> | null,
 ) {
+  const servicoId = lerIdPositivoDoContexto(contexto?.servicoId);
+  const duracaoMinutos = lerIdPositivoDoContexto(contexto?.duracaoMinutos);
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+  if (servicoId === null || duracaoMinutos === null) {
+    await resetarSessaoInvalida(telefone);
+    return;
+  }
+  const deslocamentoDatas = Number(contexto?.deslocamentoDatas ?? 0);
+
   if (entrada.tipo === 'botao' && entrada.id === 'mais_horarios') {
     const dataAtual = dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date());
     await exibirHorariosDaData(
       telefone,
-      contexto?.servicoId as number,
-      contexto?.duracaoMinutos as number,
+      servicoId,
+      duracaoMinutos,
       dataAtual,
       Number(contexto?.deslocamento ?? 0) + MAX_HORARIOS_EXIBIDOS,
+      deslocamentoDatas,
+      suportaListaServicos,
     );
     return;
   }
@@ -625,20 +975,22 @@ async function processarEscolhaHorario(
     const dataAtual = dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date());
     await exibirHorariosDaData(
       telefone,
-      contexto?.servicoId as number,
-      contexto?.duracaoMinutos as number,
+      servicoId,
+      duracaoMinutos,
       dataAtual,
       Math.max(0, Number(contexto?.deslocamento ?? 0) - MAX_HORARIOS_EXIBIDOS),
-      Number(contexto?.deslocamentoDatas ?? 0),
+      deslocamentoDatas,
+      suportaListaServicos,
     );
     return;
   }
   if (entrada.tipo === 'botao' && entrada.id === 'escolher_outra_data') {
     await exibirHorariosDisponiveis(
       telefone,
-      contexto?.servicoId as number,
-      contexto?.duracaoMinutos as number,
-      Number(contexto?.deslocamentoDatas ?? 0),
+      servicoId,
+      duracaoMinutos,
+      deslocamentoDatas,
+      suportaListaServicos,
     );
     return;
   }
@@ -646,7 +998,7 @@ async function processarEscolhaHorario(
   if (entrada.tipo !== 'botao' || !entrada.id.startsWith('slot_')) {
     await enviarMensagemTexto(
       telefone,
-      'Por favor, escolha um dos horários enviados, ou toque em Voltar.',
+      'Por favor, toque em "Ver horários" e escolha um dos horários enviados.',
     );
     return;
   }
@@ -656,13 +1008,10 @@ async function processarEscolhaHorario(
   if (Number.isNaN(dataSlot.getTime())) {
     await enviarMensagemTexto(
       telefone,
-      'Por favor, escolha um dos horários enviados, ou toque em Voltar.',
+      'Por favor, toque em "Ver horários" e escolha um dos horários enviados.',
     );
     return;
   }
-
-  const servicoId = contexto?.servicoId as number;
-  const duracaoMinutos = contexto?.duracaoMinutos as number;
 
   await enviarMensagemBotoes({
     telefone,
@@ -673,16 +1022,21 @@ async function processarEscolhaHorario(
     ],
   });
 
-  await atualizarEstado(telefone, 'fluxo_agendamento_confirmando', {
-    servicoId,
-    duracaoMinutos,
-    dataHora: dataHoraIso,
-    data: dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(dataSlot),
-    deslocamentoDatas: Number(contexto?.deslocamentoDatas ?? 0),
-  });
+  await atualizarEstado(
+    telefone,
+    'fluxo_agendamento_confirmando',
+    contextoMenuComFormatoServicos(suportaListaServicos, {
+      servicoId,
+      duracaoMinutos,
+      dataHora: dataHoraIso,
+      data: dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(dataSlot),
+      deslocamento: Number(contexto?.deslocamento ?? 0),
+      deslocamentoDatas,
+    }),
+  );
 }
 
-// Mesmo dia (horário de Brasília) == sem janela normal de 24h pra cancelar/remarcar,
+// Mesmo dia (horário de Brasília) == sem janela normal de 24h pra cancelar/reagendar,
 // então a confirmação precisa deixar isso bem claro na hora, já que é a
 // única chance prática do cliente perceber um erro de data/horário.
 function ehHojeBRT(data: Date): boolean {
@@ -700,27 +1054,40 @@ function mensagemConfirmacaoAgendamento(dataHora: Date, textoAdicional: string |
   const adicional = textoAdicional ? `\n\n${textoAdicional}` : '';
 
   if (ehHojeBRT(dataHora)) {
-    return `${base}\n\n⚠️ Esse horário é hoje — confira com atenção se a data e o horário estão certos. Por ser no mesmo dia, não é possível cancelar nem remarcar pelo prazo normal de 24h; qualquer ajuste precisa ser feito falando com um atendente.${adicional}`;
+    return `${base}\n\n⚠️ Esse horário é hoje - confira com atenção se a data e o horário estão certos. Por ser no mesmo dia, não é possível cancelar nem reagendar pelo prazo normal de 24h; qualquer ajuste precisa ser feito falando com um atendente.${adicional}`;
   }
 
-  return `${base}\n\nLembrando: cancelamentos e remarcações só podem ser feitos até 24h antes do horário marcado.${adicional}`;
+  return `${base}\n\nLembrando: cancelamentos e reagendamentos só podem ser feitos até 24h antes do horário marcado.${adicional}`;
 }
 
 async function processarConfirmacao(
   telefone: string,
   entrada: Entrada,
   contexto: Record<string, unknown> | null,
+  clienteId: number,
 ) {
-  const servicoId = contexto?.servicoId as number;
-  const duracaoMinutos = contexto?.duracaoMinutos as number;
-  const dataHoraIso = contexto?.dataHora as string;
+  const servicoId = lerIdPositivoDoContexto(contexto?.servicoId);
+  const duracaoMinutos = lerIdPositivoDoContexto(contexto?.duracaoMinutos);
+  const dataHoraIso = typeof contexto?.dataHora === 'string' ? contexto.dataHora : '';
+  const dataContexto = dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date());
+  const deslocamento = Number(contexto?.deslocamento ?? 0);
+  const deslocamentoDatas = Number(contexto?.deslocamentoDatas ?? 0);
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+
+  if (servicoId === null || duracaoMinutos === null || !dataHoraIso) {
+    await resetarSessaoInvalida(telefone);
+    return;
+  }
 
   if (entrada.tipo === 'botao' && entrada.id === 'abortar_agendamento') {
     await exibirHorariosDaData(
       telefone,
       servicoId,
       duracaoMinutos,
-      dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date()),
+      dataContexto,
+      deslocamento,
+      deslocamentoDatas,
+      suportaListaServicos,
     );
     return;
   }
@@ -731,9 +1098,14 @@ async function processarConfirmacao(
   }
 
   const dataHora = new Date(dataHoraIso);
+  if (Number.isNaN(dataHora.getTime())) {
+    await resetarSessaoInvalida(telefone);
+    return;
+  }
+
   let agendamentoCriadoId: number;
   try {
-    // decide AGORA (não na listagem) qual profissional específico atende —
+    // decide AGORA (não na listagem) qual profissional específico atende -
     // reconfere do zero, porque o tempo passou entre o cliente ver a lista
     // e confirmar, e outro agendamento pode ter ocupado esse horário
     const profissionalId = await obterProfissionalDisponivel(
@@ -745,21 +1117,37 @@ async function processarConfirmacao(
       PASSO_HORARIOS_MINUTOS,
     );
 
-    const cliente = await buscarOuCriarClientePorTelefone(telefone);
     const agendamento = await criarAgendamento({
-      clienteId: cliente.id,
+      clienteId,
       profissionalId,
       servicoId,
       dataHora,
       passoMinutos: PASSO_HORARIOS_MINUTOS,
+      validarLimitesCliente: true,
     });
     agendamentoCriadoId = agendamento.id;
   } catch (error) {
+    if (error instanceof AppError && error.statusCode === 429) {
+      await enviarMensagemBotoes({
+        telefone,
+        corpo: error.message,
+        botoes: BOTOES_LIMITE_AGENDAMENTOS,
+      });
+      await atualizarEstado(telefone, 'menu');
+      return;
+    }
     if (error instanceof AppError) {
-      // horário ocupado por concorrência, ou caiu abaixo da antecedência mínima
-      // enquanto o cliente decidia: informa e mostra horários atualizados.
+      // horário ocupado por concorrência, conflito do cliente ou abaixo da antecedência mínima:
+      // informa e mostra horários atualizados da data (ou lista de datas se a data lotou).
       await enviarMensagemTexto(telefone, error.message);
-      await exibirHorariosDisponiveis(telefone, servicoId, duracaoMinutos);
+      await exibirHorariosDaData(
+        telefone,
+        servicoId,
+        duracaoMinutos,
+        dataContexto,
+        deslocamento,
+        deslocamentoDatas,
+      );
       return;
     }
     throw error;
@@ -784,7 +1172,7 @@ async function encerrarConversaBotAtual(agendamentoId: number | null = null) {
 
 // --- Fluxo: ver agendamentos (escolher um, depois cancelar ou remarcar) ---
 
-async function iniciarFluxoVerAgendamentos(telefone: string) {
+async function iniciarFluxoVerAgendamentos(telefone: string, suportaListaServicos = false) {
   const variantes = variantesDoTelefone(telefone);
   const { rows: clientes } = await pool.query(
     `SELECT id FROM clientes
@@ -800,7 +1188,7 @@ async function iniciarFluxoVerAgendamentos(telefone: string) {
       corpo: 'Você ainda não tem nenhum agendamento.',
       botoes: BOTAO_VOLTAR,
     });
-    await atualizarEstado(telefone, 'menu');
+    await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
     return;
   }
 
@@ -815,7 +1203,7 @@ async function iniciarFluxoVerAgendamentos(telefone: string) {
       corpo: 'Você não tem agendamentos futuros.',
       botoes: BOTAO_VOLTAR,
     });
-    await atualizarEstado(telefone, 'menu');
+    await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
     return;
   }
 
@@ -823,7 +1211,7 @@ async function iniciarFluxoVerAgendamentos(telefone: string) {
   const selecionaveis = agendamentos.slice(0, MAX_AGENDAMENTOS_LISTADOS);
 
   const lista = agendamentos
-    .map((a) => `• ${formatarDataHora(new Date(a.data_hora))} — ${a.servico_nome}`)
+    .map((a) => `• ${formatarDataHora(new Date(a.data_hora))} - ${a.servico_nome}`)
     .join('\n');
 
   const aviso =
@@ -843,15 +1231,28 @@ async function iniciarFluxoVerAgendamentos(telefone: string) {
     ],
   });
 
-  await atualizarEstado(telefone, 'fluxo_ver_agendamentos', {
-    agendamentoIds: selecionaveis.map((a) => a.id),
-  });
+  await atualizarEstado(
+    telefone,
+    'fluxo_ver_agendamentos',
+    contextoMenuComFormatoServicos(suportaListaServicos, {
+      agendamentoIds: selecionaveis.map((a) => a.id),
+    }),
+  );
+}
+
+async function buscarAgendamentoDoCliente(agendamentoId: number, clienteId: number) {
+  const agendamento = await buscarPorId(agendamentoId);
+  if (agendamento.cliente_id !== clienteId) {
+    throw new AppError('Agendamento não encontrado', 404);
+  }
+  return agendamento;
 }
 
 async function processarEscolhaAgendamento(
   telefone: string,
   entrada: Entrada,
   contexto: Record<string, unknown> | null,
+  clienteId: number,
 ) {
   const agendamentoIds = (contexto?.agendamentoIds as number[]) ?? [];
 
@@ -863,9 +1264,9 @@ async function processarEscolhaAgendamento(
     return;
   }
 
-  const agendamentoId = Number(entrada.id.slice('agendamento_'.length));
+  const agendamentoId = parseIdPositivo(entrada.id.slice('agendamento_'.length));
 
-  if (!agendamentoIds.includes(agendamentoId)) {
+  if (agendamentoId === null || !agendamentoIds.includes(agendamentoId)) {
     // proteção contra id fora da lista que foi oferecida (payload adulterado ou conversa velha)
     await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível por aqui.');
     await atualizarEstado(telefone, 'menu');
@@ -875,7 +1276,7 @@ async function processarEscolhaAgendamento(
 
   let agendamento;
   try {
-    agendamento = await buscarPorId(agendamentoId);
+    agendamento = await buscarAgendamentoDoCliente(agendamentoId, clienteId);
   } catch (error) {
     if (error instanceof AppError && error.statusCode === 404) {
       await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');
@@ -886,54 +1287,75 @@ async function processarEscolhaAgendamento(
     throw error;
   }
 
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
   await enviarMensagemBotoes({
     telefone,
     corpo: `O que você quer fazer com o agendamento de ${formatarDataHora(new Date(agendamento.data_hora))}?`,
     botoes: [
       { id: 'acao_cancelar', titulo: 'Cancelar' },
-      { id: 'acao_remarcar', titulo: 'Remarcar' },
+      { id: 'acao_remarcar', titulo: 'Reagendar' },
       ...BOTAO_VOLTAR,
     ],
   });
-  await atualizarEstado(telefone, 'fluxo_agendamento_acao', { agendamentoId });
+  await atualizarEstado(
+    telefone,
+    'fluxo_agendamento_acao',
+    contextoMenuComFormatoServicos(suportaListaServicos, { agendamentoId }),
+  );
 }
 
 async function processarAcaoAgendamento(
   telefone: string,
   entrada: Entrada,
   contexto: Record<string, unknown> | null,
+  clienteId: number,
 ) {
-  const agendamentoId = contexto?.agendamentoId as number;
+  const agendamentoId = lerIdPositivoDoContexto(contexto?.agendamentoId);
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+  if (agendamentoId === null) {
+    await resetarSessaoInvalida(telefone);
+    return;
+  }
 
   if (entrada.tipo === 'botao' && entrada.id === 'acao_cancelar') {
     let agendamento;
     try {
-      agendamento = await buscarPorId(agendamentoId);
+      agendamento = await buscarAgendamentoDoCliente(agendamentoId, clienteId);
     } catch (error) {
       if (error instanceof AppError && error.statusCode === 404) {
         await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');
-        await atualizarEstado(telefone, 'menu');
+        await atualizarEstado(
+          telefone,
+          'menu',
+          contextoMenuComFormatoServicos(suportaListaServicos),
+        );
         await enviarMenu(telefone);
         return;
       }
       throw error;
     }
-    await abrirConfirmacaoCancelamento(telefone, agendamentoId, new Date(agendamento.data_hora));
+    await abrirConfirmacaoCancelamento(
+      telefone,
+      agendamentoId,
+      new Date(agendamento.data_hora),
+      suportaListaServicos,
+    );
     return;
   }
 
   if (entrada.tipo === 'botao' && entrada.id === 'acao_remarcar') {
-    await iniciarFluxoRemarcar(telefone, agendamentoId);
+    await iniciarFluxoRemarcar(telefone, agendamentoId, clienteId, suportaListaServicos);
     return;
   }
 
-  await enviarMensagemTexto(telefone, 'Por favor, toque em Cancelar, Remarcar ou Voltar.');
+  await enviarMensagemTexto(telefone, 'Por favor, toque em Cancelar, Reagendar ou Voltar.');
 }
 
 async function abrirConfirmacaoCancelamento(
   telefone: string,
   agendamentoId: number,
   dataHora: Date,
+  suportaListaServicos = false,
 ) {
   await enviarMensagemBotoes({
     telefone,
@@ -943,18 +1365,28 @@ async function abrirConfirmacaoCancelamento(
       { id: 'manter_agendamento', titulo: 'Manter agendamento' },
     ],
   });
-  await atualizarEstado(telefone, 'fluxo_cancelamento_confirmando', { agendamentoId });
+  await atualizarEstado(
+    telefone,
+    'fluxo_cancelamento_confirmando',
+    contextoMenuComFormatoServicos(suportaListaServicos, { agendamentoId }),
+  );
 }
 
 async function processarConfirmacaoCancelamento(
   telefone: string,
   entrada: Entrada,
   contexto: Record<string, unknown> | null,
+  clienteId: number,
 ) {
-  const agendamentoId = contexto?.agendamentoId as number;
+  const agendamentoId = lerIdPositivoDoContexto(contexto?.agendamentoId);
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+  if (agendamentoId === null) {
+    await resetarSessaoInvalida(telefone);
+    return;
+  }
 
   if (entrada.tipo === 'botao' && entrada.id === 'manter_agendamento') {
-    await iniciarFluxoVerAgendamentos(telefone);
+    await iniciarFluxoVerAgendamentos(telefone, suportaListaServicos);
     return;
   }
 
@@ -964,8 +1396,15 @@ async function processarConfirmacaoCancelamento(
   }
 
   try {
+    await buscarAgendamentoDoCliente(agendamentoId, clienteId);
     await cancelarComoCliente(agendamentoId);
   } catch (error) {
+    if (error instanceof AppError && error.statusCode === 404) {
+      await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');
+      await atualizarEstado(telefone, 'menu');
+      await enviarMenu(telefone);
+      return;
+    }
     if (error instanceof AppError) {
       // ex: regra de 24h não cumprida (pode ter mudado entre a listagem e a confirmação)
       await enviarMensagemBotoes({
@@ -990,14 +1429,22 @@ async function processarConfirmacaoCancelamento(
 // quem fica com o agendamento (tenta manter o profissional original, só troca
 // se ele não estiver livre no novo horário).
 
-async function iniciarFluxoRemarcar(telefone: string, agendamentoId: number) {
+async function iniciarFluxoRemarcar(
+  telefone: string,
+  agendamentoId: number,
+  clienteId?: number,
+  suportaListaServicos = false,
+) {
   let agendamento;
   try {
-    agendamento = await buscarPorId(agendamentoId);
+    agendamento =
+      clienteId !== undefined
+        ? await buscarAgendamentoDoCliente(agendamentoId, clienteId)
+        : await buscarPorId(agendamentoId);
   } catch (error) {
     if (error instanceof AppError && error.statusCode === 404) {
       await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');
-      await atualizarEstado(telefone, 'menu');
+      await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
       await enviarMenu(telefone);
       return;
     }
@@ -1008,11 +1455,34 @@ async function iniciarFluxoRemarcar(telefone: string, agendamentoId: number) {
     await enviarMensagemBotoes({
       telefone,
       corpo:
-        'Remarcações só podem ser feitas até 24h antes do horário marcado. Pra ajustar esse agendamento, fale com um atendente.',
+        'Reagendamentos só podem ser feitos até 24h antes do horário marcado. Pra ajustar esse agendamento, fale com um atendente.',
       botoes: BOTAO_ATENDENTE_E_VOLTAR,
     });
-    await atualizarEstado(telefone, 'menu', { agendamentoId });
+    await atualizarEstado(
+      telefone,
+      'menu',
+      contextoMenuComFormatoServicos(suportaListaServicos, { agendamentoId }),
+    );
     return;
+  }
+
+  try {
+    await validarLimitesAntiSpamCliente(agendamento.cliente_id, 'remarcar');
+  } catch (error) {
+    if (error instanceof AppError && error.statusCode === 429) {
+      await enviarMensagemBotoes({
+        telefone,
+        corpo: error.message,
+        botoes: BOTAO_ATENDENTE_E_VOLTAR,
+      });
+      await atualizarEstado(
+        telefone,
+        'menu',
+        contextoMenuComFormatoServicos(suportaListaServicos, { agendamentoId }),
+      );
+      return;
+    }
+    throw error;
   }
 
   // Usa o snapshot histórico de duração do agendamento para ficar consistente com reagendarAgendamento
@@ -1021,14 +1491,25 @@ async function iniciarFluxoRemarcar(telefone: string, agendamentoId: number) {
   if (!duracaoMinutos) {
     await enviarMensagemBotoes({
       telefone,
-      corpo: 'Não foi possível remarcar esse agendamento agora.',
+      corpo: 'Não foi possível reagendar esse agendamento agora.',
       botoes: BOTAO_ATENDENTE_E_VOLTAR,
     });
-    await atualizarEstado(telefone, 'menu', { agendamentoId });
+    await atualizarEstado(
+      telefone,
+      'menu',
+      contextoMenuComFormatoServicos(suportaListaServicos, { agendamentoId }),
+    );
     return;
   }
 
-  await exibirHorariosParaRemarcar(telefone, agendamentoId, agendamento.servico_id, duracaoMinutos);
+  await exibirHorariosParaRemarcar(
+    telefone,
+    agendamentoId,
+    agendamento.servico_id,
+    duracaoMinutos,
+    0,
+    suportaListaServicos,
+  );
 }
 
 async function exibirHorariosParaRemarcar(
@@ -1037,24 +1518,51 @@ async function exibirHorariosParaRemarcar(
   servicoId: number,
   duracaoMinutos: number,
   deslocamentoDatas = 0,
+  suportaListaServicos = false,
 ) {
   const dataInicial = somarDias(formatarDataYYYYMMDD(new Date()), deslocamentoDatas);
   const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, dataInicial, agendamentoId);
   const podeVoltar = deslocamentoDatas > 0;
   const podeAvancar = deslocamentoDatas + DIAS_BUSCA_HORARIOS < DIAS_MAXIMOS_AGENDAMENTO;
-  if (datas.length === 0 && !podeVoltar && !podeAvancar) {
-    await enviarMensagemBotoes({
-      telefone,
-      corpo: `Não há horários disponíveis nos próximos ${DIAS_MAXIMOS_AGENDAMENTO} dias pra remarcar.`,
-      botoes: BOTAO_ATENDENTE_E_VOLTAR,
-    });
-    await atualizarEstado(telefone, 'menu', { agendamentoId });
-    return;
+  if (datas.length === 0 && deslocamentoDatas === 0) {
+    const hoje = formatarDataYYYYMMDD(new Date());
+    const proximoInicio = somarDias(hoje, DIAS_BUSCA_HORARIOS);
+    const limite = somarDias(hoje, DIAS_MAXIMOS_AGENDAMENTO - 1);
+    const temMaisAdiante =
+      podeAvancar &&
+      (await existeDataDisponivelNoPeriodo(
+        servicoId,
+        duracaoMinutos,
+        proximoInicio,
+        limite,
+        agendamentoId,
+      ));
+
+    if (!temMaisAdiante) {
+      await enviarMensagemBotoes({
+        telefone,
+        corpo: `Não há horários disponíveis nos próximos ${DIAS_MAXIMOS_AGENDAMENTO} dias pra reagendar.`,
+        botoes: BOTAO_ATENDENTE_E_VOLTAR,
+      });
+      await atualizarEstado(
+        telefone,
+        'menu',
+        contextoMenuComFormatoServicos(suportaListaServicos, { agendamentoId }),
+      );
+      return;
+    }
   }
+
+  const corpo =
+    datas.length > 0
+      ? 'Escolha uma data para reagendar:'
+      : podeAvancar
+        ? `Não há horários disponíveis nesta semana. Avance para consultar os próximos ${DIAS_BUSCA_HORARIOS} dias:`
+        : 'Não há horários disponíveis nesta semana. Volte para consultar a semana anterior:';
 
   await enviarMensagemLista({
     telefone,
-    corpo: 'Escolha uma data para remarcar:',
+    corpo,
     tituloBotao: 'Ver datas',
     secoes: [
       {
@@ -1066,16 +1574,21 @@ async function exibirHorariosParaRemarcar(
           })),
           ...(podeVoltar ? [{ id: 'remarcar_pagina_anterior_datas', titulo: 'Anterior' }] : []),
           ...(podeAvancar ? [{ id: 'remarcar_proxima_pagina_datas', titulo: 'Próximo' }] : []),
+          { id: 'voltar_menu', titulo: 'Voltar' },
         ],
       },
     ],
   });
-  await atualizarEstado(telefone, 'fluxo_remarcar_escolhendo_data', {
-    agendamentoId,
-    servicoId,
-    duracaoMinutos,
-    deslocamentoDatas,
-  });
+  await atualizarEstado(
+    telefone,
+    'fluxo_remarcar_escolhendo_data',
+    contextoMenuComFormatoServicos(suportaListaServicos, {
+      agendamentoId,
+      servicoId,
+      duracaoMinutos,
+      deslocamentoDatas,
+    }),
+  );
 }
 
 async function processarEscolhaDataRemarcar(
@@ -1083,9 +1596,15 @@ async function processarEscolhaDataRemarcar(
   entrada: Entrada,
   contexto: Record<string, unknown> | null,
 ) {
-  const agendamentoId = contexto?.agendamentoId as number;
-  const servicoId = contexto?.servicoId as number;
-  const duracaoMinutos = contexto?.duracaoMinutos as number;
+  const agendamentoId = lerIdPositivoDoContexto(contexto?.agendamentoId);
+  const servicoId = lerIdPositivoDoContexto(contexto?.servicoId);
+  const duracaoMinutos = lerIdPositivoDoContexto(contexto?.duracaoMinutos);
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+  if (agendamentoId === null || servicoId === null || duracaoMinutos === null) {
+    await resetarSessaoInvalida(telefone);
+    return;
+  }
+
   if (entrada.tipo === 'botao' && entrada.id === 'remarcar_proxima_pagina_datas') {
     await exibirHorariosParaRemarcar(
       telefone,
@@ -1093,6 +1612,7 @@ async function processarEscolhaDataRemarcar(
       servicoId,
       duracaoMinutos,
       Number(contexto?.deslocamentoDatas ?? 0) + DIAS_BUSCA_HORARIOS,
+      suportaListaServicos,
     );
     return;
   }
@@ -1103,6 +1623,7 @@ async function processarEscolhaDataRemarcar(
       servicoId,
       duracaoMinutos,
       Math.max(0, Number(contexto?.deslocamentoDatas ?? 0) - DIAS_BUSCA_HORARIOS),
+      suportaListaServicos,
     );
     return;
   }
@@ -1112,9 +1633,11 @@ async function processarEscolhaDataRemarcar(
   }
   const data = dataValidaDoContexto(entrada.id.slice('remarcar_data_'.length));
   const deslocamentoDatas = Number(contexto?.deslocamentoDatas ?? 0);
-  const dataInicial = somarDias(formatarDataYYYYMMDD(new Date()), deslocamentoDatas);
-  const datas = await buscarDatasDisponiveis(servicoId, duracaoMinutos, dataInicial, agendamentoId);
-  if (!data || !datas.includes(data)) {
+  const horariosNaData =
+    data && dataDentroDaJanelaAgendamento(data)
+      ? await buscarHorariosDoDia(servicoId, duracaoMinutos, data, agendamentoId)
+      : [];
+  if (!data || horariosNaData.length === 0) {
     await enviarMensagemTexto(telefone, 'Essa data não está mais disponível.');
     await exibirHorariosParaRemarcar(
       telefone,
@@ -1122,6 +1645,7 @@ async function processarEscolhaDataRemarcar(
       servicoId,
       duracaoMinutos,
       deslocamentoDatas,
+      suportaListaServicos,
     );
     return;
   }
@@ -1133,6 +1657,7 @@ async function processarEscolhaDataRemarcar(
     data,
     0,
     deslocamentoDatas,
+    suportaListaServicos,
   );
 }
 
@@ -1144,6 +1669,7 @@ async function exibirHorariosRemarcarDaData(
   data: string,
   deslocamento = 0,
   deslocamentoDatas = 0,
+  suportaListaServicos = false,
 ) {
   const opcoes = await montarOpcoesHorarios(
     servicoId,
@@ -1152,6 +1678,19 @@ async function exibirHorariosRemarcarDaData(
     agendamentoId,
     deslocamento,
   );
+  if (opcoes.horarios.length === 0) {
+    await enviarMensagemTexto(telefone, 'Essa data não tem mais horários disponíveis.');
+    await exibirHorariosParaRemarcar(
+      telefone,
+      agendamentoId,
+      servicoId,
+      duracaoMinutos,
+      deslocamentoDatas,
+      suportaListaServicos,
+    );
+    return;
+  }
+
   await enviarMensagemLista({
     telefone,
     corpo: `Escolha o novo horário para ${formatarDiaMes(opcoes.data)}:`,
@@ -1176,14 +1715,18 @@ async function exibirHorariosRemarcarDaData(
     ],
   });
 
-  await atualizarEstado(telefone, 'fluxo_remarcar_escolhendo_horario', {
-    agendamentoId,
-    servicoId,
-    duracaoMinutos,
-    data: opcoes.data,
-    deslocamento: opcoes.deslocamento,
-    deslocamentoDatas,
-  });
+  await atualizarEstado(
+    telefone,
+    'fluxo_remarcar_escolhendo_horario',
+    contextoMenuComFormatoServicos(suportaListaServicos, {
+      agendamentoId,
+      servicoId,
+      duracaoMinutos,
+      data: opcoes.data,
+      deslocamento: opcoes.deslocamento,
+      deslocamentoDatas,
+    }),
+  );
 }
 
 async function processarEscolhaHorarioRemarcar(
@@ -1191,15 +1734,27 @@ async function processarEscolhaHorarioRemarcar(
   entrada: Entrada,
   contexto: Record<string, unknown> | null,
 ) {
+  const agendamentoId = lerIdPositivoDoContexto(contexto?.agendamentoId);
+  const servicoId = lerIdPositivoDoContexto(contexto?.servicoId);
+  const duracaoMinutos = lerIdPositivoDoContexto(contexto?.duracaoMinutos);
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+  if (agendamentoId === null || servicoId === null || duracaoMinutos === null) {
+    await resetarSessaoInvalida(telefone);
+    return;
+  }
+  const deslocamentoDatas = Number(contexto?.deslocamentoDatas ?? 0);
+
   if (entrada.tipo === 'botao' && entrada.id === 'remarcar_mais_horarios') {
     const dataAtual = dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date());
     await exibirHorariosRemarcarDaData(
       telefone,
-      contexto?.agendamentoId as number,
-      contexto?.servicoId as number,
-      contexto?.duracaoMinutos as number,
+      agendamentoId,
+      servicoId,
+      duracaoMinutos,
       dataAtual,
       Number(contexto?.deslocamento ?? 0) + MAX_HORARIOS_EXIBIDOS,
+      deslocamentoDatas,
+      suportaListaServicos,
     );
     return;
   }
@@ -1207,22 +1762,24 @@ async function processarEscolhaHorarioRemarcar(
     const dataAtual = dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date());
     await exibirHorariosRemarcarDaData(
       telefone,
-      contexto?.agendamentoId as number,
-      contexto?.servicoId as number,
-      contexto?.duracaoMinutos as number,
+      agendamentoId,
+      servicoId,
+      duracaoMinutos,
       dataAtual,
       Math.max(0, Number(contexto?.deslocamento ?? 0) - MAX_HORARIOS_EXIBIDOS),
-      Number(contexto?.deslocamentoDatas ?? 0),
+      deslocamentoDatas,
+      suportaListaServicos,
     );
     return;
   }
   if (entrada.tipo === 'botao' && entrada.id === 'remarcar_escolher_outra_data') {
     await exibirHorariosParaRemarcar(
       telefone,
-      contexto?.agendamentoId as number,
-      contexto?.servicoId as number,
-      contexto?.duracaoMinutos as number,
-      Number(contexto?.deslocamentoDatas ?? 0),
+      agendamentoId,
+      servicoId,
+      duracaoMinutos,
+      deslocamentoDatas,
+      suportaListaServicos,
     );
     return;
   }
@@ -1230,7 +1787,7 @@ async function processarEscolhaHorarioRemarcar(
   if (entrada.tipo !== 'botao' || !entrada.id.startsWith('remarcar_slot_')) {
     await enviarMensagemTexto(
       telefone,
-      'Por favor, escolha um dos horários enviados, ou toque em Voltar.',
+      'Por favor, toque em "Ver horários" e escolha um dos horários enviados.',
     );
     return;
   }
@@ -1240,43 +1797,54 @@ async function processarEscolhaHorarioRemarcar(
   if (Number.isNaN(novaData.getTime())) {
     await enviarMensagemTexto(
       telefone,
-      'Por favor, escolha um dos horários enviados, ou toque em Voltar.',
+      'Por favor, toque em "Ver horários" e escolha um dos horários enviados.',
     );
     return;
   }
 
-  const agendamentoId = contexto?.agendamentoId as number;
-  const servicoId = contexto?.servicoId as number;
-  const duracaoMinutos = contexto?.duracaoMinutos as number;
-
   await enviarMensagemBotoes({
     telefone,
-    corpo: `Remarcar para ${formatarDataHora(new Date(novaDataHoraIso))}?`,
+    corpo: `Reagendar para ${formatarDataHora(new Date(novaDataHoraIso))}?`,
     botoes: [
       { id: 'confirmar_remarcacao', titulo: 'Confirmar' },
       { id: 'abortar_remarcacao', titulo: 'Escolher outro' },
     ],
   });
 
-  await atualizarEstado(telefone, 'fluxo_remarcar_confirmando', {
-    agendamentoId,
-    servicoId,
-    duracaoMinutos,
-    novaDataHora: novaDataHoraIso,
-    data: dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(novaData),
-    deslocamentoDatas: Number(contexto?.deslocamentoDatas ?? 0),
-  });
+  await atualizarEstado(
+    telefone,
+    'fluxo_remarcar_confirmando',
+    contextoMenuComFormatoServicos(suportaListaServicos, {
+      agendamentoId,
+      servicoId,
+      duracaoMinutos,
+      novaDataHora: novaDataHoraIso,
+      data: dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(novaData),
+      deslocamento: Number(contexto?.deslocamento ?? 0),
+      deslocamentoDatas,
+    }),
+  );
 }
 
 async function processarConfirmacaoRemarcacao(
   telefone: string,
   entrada: Entrada,
   contexto: Record<string, unknown> | null,
+  clienteId: number,
 ) {
-  const agendamentoId = contexto?.agendamentoId as number;
-  const servicoId = contexto?.servicoId as number;
-  const duracaoMinutos = contexto?.duracaoMinutos as number;
-  const novaDataHoraIso = contexto?.novaDataHora as string;
+  const agendamentoId = lerIdPositivoDoContexto(contexto?.agendamentoId);
+  const servicoId = lerIdPositivoDoContexto(contexto?.servicoId);
+  const duracaoMinutos = lerIdPositivoDoContexto(contexto?.duracaoMinutos);
+  const novaDataHoraIso = typeof contexto?.novaDataHora === 'string' ? contexto.novaDataHora : '';
+  const dataContexto = dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date());
+  const deslocamento = Number(contexto?.deslocamento ?? 0);
+  const deslocamentoDatas = Number(contexto?.deslocamentoDatas ?? 0);
+  const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+
+  if (agendamentoId === null || servicoId === null || duracaoMinutos === null || !novaDataHoraIso) {
+    await resetarSessaoInvalida(telefone);
+    return;
+  }
 
   if (entrada.tipo === 'botao' && entrada.id === 'abortar_remarcacao') {
     await exibirHorariosRemarcarDaData(
@@ -1284,7 +1852,10 @@ async function processarConfirmacaoRemarcacao(
       agendamentoId,
       servicoId,
       duracaoMinutos,
-      dataValidaDoContexto(contexto?.data) ?? formatarDataYYYYMMDD(new Date()),
+      dataContexto,
+      deslocamento,
+      deslocamentoDatas,
+      suportaListaServicos,
     );
     return;
   }
@@ -1295,24 +1866,61 @@ async function processarConfirmacaoRemarcacao(
   }
 
   const novaDataHora = new Date(novaDataHoraIso);
+  if (Number.isNaN(novaDataHora.getTime())) {
+    await resetarSessaoInvalida(telefone);
+    return;
+  }
+
   try {
-    await reagendarAgendamento(agendamentoId, novaDataHora);
+    await buscarAgendamentoDoCliente(agendamentoId, clienteId);
+    await reagendarAgendamento(agendamentoId, novaDataHora, {
+      passoMinutos: PASSO_HORARIOS_MINUTOS,
+      validarLimitesCliente: true,
+    });
   } catch (error) {
+    if (error instanceof AppError && error.statusCode === 404) {
+      await enviarMensagemTexto(telefone, 'Esse agendamento não está mais disponível.');
+      await atualizarEstado(telefone, 'menu');
+      await enviarMenu(telefone);
+      return;
+    }
+    if (error instanceof AppError && error.statusCode === 429) {
+      await enviarMensagemBotoes({
+        telefone,
+        corpo: error.message,
+        botoes: BOTAO_ATENDENTE_E_VOLTAR,
+      });
+      await atualizarEstado(telefone, 'menu', { agendamentoId });
+      return;
+    }
     if (error instanceof AppError) {
-      // horário ocupado por concorrência, ou caiu abaixo da antecedência mínima
+      // horário ocupado por concorrência, conflito do cliente, prazo de 24h ou antecedência mínima
       await enviarMensagemTexto(telefone, error.message);
-      await iniciarFluxoRemarcar(telefone, agendamentoId);
+      if (error.message.includes('24h')) {
+        await iniciarFluxoRemarcar(telefone, agendamentoId, clienteId, suportaListaServicos);
+      } else {
+        await exibirHorariosRemarcarDaData(
+          telefone,
+          agendamentoId,
+          servicoId,
+          duracaoMinutos,
+          dataContexto,
+          deslocamento,
+          deslocamentoDatas,
+          suportaListaServicos,
+        );
+      }
       return;
     }
     throw error;
   }
 
-  await atualizarEstado(telefone, 'menu');
+  await atualizarEstado(telefone, ESTADO_ENCERRADA);
   await enviarMensagemTexto(
     telefone,
-    `Agendamento remarcado para ${formatarDataHora(novaDataHora)}. ✅`,
+    `Agendamento reagendado para ${formatarDataHora(novaDataHora)}. ✅`,
   );
-  await enviarMenu(telefone);
+  await encerrarConversaBotAtual(agendamentoId);
 }
 
 const MAX_INT4 = 2_147_483_647;
@@ -1373,11 +1981,12 @@ async function processarGatilhoLembrete(
       throw error;
     }
 
-    await atualizarEstado(telefone, 'menu');
+    await atualizarEstado(telefone, ESTADO_ENCERRADA);
     await enviarMensagemTexto(
       telefone,
       `Presença confirmada para ${formatarDataHora(new Date(agendamento.data_hora))}! Te esperamos lá. ✅`,
     );
+    await encerrarConversaBotAtual(agendamento.id);
     return;
   }
 

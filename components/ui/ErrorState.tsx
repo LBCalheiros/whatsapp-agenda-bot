@@ -1,4 +1,4 @@
-// Ícone obtido via better-icons: ph:warning-circle-duotone
+// Ícone Phosphor Duotone: ph:warning-circle-duotone
 export function ErrorState({ mensagem }: { mensagem: string }) {
   return (
     <div

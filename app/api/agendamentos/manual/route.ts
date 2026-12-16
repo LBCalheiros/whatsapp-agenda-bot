@@ -1,12 +1,8 @@
-import { AppError } from '@/infra/errors';
-import { logger } from '@/infra/logger';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { exigirSessao, MAX_INT4, tratarErroApi } from '@/infra/http';
 import { ocultarPrecoParaNaoGerente } from '@/infra/visibilidade';
 import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import { criarAgendamentoManual } from '@/models/agendamento';
 import { z } from 'zod';
-
-const MAX_INT4 = 2_147_483_647;
 
 const schemaCriarAgendamentoManual = z.object({
   telefone: z.string().trim().min(1, 'Telefone é obrigatório').max(30),
@@ -19,10 +15,8 @@ const schemaCriarAgendamentoManual = z.object({
 
 // Gerentes e funcionários podem criar; não passa pelas regras de disponibilidade do bot.
 export async function POST(request: Request) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const body = await lerJsonRequisicao(request);
@@ -30,14 +24,10 @@ export async function POST(request: Request) {
 
     const agendamento = await criarAgendamentoManual(dados);
 
-    return Response.json(ocultarPrecoParaNaoGerente(agendamento, sessao.role === 'gerente'), {
+    return Response.json(ocultarPrecoParaNaoGerente(agendamento, auth.sessao.role === 'gerente'), {
       status: 201,
     });
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }

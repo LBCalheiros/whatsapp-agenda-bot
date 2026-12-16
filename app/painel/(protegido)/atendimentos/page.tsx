@@ -90,7 +90,6 @@ export default function AtendimentosPage() {
   const grupos: { titulo: string; status: StatusAtendimento }[] = [
     { titulo: 'Aguardando', status: 'aguardando_humano' },
     { titulo: 'Em atendimento', status: 'humano_ativo' },
-    { titulo: 'Com o bot', status: 'bot_ativo' },
     { titulo: 'Encerradas', status: 'encerrado' },
   ];
 
@@ -191,7 +190,7 @@ export default function AtendimentosPage() {
         <div className="mb-4">
           <h1 className="text-2xl font-bold tracking-tight text-tinta">Atendimentos</h1>
           <p className="mt-0.5 text-xs text-tinta-suave">
-            Conversas com o bot e atendimentos humanos via WhatsApp.
+            Atendimentos humanos solicitados ou assumidos via WhatsApp.
           </p>
         </div>
 

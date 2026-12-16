@@ -10,6 +10,7 @@ import {
 import { buscarOuCriarClienteManual } from '@/models/cliente';
 import { comLockDeProfissional } from '@/infra/lockProfissional';
 import { comLockDeAgendamento } from '@/infra/lockAgendamento';
+import { variantesDoTelefone } from '@/infra/telefone';
 
 type StatusAgendamento = 'agendado' | 'confirmado' | 'cancelado' | 'completo' | 'nao_compareceu';
 
@@ -28,6 +29,81 @@ type Agendamento = {
 
 export const ANTECEDENCIA_MINIMA_HORAS = 2;
 export const HORAS_MINIMAS_ALTERACAO_CLIENTE = 24;
+export const LIMITE_AGENDAMENTOS_ATIVOS_CLIENTE_PADRAO = 3;
+export const LIMITE_OPERACOES_AGENDAMENTO_24H_PADRAO = 5;
+
+function lerLimitePositivoEnv(nome: string, padrao: number): number {
+  const bruto = process.env[nome];
+  if (!bruto) return padrao;
+  const parsed = Number(bruto);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : padrao;
+}
+
+export async function validarLimitesAntiSpamCliente(
+  clienteId: number,
+  operacao: 'criar' | 'remarcar',
+): Promise<void> {
+  const { rows: clientes } = await pool.query<{ telefone: string }>(
+    `SELECT telefone FROM clientes WHERE id = $1`,
+    [clienteId],
+  );
+  const telefone = clientes[0]?.telefone;
+  if (!telefone) return;
+
+  const variantes = variantesDoTelefone(telefone);
+  const limiteAtivos = lerLimitePositivoEnv(
+    'LIMITE_AGENDAMENTOS_ATIVOS_CLIENTE',
+    LIMITE_AGENDAMENTOS_ATIVOS_CLIENTE_PADRAO,
+  );
+  const limite24h = lerLimitePositivoEnv(
+    'LIMITE_OPERACOES_AGENDAMENTO_24H',
+    LIMITE_OPERACOES_AGENDAMENTO_24H_PADRAO,
+  );
+
+  if (operacao === 'criar') {
+    const { rows: ativos } = await pool.query<{ total: number }>(
+      `SELECT COUNT(*)::int AS total
+       FROM agendamentos a
+       JOIN clientes c ON c.id = a.cliente_id
+       WHERE c.telefone = ANY($1::text[])
+         AND a.status IN ('agendado', 'confirmado')
+         AND a.data_hora >= now()`,
+      [variantes],
+    );
+    if ((ativos[0]?.total ?? 0) >= limiteAtivos) {
+      throw new AppError(
+        `Você já atingiu o limite de ${limiteAtivos} agendamentos ativos. Para marcar um novo horário, remarque ou cancele um agendamento em "Ver agendamentos", ou fale com um atendente.`,
+        429,
+      );
+    }
+  }
+
+  const { rows: operacoes } = await pool.query<{ total: number }>(
+    `SELECT (
+       (SELECT COUNT(*)::int
+        FROM agendamentos a
+        JOIN clientes c ON c.id = a.cliente_id
+        WHERE c.telefone = ANY($1::text[])
+          AND a.criado_em >= now() - interval '24 hours')
+       +
+       (SELECT COUNT(*)::int
+        FROM historico_agendamentos h
+        JOIN agendamentos a ON a.id = h.agendamento_id
+        JOIN clientes c ON c.id = a.cliente_id
+        WHERE c.telefone = ANY($1::text[])
+          AND h.data_hora_anterior IS NOT NULL
+          AND h.alterado_em >= now() - interval '24 hours')
+     )::int AS total`,
+    [variantes],
+  );
+
+  if ((operacoes[0]?.total ?? 0) >= limite24h) {
+    throw new AppError(
+      'Você atingiu o limite de agendamentos e reagendamentos nas últimas 24h. Para ajustar seus horários, fale com um atendente.',
+      429,
+    );
+  }
+}
 
 export function dentroDoPrazoDeAlteracaoDoCliente(dataHora: Date): boolean {
   const horasAteAgendamento = (dataHora.getTime() - Date.now()) / (1000 * 60 * 60);
@@ -50,10 +126,16 @@ export async function criarAgendamento(input: {
   servicoId: number;
   dataHora: Date;
   passoMinutos?: number;
+  validarLimitesCliente?: boolean;
 }) {
-  const { clienteId, profissionalId, servicoId, dataHora, passoMinutos } = input;
+  const { clienteId, profissionalId, servicoId, dataHora, passoMinutos, validarLimitesCliente } =
+    input;
 
   return comLockDeProfissional(profissionalId, async () => {
+    if (validarLimitesCliente) {
+      await validarLimitesAntiSpamCliente(clienteId, 'criar');
+    }
+
     const profissional = await buscarProfissionalPorId(profissionalId);
 
     if (!profissional.ativo) {
@@ -460,7 +542,11 @@ export async function marcarComoNaoCompareceu(agendamentoId: number): Promise<Ag
   });
 }
 
-export async function reagendarAgendamento(agendamentoId: number, novaDataHora: Date) {
+export async function reagendarAgendamento(
+  agendamentoId: number,
+  novaDataHora: Date,
+  opcoes?: { passoMinutos?: number; validarLimitesCliente?: boolean },
+) {
   return comLockDeAgendamento(agendamentoId, async () => {
     const agendamento = await buscarPorId(agendamentoId);
 
@@ -469,7 +555,11 @@ export async function reagendarAgendamento(agendamentoId: number, novaDataHora: 
     }
 
     if (!dentroDoPrazoDeAlteracaoDoCliente(new Date(agendamento.data_hora))) {
-      throw new AppError('Remarcação só é permitida até 24h antes do horário agendado');
+      throw new AppError('Reagendamento só é permitido até 24h antes do horário agendado');
+    }
+
+    if (opcoes?.validarLimitesCliente) {
+      await validarLimitesAntiSpamCliente(agendamento.cliente_id, 'remarcar');
     }
 
     const duracaoMinutos = agendamento.duracao_minutos;
@@ -499,6 +589,7 @@ export async function reagendarAgendamento(agendamentoId: number, novaDataHora: 
       duracaoMinutos,
       agendamentoId,
       agendamento.profissional_id,
+      opcoes?.passoMinutos,
     );
 
     return comLockDeProfissional(profissionalId, async () => {
@@ -518,7 +609,20 @@ export async function reagendarAgendamento(agendamentoId: number, novaDataHora: 
         );
       }
 
-      await validarHorarioDisponivel(profissionalId, novaDataHora, duracaoMinutos, agendamentoId);
+      await validarHorarioDisponivel(
+        profissionalId,
+        novaDataHora,
+        duracaoMinutos,
+        agendamentoId,
+        opcoes?.passoMinutos,
+      );
+      await validarConflitoDeHorarioCliente(
+        agendamento.cliente_id,
+        agendamentoId,
+        novaDataHora,
+        duracaoMinutos,
+        true,
+      );
 
       return withTransaction(async (client) => {
         try {
@@ -546,6 +650,11 @@ export async function reagendarAgendamento(agendamentoId: number, novaDataHora: 
           }
           throw error;
         }
+
+        await client.query(
+          `DELETE FROM lembretes_enviados WHERE agendamento_id = $1 AND tipo = 'lembrete_24h'`,
+          [agendamentoId],
+        );
 
         await registrarHistoricoNaTransacao(
           client,
@@ -673,6 +782,11 @@ export async function reagendarComoAdmin(agendamentoId: number, novaDataHora: Da
           }
           throw error;
         }
+
+        await client.query(
+          `DELETE FROM lembretes_enviados WHERE agendamento_id = $1 AND tipo = 'lembrete_24h'`,
+          [agendamentoId],
+        );
 
         await registrarHistoricoNaTransacao(
           client,

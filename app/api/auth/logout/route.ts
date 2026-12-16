@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
 import { invalidarSessoes } from '@/models/usuarioAdmin';
 import { NOME_COOKIE_SESSAO } from '@/infra/sessao';
-import { logger } from '@/infra/logger';
+import { tratarErroApi } from '@/infra/http';
 
 export async function POST() {
   try {
@@ -22,7 +22,6 @@ export async function POST() {
     });
     return response;
   } catch (error) {
-    logger.error({ error }, 'Erro inesperado ao encerrar sessão');
-    return NextResponse.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error, 'Erro inesperado ao encerrar sessão');
   }
 }

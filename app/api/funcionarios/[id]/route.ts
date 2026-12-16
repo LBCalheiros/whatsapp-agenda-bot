@@ -1,6 +1,4 @@
-import { AppError } from '@/infra/errors';
-import { logger } from '@/infra/logger';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { exigirSessao, MAX_INT4, tratarErroApi } from '@/infra/http';
 import { lerJsonRequisicao, validar, validarIdInteiro } from '@/infra/validacao';
 import {
   atualizarFuncionarioComoGerente,
@@ -9,8 +7,6 @@ import {
   excluirFuncionarioPorId,
 } from '@/models/usuarioAdmin';
 import { z } from 'zod';
-
-const MAX_INT4 = 2_147_483_647;
 
 const schemaPatchProprio = z.object({
   email: z.string().trim().email().max(254).optional(),
@@ -25,10 +21,9 @@ const schemaPatchGerente = schemaPatchProprio.extend({
 });
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
+  const { sessao } = auth;
 
   try {
     const { id } = await params;
@@ -41,19 +36,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const funcionario = await buscarFuncionarioPorId(idAlvo);
     return Response.json(funcionario);
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
+  const { sessao } = auth;
 
   try {
     const { id } = await params;
@@ -90,32 +80,22 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     });
     return Response.json(funcionario);
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
-  if (sessao.role !== 'gerente') {
-    return Response.json({ error: 'Só gerentes podem excluir funcionários' }, { status: 403 });
-  }
+  const auth = await exigirSessao({
+    apenasGerente: true,
+    mensagemForbidden: 'Só gerentes podem excluir funcionários',
+  });
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const { id } = await params;
-    await excluirFuncionarioPorId(validarIdInteiro(id), sessao.usuarioId);
+    await excluirFuncionarioPorId(validarIdInteiro(id), auth.sessao.usuarioId);
     return Response.json({ ok: true });
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }

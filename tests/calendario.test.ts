@@ -1,15 +1,18 @@
 import {
   adicionarDiasYYYYMMDD,
   adicionarMesesYYYYMMDD,
+  bloquearSobrepoeDiaBRT,
   calcularColunasDia,
   calcularIntervaloHoras,
   calcularLayoutBlocosSemana,
   criarFiltrosStatusPadrao,
   extrairDataHoraBRT,
+  formatarDataCurtaDDMMYYYY,
   formatarTituloMes,
   formatarTituloSemana,
   gerarGradeMes,
   gerarSemana,
+  normalizarIntervaloDatas,
   obterDiaSemana,
   obterHojeYYYYMMDD,
   obterIdsCanceladosSubstituidos,
@@ -191,5 +194,26 @@ describe('lib/calendario', () => {
     // Cancelado em horário livre (14:00) mantém posição e altura normais
     expect(canceladoLivre.substituido).toBe(false);
     expect(canceladoLivre.topPx).toBe(6 * 56);
+  });
+
+  test('formatarDataCurtaDDMMYYYY e normalizarIntervaloDatas tratam datas e inversões', () => {
+    expect(formatarDataCurtaDDMMYYYY('2026-12-16')).toBe('16/12/2026');
+    expect(normalizarIntervaloDatas('2026-12-20', '2026-12-10')).toEqual({
+      inicio: '2026-12-10',
+      fim: '2026-12-20',
+    });
+    expect(normalizarIntervaloDatas('2026-12-05', '2026-12-15')).toEqual({
+      inicio: '2026-12-05',
+      fim: '2026-12-15',
+    });
+  });
+
+  test('bloquearSobrepoeDiaBRT respeita início/fim em Brasília e fronteira 00:00', () => {
+    const inicio = '2026-12-16T03:00:00.000Z'; // 2026-12-16 00:00 BRT
+    const fim = '2026-12-17T03:00:00.000Z'; // 2026-12-17 00:00 BRT (exclusivo)
+
+    expect(bloquearSobrepoeDiaBRT(inicio, fim, '2026-12-15')).toBe(false);
+    expect(bloquearSobrepoeDiaBRT(inicio, fim, '2026-12-16')).toBe(true);
+    expect(bloquearSobrepoeDiaBRT(inicio, fim, '2026-12-17')).toBe(false);
   });
 });

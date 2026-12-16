@@ -8,6 +8,7 @@ import {
 } from '@/infra/idempotenciaWebhook';
 import { verificarAssinaturaWebhook } from '@/infra/assinaturaWebhook';
 import { compararSegredoSeguro } from '@/infra/seguranca';
+import { mascararTelefone, variantesDoTelefone } from '@/infra/telefone';
 
 export const maxDuration = 60;
 
@@ -37,6 +38,11 @@ type MensagemWhatsapp = {
   button?: { payload: string; text?: string };
 };
 
+type ContatoWhatsapp = {
+  wa_id?: string;
+  profile?: { name?: string };
+};
+
 type StatusEntrega = {
   status: string;
   recipient_id: string;
@@ -55,41 +61,77 @@ function resumirMensagem(message: MensagemWhatsapp) {
   return resumo;
 }
 
-async function processarConteudo(numeroCliente: string, message: MensagemWhatsapp) {
+async function processarConteudo(
+  numeroCliente: string,
+  message: MensagemWhatsapp,
+  nomePerfil?: string,
+) {
+  const opcoes = nomePerfil ? { nomePerfil } : undefined;
   const tipoMensagem = message.type;
 
   if (tipoMensagem === 'text' && message.text) {
-    await processarMensagem(numeroCliente, { tipo: 'texto', valor: message.text.body });
+    await processarMensagem(
+      numeroCliente,
+      { tipo: 'texto', valor: message.text.body },
+      ...(opcoes ? [opcoes] : []),
+    );
   } else if (
     tipoMensagem === 'interactive' &&
     message.interactive?.type === 'button_reply' &&
     message.interactive.button_reply?.id
   ) {
     const titulo = message.interactive.button_reply.title;
-    await processarMensagem(numeroCliente, {
-      tipo: 'botao',
-      id: message.interactive.button_reply.id,
-      ...(titulo ? { titulo } : {}),
-    });
+    await processarMensagem(
+      numeroCliente,
+      {
+        tipo: 'botao',
+        id: message.interactive.button_reply.id,
+        ...(titulo ? { titulo } : {}),
+      },
+      ...(opcoes ? [opcoes] : []),
+    );
   } else if (
     tipoMensagem === 'interactive' &&
     message.interactive?.type === 'list_reply' &&
     message.interactive.list_reply?.id
   ) {
     const titulo = message.interactive.list_reply.title;
-    await processarMensagem(numeroCliente, {
-      tipo: 'botao',
-      id: message.interactive.list_reply.id,
-      ...(titulo ? { titulo } : {}),
-    });
+    await processarMensagem(
+      numeroCliente,
+      {
+        tipo: 'botao',
+        id: message.interactive.list_reply.id,
+        ...(titulo ? { titulo } : {}),
+      },
+      ...(opcoes ? [opcoes] : []),
+    );
   } else if (tipoMensagem === 'button' && message.button?.payload) {
     const titulo = message.button.text;
-    await processarMensagem(numeroCliente, {
-      tipo: 'botao',
-      id: message.button.payload,
-      ...(titulo ? { titulo } : {}),
-    });
+    await processarMensagem(
+      numeroCliente,
+      {
+        tipo: 'botao',
+        id: message.button.payload,
+        ...(titulo ? { titulo } : {}),
+      },
+      ...(opcoes ? [opcoes] : []),
+    );
   }
+}
+
+function extrairNomePerfilContato(
+  contacts: ContatoWhatsapp[] | undefined,
+  numeroCliente: string,
+): string | undefined {
+  if (!Array.isArray(contacts) || contacts.length === 0) return undefined;
+  const variantes = variantesDoTelefone(numeroCliente);
+  const contato =
+    contacts.find((c) => typeof c.wa_id === 'string' && c.wa_id === numeroCliente) ??
+    contacts.find((c) => typeof c.wa_id === 'string' && variantes.includes(c.wa_id));
+  const nome = contato?.profile?.name;
+  if (typeof nome !== 'string') return undefined;
+  const limpo = nome.trim();
+  return limpo.length > 0 ? limpo : undefined;
 }
 
 export async function POST(request: Request) {
@@ -111,6 +153,7 @@ export async function POST(request: Request) {
     entry?: Array<{
       changes?: Array<{
         value?: {
+          contacts?: ContatoWhatsapp[];
           messages?: MensagemWhatsapp[];
           statuses?: StatusEntrega[];
         };
@@ -128,11 +171,6 @@ export async function POST(request: Request) {
   } catch (error) {
     logger.warn({ error }, 'Webhook recebeu JSON inválido');
     return Response.json({ ok: false }, { status: 400 });
-  }
-
-  function mascararTelefone(telefone: string): string {
-    if (telefone.length <= 4) return '****';
-    return `${'*'.repeat(telefone.length - 4)}${telefone.slice(-4)}`;
   }
 
   let quantidadeMensagens = 0;
@@ -164,11 +202,17 @@ export async function POST(request: Request) {
       }
 
       for (const message of value.messages ?? []) {
+        if (typeof message.from !== 'string' || !message.from.trim()) {
+          logger.warn({ id: message.id }, 'Mensagem do webhook sem remetente válido; ignorando');
+          continue;
+        }
+
         quantidadeMensagens++;
 
-        const numeroCliente = message.from;
+        const numeroCliente = message.from.trim();
         const numeroMascarado = mascararTelefone(numeroCliente);
         const messageId = message.id;
+        const nomePerfil = extrairNomePerfilContato(value.contacts, numeroCliente);
 
         logger.info(
           {
@@ -181,11 +225,11 @@ export async function POST(request: Request) {
         if (!messageId) {
           logger.warn(
             { numeroCliente: numeroMascarado },
-            'Mensagem sem message.id — processando sem checagem de duplicidade',
+            'Mensagem sem message.id - processando sem checagem de duplicidade',
           );
 
           try {
-            await processarConteudo(numeroCliente, message);
+            await processarConteudo(numeroCliente, message, nomePerfil);
           } catch (error) {
             logger.error(
               { error, numeroCliente: numeroMascarado },
@@ -213,7 +257,7 @@ export async function POST(request: Request) {
         }
 
         try {
-          await processarConteudo(numeroCliente, message);
+          await processarConteudo(numeroCliente, message, nomePerfil);
         } catch (error) {
           const ehErroPermanente =
             error instanceof AppError && error.statusCode >= 400 && error.statusCode < 500;

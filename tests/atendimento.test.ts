@@ -542,4 +542,56 @@ describe('models/atendimento (integração)', () => {
     ]);
     expect(conv[0].estado).toBe('encerrada');
   });
+
+  it('oculta conversas apenas de bot em listarAtendimentos preservando atendimentos humanos', async () => {
+    const {
+      rows: [clienteSoBot],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [
+      '5511900000604',
+    ]);
+    const {
+      rows: [clienteEscalado],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [
+      '5511900000605',
+    ]);
+
+    try {
+      // Conversa apenas de bot ativa e depois encerrada: ambas ficam ocultas na aba Atendimentos
+      const soBot = await buscarOuCriarConversaBot(clienteSoBot.id);
+      await registrarMensagem(soBot.id, 'cliente', 'oi');
+      await registrarMensagem(soBot.id, 'bot', 'Olá!');
+
+      const padraoAtivo = await listarAtendimentos();
+      expect(padraoAtivo.some((a) => a.id === soBot.id)).toBe(false);
+
+      await encerrarConversaBot(soBot.id);
+      const padraoEncerrado = await listarAtendimentos();
+      expect(padraoEncerrado.some((a) => a.id === soBot.id)).toBe(false);
+      const filtroEncerrado = await listarAtendimentos({ status: 'encerrado' });
+      expect(filtroEncerrado.some((a) => a.id === soBot.id)).toBe(false);
+
+      // Conversa escalada/assumida por humano aparece normalmente enquanto ativa e após encerrada
+      const humano = await iniciarAtendimento(clienteEscalado.id);
+      const comAguardando = await listarAtendimentos();
+      expect(comAguardando.some((a) => a.id === humano.id)).toBe(true);
+
+      await assumirAtendimento(humano.id, funcionarioId);
+      await encerrarAtendimento(humano.id);
+      const comHumanoEncerrado = await listarAtendimentos({ status: 'encerrado' });
+      expect(comHumanoEncerrado.some((a) => a.id === humano.id)).toBe(true);
+    } finally {
+      await pool.query(
+        `DELETE FROM mensagens_atendimento WHERE conversa_atendimento_id IN (
+           SELECT id FROM conversas_atendimento WHERE cliente_id = ANY($1::int[])
+         )`,
+        [[clienteSoBot.id, clienteEscalado.id]],
+      );
+      await pool.query(`DELETE FROM conversas_atendimento WHERE cliente_id = ANY($1::int[])`, [
+        [clienteSoBot.id, clienteEscalado.id],
+      ]);
+      await pool.query(`DELETE FROM clientes WHERE id = ANY($1::int[])`, [
+        [clienteSoBot.id, clienteEscalado.id],
+      ]);
+    }
+  });
 });

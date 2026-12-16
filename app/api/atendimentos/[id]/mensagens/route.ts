@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { exigirSessao, tratarErroApi } from '@/infra/http';
 import { enviarMensagemTexto } from '@/infra/whatsapp';
 import {
   buscarAtendimentoPorId,
@@ -8,7 +8,6 @@ import {
   registrarMensagem,
 } from '@/models/atendimento';
 import { AppError } from '@/infra/errors';
-import { logger } from '@/infra/logger';
 import { lerJsonRequisicao, validar, validarIdInteiro } from '@/infra/validacao';
 import { z } from 'zod';
 
@@ -17,29 +16,21 @@ const schemaEnviarMensagem = z.object({
 });
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const { id } = await params;
     const mensagens = await listarMensagens(validarIdInteiro(id));
     return NextResponse.json(mensagens);
   } catch (error) {
-    if (error instanceof AppError) {
-      return NextResponse.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return NextResponse.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const { id } = await params;
@@ -66,10 +57,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
     return NextResponse.json(mensagem);
   } catch (error) {
-    if (error instanceof AppError) {
-      return NextResponse.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return NextResponse.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }

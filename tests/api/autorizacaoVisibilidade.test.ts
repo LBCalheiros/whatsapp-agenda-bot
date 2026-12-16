@@ -14,6 +14,10 @@ import {
   GET as getFuncionario,
   DELETE as deleteFuncionario,
 } from '@/app/api/funcionarios/[id]/route';
+import { GET as getFuncionarios, POST as postFuncionario } from '@/app/api/funcionarios/route';
+import { POST as postServico } from '@/app/api/servicos/route';
+import { POST as postProfissional } from '@/app/api/profissionais/route';
+import { PUT as putDispConfig } from '@/app/api/disponibilidade/configuracoes/route';
 
 const mockSessao = obterSessaoAtual as jest.Mock;
 
@@ -131,6 +135,39 @@ describe('app/api: autorização por papel e visibilidade de preço (integraçã
             method: 'DELETE',
           }),
           { params: Promise.resolve({ id: String(outroFuncionarioId) }) },
+        ),
+      () => getFuncionarios(),
+      () =>
+        postFuncionario(
+          new Request('http://localhost/api/funcionarios', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ email: 'novo@teste.local', senha: 'senhaSegura123' }),
+          }),
+        ),
+      () =>
+        postServico(
+          new Request('http://localhost/api/servicos', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ nome: 'Novo Servico', duracaoMinutos: 30 }),
+          }),
+        ),
+      () =>
+        postProfissional(
+          new Request('http://localhost/api/profissionais', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ nome: 'Novo Profissional' }),
+          }),
+        ),
+      () =>
+        putDispConfig(
+          new Request('http://localhost/api/disponibilidade/configuracoes', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ antecedenciaMinimaHoras: 2 }),
+          }),
         ),
     ];
 

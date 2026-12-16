@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHash } from 'node:crypto';
 import { pool } from '@/infra/database';
 import {
   enviarMensagemBotoes as enviarMensagemBotoesWhatsapp,
@@ -67,6 +68,8 @@ export const BOTOES_MENU = [
   { id: 'menu_atendente', titulo: 'Falar com atendente' },
 ];
 
+export const TEXTO_MENU_RETORNO = 'Como posso te ajudar?';
+
 export const BOTAO_VOLTAR = [{ id: 'voltar_menu', titulo: 'Voltar' }];
 export const BOTAO_ATENDENTE_E_VOLTAR = [
   { id: 'menu_atendente', titulo: 'Falar com atendente' },
@@ -79,6 +82,8 @@ export type EstadoConversa = {
   estado: string;
   contexto: Record<string, unknown> | null;
   atualizado_em: string;
+  ultima_entrada_hash?: string | null;
+  ultima_entrada_em?: string | null;
 };
 
 export type Entrada =
@@ -163,6 +168,64 @@ export function conversaExpirou(conversa: EstadoConversa): boolean {
   return minutosSemInteracao > TIMEOUT_MINUTOS;
 }
 
+const JANELA_DUPLO_CLIQUE_PADRAO_SEGUNDOS = 3;
+
+const BOTOES_SEM_BLOQUEIO_DUPLO_CLIQUE = new Set([
+  'proxima_pagina_datas',
+  'pagina_anterior_datas',
+  'mais_horarios',
+  'horarios_anteriores',
+  'remarcar_proxima_pagina_datas',
+  'remarcar_pagina_anterior_datas',
+  'remarcar_mais_horarios',
+  'remarcar_horarios_anteriores',
+]);
+
+function obterJanelaDuploCliqueMs(): number {
+  const bruto = process.env.BOT_JANELA_DUPLO_CLIQUE_SEGUNDOS;
+  if (bruto === undefined) return JANELA_DUPLO_CLIQUE_PADRAO_SEGUNDOS * 1000;
+  const segundos = Number(bruto);
+  if (!Number.isFinite(segundos) || segundos <= 0) return 0;
+  return segundos * 1000;
+}
+
+export function calcularHashEntrada(entrada: Entrada, conversa: EstadoConversa): string | null {
+  const janelaMs = obterJanelaDuploCliqueMs();
+  if (janelaMs <= 0) return null;
+  if (entrada.tipo === 'botao' && BOTOES_SEM_BLOQUEIO_DUPLO_CLIQUE.has(entrada.id)) {
+    return null;
+  }
+
+  const contextoSerializado = JSON.stringify(conversa.contexto ?? null);
+  const chaveBruta =
+    entrada.tipo === 'botao'
+      ? `${conversa.estado}:${contextoSerializado}:botao:${entrada.id}`
+      : `${conversa.estado}:${contextoSerializado}:texto:${entrada.valor.trim().toLowerCase()}`;
+  return createHash('sha256').update(chaveBruta).digest('hex');
+}
+
+export function ehDuploClique(hash: string, conversa: EstadoConversa): boolean {
+  const janelaMs = obterJanelaDuploCliqueMs();
+  if (janelaMs <= 0) return false;
+  const agoraMs = Date.now();
+  const ultimaEmMs = conversa.ultima_entrada_em
+    ? new Date(conversa.ultima_entrada_em).getTime()
+    : 0;
+  return (
+    conversa.ultima_entrada_hash === hash && ultimaEmMs > 0 && agoraMs - ultimaEmMs <= janelaMs
+  );
+}
+
+export async function registrarEntradaRecente(telefone: string, hash: string): Promise<void> {
+  const variantes = variantesDoTelefone(telefone);
+  await pool.query(
+    `UPDATE conversas
+     SET ultima_entrada_hash = $1, ultima_entrada_em = now()
+     WHERE telefone = ANY($2::text[])`,
+    [hash, variantes],
+  );
+}
+
 // mensagem inicial personalizada pela empresa; sem personalização, mantém o "Olá!" de sempre
 export async function saudacaoInicial(): Promise<string> {
   const { mensagem_inicial } = await obterConfiguracaoEmpresaSegura();
@@ -172,7 +235,7 @@ export async function saudacaoInicial(): Promise<string> {
 export async function enviarMenu(telefone: string, saudacao = '') {
   await enviarBotoesBot({
     telefone,
-    corpo: saudacao.trim() || SAUDACAO_PADRAO,
+    corpo: saudacao.trim() || TEXTO_MENU_RETORNO,
     botoes: BOTOES_MENU,
   });
 }

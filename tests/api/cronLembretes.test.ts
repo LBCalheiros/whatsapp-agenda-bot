@@ -377,4 +377,100 @@ describe('app/api/cron/lembretes (integração)', () => {
       await pool.query(`DELETE FROM profissionais WHERE id = $1`, [outroProfId]);
     }
   });
+
+  it('bloqueia lembrete para opt-out, pouca antecedência de criação, concorrência e aplica circuit breaker diário', async () => {
+    const limiteOrig = process.env.LIMITE_DIARIO_LEMBRETES;
+    const antecOrig = process.env.LEMBRETE_ANTECEDENCIA_MINIMA_HORAS;
+
+    const {
+      rows: [clienteOptOut],
+    } = await pool.query(
+      `INSERT INTO clientes (telefone, nome, aceita_lembretes)
+       VALUES ('5511900000498', 'OptOut Jest', false) RETURNING id`,
+    );
+
+    try {
+      process.env.LEMBRETE_ANTECEDENCIA_MINIMA_HORAS = '6';
+      process.env.LIMITE_DIARIO_LEMBRETES = '1';
+
+      // 1) Opt-out -> nunca recebe
+      const {
+        rows: [agOptOut],
+      } = await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, lembrete_enviado, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', false, 30, 50) RETURNING id`,
+        [clienteOptOut.id, profissionalId, servicoId, amanhaAs(10)],
+      );
+
+      // 2) Criado com pouquíssima antecedência (criado_em apenas 2h antes da data_hora) -> bloqueado
+      const dataPoucaAntec = amanhaAs(11);
+      const {
+        rows: [agPoucaAntec],
+      } = await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, lembrete_enviado, duracao_minutos, preco, criado_em)
+         VALUES ($1, $2, $3, $4, 'agendado', false, 30, 50, $5) RETURNING id`,
+        [
+          clienteId,
+          profissionalId,
+          servicoId,
+          dataPoucaAntec,
+          new Date(dataPoucaAntec.getTime() - 2 * 3600_000),
+        ],
+      );
+
+      // 3) Dois agendamentos elegíveis -> circuit breaker (LIMITE_DIARIO_LEMBRETES = 1) envia só 1 e trava o 2º
+      const {
+        rows: [agElegivel1],
+      } = await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, lembrete_enviado, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', false, 30, 50) RETURNING id`,
+        [clienteId, profissionalId, servicoId, amanhaAs(12)],
+      );
+      const {
+        rows: [agElegivel2],
+      } = await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, lembrete_enviado, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', false, 30, 50) RETURNING id`,
+        [clienteId, profissionalId, servicoId, amanhaAs(15)],
+      );
+
+      mockEnviarTemplate.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return { messages: [{ id: 'wamid-concorrente' }] };
+      });
+
+      const [res1, res2] = await Promise.all([
+        GET(criarRequest(`Bearer ${CRON_SECRET}`)),
+        GET(criarRequest(`Bearer ${CRON_SECRET}`)),
+      ]);
+      expect(res1.status).toBe(200);
+      expect(res2.status).toBe(200);
+
+      // Apenas 1 lembrete deve ter sido disparado devido ao circuit breaker + idempotência atômica
+      const idsDisparados = mockEnviarTemplate.mock.calls.map(
+        (c) => (c[0].payloadsBotoes as string[])[0],
+      );
+      expect(idsDisparados).not.toContain(`lembrete_confirmar_${agOptOut.id}`);
+      expect(idsDisparados).not.toContain(`lembrete_confirmar_${agPoucaAntec.id}`);
+      expect(idsDisparados).toEqual([`lembrete_confirmar_${agElegivel1.id}`]);
+
+      const { rows: posCircuit } = await pool.query(
+        `SELECT lembrete_enviado FROM agendamentos WHERE id = $1`,
+        [agElegivel2.id],
+      );
+      expect(posCircuit[0].lembrete_enviado).toBe(false);
+    } finally {
+      if (limiteOrig === undefined) delete process.env.LIMITE_DIARIO_LEMBRETES;
+      else process.env.LIMITE_DIARIO_LEMBRETES = limiteOrig;
+      if (antecOrig === undefined) delete process.env.LEMBRETE_ANTECEDENCIA_MINIMA_HORAS;
+      else process.env.LEMBRETE_ANTECEDENCIA_MINIMA_HORAS = antecOrig;
+
+      await pool.query(`DELETE FROM agendamentos WHERE cliente_id = $1`, [clienteOptOut.id]);
+      await pool.query(`DELETE FROM clientes WHERE id = $1`, [clienteOptOut.id]);
+    }
+  });
 });

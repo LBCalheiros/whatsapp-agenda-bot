@@ -6,6 +6,7 @@ import {
   paraInstanteReal,
 } from '@/infra/data';
 import {
+  consultarDatasDisponiveisParaServico,
   consultarHorariosDisponiveis,
   consultarHorariosDisponiveisParaServico,
   consultarProximosHorariosParaServico,
@@ -452,5 +453,67 @@ describe('models/disponibilidade (integração)', () => {
       prof1Id,
     );
     expect(preferencial).toBe(prof1Id);
+  });
+
+  it('consultarDatasDisponiveisParaServico usa <= 4 queries em lote e mantém paridade com consulta dia a dia', async () => {
+    const baseMs = Date.now() + 2 * 24 * 60 * 60 * 1000;
+    const diasJanela = Array.from({ length: 7 }, (_, i) =>
+      formatarDataYYYYMMDD(new Date(baseMs + i * 24 * 60 * 60 * 1000)),
+    );
+
+    for (let dia = 0; dia <= 6; dia++) {
+      await upsertRegraDisponibilidade({
+        profissionalId: prof1Id,
+        diaSemana: dia,
+        horarioInicio: '09:00',
+        horarioFim: '11:00',
+        intervaloMinutos: 45,
+      });
+    }
+
+    // Bloqueia o 2º dia inteiro nos dois profissionais para testar filtro em lote
+    const diaBloqueado = criarDataBRT(diasJanela[1]);
+    await criarBloqueio({
+      profissionalId: prof1Id,
+      inicio: horarioBRT(diaBloqueado, 0, 0),
+      fim: horarioBRT(diaBloqueado, 23, 59),
+      motivo: 'Bloqueio lote Jest',
+    });
+    await criarBloqueio({
+      profissionalId: prof2Id,
+      inicio: horarioBRT(diaBloqueado, 0, 0),
+      fim: horarioBRT(diaBloqueado, 23, 59),
+      motivo: 'Bloqueio lote Jest 2',
+    });
+
+    // Compara contra a consulta individual dia a dia para serviço de 90 min e passoMinutos = 30
+    const esperado: string[] = [];
+    for (const d of diasJanela) {
+      const slots = await consultarHorariosDisponiveisParaServico(
+        servicoId,
+        criarDataBRT(d),
+        90,
+        undefined,
+        30,
+      );
+      if (slots.length > 0) esperado.push(d);
+    }
+
+    const spy = jest.spyOn(pool, 'query');
+    try {
+      const emLote = await consultarDatasDisponiveisParaServico(
+        servicoId,
+        90,
+        diasJanela[0],
+        diasJanela[diasJanela.length - 1],
+        undefined,
+        30,
+      );
+      expect(emLote).toEqual(esperado);
+      expect(emLote).not.toContain(diasJanela[1]);
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(4);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

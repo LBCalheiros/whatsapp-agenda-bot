@@ -40,3 +40,8 @@ export function variantesDoTelefone(telefone: string): string[] {
 
   return [telefone];
 }
+
+export function mascararTelefone(telefone: string): string {
+  if (telefone.length <= 4) return '****';
+  return `${'*'.repeat(telefone.length - 4)}${telefone.slice(-4)}`;
+}
