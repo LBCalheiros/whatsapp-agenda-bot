@@ -4,6 +4,7 @@ import type { CSSProperties } from 'react';
 import Link from 'next/link';
 import { useApi } from '@/hooks/useApi';
 import { precarregarApi } from '@/lib/apiClient';
+import { extrairDataHoraBRT } from '@/lib/calendario';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -33,6 +34,23 @@ type SerieDiaDashboard = {
   faltasCancelados: number;
 };
 
+type AgendamentoEmDiaBloqueado = {
+  id: number;
+  data_hora: string;
+  duracao_minutos: number;
+  status: 'agendado' | 'confirmado';
+  cliente_id: number;
+  cliente_nome: string | null;
+  cliente_telefone: string;
+  profissional_id: number;
+  profissional_nome: string;
+  servico_nome: string;
+  bloqueio_id: number;
+  bloqueio_inicio: string;
+  bloqueio_fim: string;
+  bloqueio_motivo: string | null;
+};
+
 type DashboardData = {
   resumo: {
     agendamentosHoje: number;
@@ -41,6 +59,7 @@ type DashboardData = {
   };
   proximosAgendamentos: Agendamento[];
   atendimentosAguardando: AtendimentoAguardando[];
+  agendamentosEmDiasBloqueados?: AgendamentoEmDiaBloqueado[];
   estatisticas?: {
     ultimos7Dias: SerieDiaDashboard[];
     proximos7Dias: SerieDiaDashboard[];
@@ -209,6 +228,109 @@ export default function PainelDashboardPage() {
 
       {estado.status === 'sucesso' && (
         <>
+          {(estado.dados.agendamentosEmDiasBloqueados?.length ?? 0) > 0 && (
+            <Card
+              role="alert"
+              className="animate-item flex flex-col gap-3 border-[var(--status-danger-border)] bg-[var(--status-danger-bg)]"
+            >
+              <div className="flex items-start gap-3">
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--status-danger-ink)]/12 text-[var(--status-danger-ink)] ring-1 ring-inset ring-[var(--status-danger-border)]"
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    className="h-5 w-5"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"
+                    />
+                  </svg>
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-sm font-bold text-[var(--status-danger-ink)] sm:text-base">
+                    {estado.dados.agendamentosEmDiasBloqueados!.length === 1
+                      ? 'Atenção: 1 agendamento em dia bloqueado'
+                      : `Atenção: ${estado.dados.agendamentosEmDiasBloqueados!.length} agendamentos em dias bloqueados`}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-tinta-secundaria">
+                    Esses agendamentos continuam ativos mesmo com o bloqueio na agenda. Reagende o
+                    horário ou comunique diretamente o cliente para confirmar como proceder.
+                  </p>
+                </div>
+              </div>
+
+              <ul className="flex flex-col gap-2">
+                {estado.dados.agendamentosEmDiasBloqueados!.slice(0, 5).map((item) => {
+                  const dataBRT = extrairDataHoraBRT(item.data_hora).data;
+                  return (
+                    <li
+                      key={item.id}
+                      className="flex flex-col justify-between gap-2.5 rounded-xl border border-[var(--status-danger-border)] bg-elevated/90 p-3 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-tinta">
+                            {item.cliente_nome ?? item.cliente_telefone}
+                          </span>
+                          <Badge tom="perigo" className="text-[10px]">
+                            {item.status === 'confirmado' ? 'Confirmado' : 'Agendado'}
+                          </Badge>
+                          <span className="font-mono text-xs font-medium text-[var(--status-danger-ink)] tabular-nums">
+                            {formatarDataHora(item.data_hora)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-tinta-secundaria">
+                          {item.servico_nome} · {item.profissional_nome}
+                          {item.bloqueio_motivo ? ` · Bloqueio: ${item.bloqueio_motivo}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <Link
+                          href={`/painel/agenda?aba=calendario&data=${dataBRT}`}
+                          prefetch
+                          className="foco-visivel inline-flex min-h-[32px] items-center rounded-lg border border-borda bg-elevated px-2.5 py-1 text-xs font-semibold text-tinta transition-colors hover:border-borda-forte hover:bg-subtle"
+                        >
+                          Ver no calendário
+                        </Link>
+                        <Link
+                          href={`/painel/atendimentos?cliente=${encodeURIComponent(item.cliente_telefone)}`}
+                          prefetch
+                          className="foco-visivel inline-flex min-h-[32px] items-center rounded-lg bg-[var(--status-danger-ink)] px-2.5 py-1 text-xs font-semibold text-white transition-opacity hover:opacity-90 dark:text-canvas"
+                        >
+                          Comunicar cliente
+                        </Link>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {estado.dados.agendamentosEmDiasBloqueados!.length > 5 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--status-danger-border)] pt-2 text-xs">
+                  <span className="font-medium text-[var(--status-danger-ink)]">
+                    +{estado.dados.agendamentosEmDiasBloqueados!.length - 5} outros agendamentos em
+                    dias bloqueados
+                  </span>
+                  <Link
+                    href="/painel/agenda?aba=calendario"
+                    prefetch
+                    className="foco-visivel rounded font-semibold text-[var(--status-danger-ink)] hover:underline"
+                  >
+                    Abrir calendário
+                  </Link>
+                </div>
+              )}
+            </Card>
+          )}
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Link
               href="/painel/agenda?aba=proximos&periodo=hoje"

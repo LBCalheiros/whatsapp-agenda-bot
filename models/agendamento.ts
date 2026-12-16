@@ -292,9 +292,11 @@ export async function criarAgendamentoManual(input: {
 export {
   DIAS_HISTORICO,
   listarAgendamentos,
+  listarAgendamentosEmDiasBloqueados,
   contarResumoAgendamentosFuturos,
   obterEstatisticasDashboard,
   calcularReceita,
+  type AgendamentoEmBloqueio,
 } from '@/models/agendamento/consultas';
 export {
   contarAgendamentosAntigos,

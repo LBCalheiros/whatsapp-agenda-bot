@@ -41,7 +41,7 @@ function prefixosRelacionados(caminhoMutado: string): string[] {
     return ['/api/clientes', '/api/agendamentos', '/api/atendimentos', '/api/dashboard'];
   }
   if (base.startsWith('/api/disponibilidade')) {
-    return ['/api/disponibilidade'];
+    return ['/api/disponibilidade', '/api/dashboard'];
   }
   if (base.startsWith('/api/servicos')) {
     return ['/api/servicos', '/api/profissionais', '/api/agendamentos'];

@@ -130,6 +130,66 @@ export async function listarAgendamentos(filtros: {
   return rows;
 }
 
+export type AgendamentoEmBloqueio = {
+  id: number;
+  data_hora: string;
+  duracao_minutos: number;
+  status: 'agendado' | 'confirmado';
+  cliente_id: number;
+  cliente_nome: string | null;
+  cliente_telefone: string;
+  profissional_id: number;
+  profissional_nome: string;
+  servico_nome: string;
+  bloqueio_id: number;
+  bloqueio_inicio: string;
+  bloqueio_fim: string;
+  bloqueio_motivo: string | null;
+};
+
+export async function listarAgendamentosEmDiasBloqueados(
+  agora: Date = new Date(),
+): Promise<AgendamentoEmBloqueio[]> {
+  const inicioHoje = inicioDoDiaBRT(agora);
+
+  const { rows } = await pool.query<AgendamentoEmBloqueio>(
+    `SELECT *
+     FROM (
+       SELECT DISTINCT ON (a.id)
+         a.id,
+         a.data_hora,
+         a.duracao_minutos,
+         a.status,
+         a.cliente_id,
+         c.nome AS cliente_nome,
+         c.telefone AS cliente_telefone,
+         a.profissional_id,
+         p.nome AS profissional_nome,
+         s.nome AS servico_nome,
+         b.id AS bloqueio_id,
+         b.inicio AS bloqueio_inicio,
+         b.fim AS bloqueio_fim,
+         b.motivo AS bloqueio_motivo
+       FROM agendamentos a
+       JOIN clientes c ON c.id = a.cliente_id
+       JOIN profissionais p ON p.id = a.profissional_id
+       JOIN servicos s ON s.id = a.servico_id
+       JOIN indisponibilidades b
+         ON b.profissional_id = a.profissional_id
+        AND b.fim > $1
+        AND a.data_hora < b.fim
+        AND a.data_hora + make_interval(mins => a.duracao_minutos) > b.inicio
+       WHERE a.status IN ('agendado', 'confirmado')
+         AND a.data_hora >= $1
+       ORDER BY a.id, b.inicio ASC
+     ) conflitos
+     ORDER BY conflitos.data_hora ASC, conflitos.id ASC`,
+    [inicioHoje],
+  );
+
+  return rows;
+}
+
 export async function contarResumoAgendamentosFuturos(
   agora: Date,
   fimDeHoje: Date,

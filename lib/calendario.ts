@@ -322,6 +322,32 @@ export function bloquearSobrepoeDiaBRT(
   return inicioBloqueioMs < fimDiaExclusivoMs && fimBloqueioMs > inicioDiaMs;
 }
 
+export function agendamentoConflitaComBloqueio(
+  agendamento: {
+    data_hora: string;
+    duracao_minutos: number;
+    profissional_id: number;
+    status: StatusAgendamentoCalendario;
+  },
+  bloqueios: { profissional_id: number; inicio: string; fim: string }[],
+): boolean {
+  if (agendamento.status !== 'agendado' && agendamento.status !== 'confirmado') {
+    return false;
+  }
+
+  const inicioAgMs = new Date(agendamento.data_hora).getTime();
+  if (Number.isNaN(inicioAgMs)) return false;
+  const fimAgMs = inicioAgMs + Math.max(0, agendamento.duracao_minutos) * 60_000;
+
+  return bloqueios.some((b) => {
+    if (b.profissional_id !== agendamento.profissional_id) return false;
+    const inicioBloqueioMs = new Date(b.inicio).getTime();
+    const fimBloqueioMs = new Date(b.fim).getTime();
+    if (Number.isNaN(inicioBloqueioMs) || Number.isNaN(fimBloqueioMs)) return false;
+    return inicioAgMs < fimBloqueioMs && fimAgMs > inicioBloqueioMs;
+  });
+}
+
 function capitalizar(texto: string): string {
   if (!texto) return texto;
   return texto.charAt(0).toUpperCase() + texto.slice(1);

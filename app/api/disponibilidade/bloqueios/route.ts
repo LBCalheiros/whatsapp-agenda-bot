@@ -1,8 +1,37 @@
 import { exigirSessao, tratarErroApi } from '@/infra/http';
 import { resolverProfissionalAutorizado } from '@/infra/autorizacaoProfissional';
 import { lerJsonRequisicao, validar, validarIdOpcional } from '@/infra/validacao';
-import { criarBloqueio, listarBloqueios, obterProfissionalPadrao } from '@/models/disponibilidade';
+import { criarDataBRT, fimDoDiaBRT, inicioDoDiaBRT } from '@/infra/data';
+import {
+  criarBloqueio,
+  listarBloqueios,
+  listarBloqueiosNoPeriodo,
+  obterProfissionalPadrao,
+} from '@/models/disponibilidade';
 import { z } from 'zod';
+
+function schemaDataBRT() {
+  return z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use o formato YYYY-MM-DD')
+    .transform((valor, contexto) => {
+      try {
+        return criarDataBRT(valor);
+      } catch {
+        contexto.addIssue({ code: 'custom', message: 'Data inválida' });
+        return z.NEVER;
+      }
+    });
+}
+
+const schemaListarBloqueiosAgenda = z
+  .object({
+    dataInicio: schemaDataBRT(),
+    dataFim: schemaDataBRT(),
+  })
+  .refine((dados) => dados.dataInicio.getTime() <= dados.dataFim.getTime(), {
+    message: 'dataInicio deve ser anterior ou igual a dataFim',
+  });
 
 const schemaCriarBloqueio = z.object({
   inicio: z.coerce.date(),
@@ -17,6 +46,19 @@ export async function GET(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
+
+    if (searchParams.get('escopo') === 'agenda') {
+      const dados = validar(schemaListarBloqueiosAgenda, {
+        dataInicio: searchParams.get('dataInicio'),
+        dataFim: searchParams.get('dataFim'),
+      });
+      const bloqueios = await listarBloqueiosNoPeriodo(
+        inicioDoDiaBRT(dados.dataInicio),
+        fimDoDiaBRT(dados.dataFim),
+      );
+      return Response.json(bloqueios);
+    }
+
     const profissionalIdParam = searchParams.get('profissionalId');
 
     const profissionalId = resolverProfissionalAutorizado(

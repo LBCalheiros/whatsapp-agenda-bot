@@ -19,6 +19,7 @@ import { SecaoServico } from './SecaoServico';
 import { SecaoReceita } from './SecaoReceita';
 import {
   AgendamentoCalendario,
+  caminhoBloqueiosCalendarioMesAtual,
   caminhoCalendarioMesAtual,
   PainelDiaCalendario,
   SecaoCalendario,
@@ -89,6 +90,8 @@ function AgendaConteudo() {
   const periodoParam = searchParams.get('periodo');
   const modoParam = searchParams.get('modo') === 'semana' ? 'semana' : 'mes';
   const semanaAPartirDeHoje = searchParams.get('inicio') === 'hoje';
+  const dataBruta = searchParams.get('data');
+  const dataParam = dataBruta && /^\d{4}-\d{2}-\d{2}$/.test(dataBruta) ? dataBruta : undefined;
 
   const [abaEscolhida, setAba] = useState<Aba>(
     abaParam && ABAS_VALIDAS.has(abaParam) ? (abaParam as Aba) : 'proximos',
@@ -130,7 +133,12 @@ function AgendaConteudo() {
   const aba: Aba = abaEscolhida === 'receita' && !souGerente ? 'proximos' : abaEscolhida;
   const abaLista = aba === 'proximos' || aba === 'historico';
 
-  const calendario = useEstadoCalendario(aba === 'calendario', modoParam, semanaAPartirDeHoje);
+  const calendario = useEstadoCalendario(
+    aba === 'calendario',
+    modoParam,
+    semanaAPartirDeHoje,
+    dataParam,
+  );
 
   const servicosEstado = useApiPolling<Servico[]>('/api/servicos', 60000);
   const servicos = servicosEstado.status === 'sucesso' ? servicosEstado.dados : [];
@@ -415,7 +423,7 @@ function AgendaConteudo() {
     if (alvo === 'proximos') {
       precarregarApi(['/api/agendamentos?apenasFuturos=true&incluirAtivosPassados=true']);
     } else if (alvo === 'calendario') {
-      precarregarApi([caminhoCalendarioMesAtual()]);
+      precarregarApi([caminhoCalendarioMesAtual(), caminhoBloqueiosCalendarioMesAtual()]);
     } else if (alvo === 'historico') {
       precarregarApi(['/api/agendamentos?historico=true']);
     } else if (alvo === 'receita') {
@@ -605,7 +613,7 @@ function AgendaConteudo() {
             <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,420px)_minmax(0,1fr)] xl:grid-cols-[minmax(380px,460px)_minmax(0,1fr)]">
               <section
                 aria-label="Lista de agendamentos"
-                className={`min-h-0 flex-col overflow-y-auto pr-0.5 lg:flex ${
+                className={`min-h-0 flex-col overflow-y-auto pr-3 lg:flex ${
                   mostrandoDetalheMobile ? 'hidden' : 'flex'
                 }`}
               >

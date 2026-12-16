@@ -4,6 +4,7 @@ import { ocultarPrecosParaNaoGerente } from '@/infra/visibilidade';
 import {
   contarResumoAgendamentosFuturos,
   listarAgendamentos,
+  listarAgendamentosEmDiasBloqueados,
   obterEstatisticasDashboard,
 } from '@/models/agendamento';
 import { listarAtendimentos } from '@/models/atendimento';
@@ -20,13 +21,19 @@ export async function GET() {
     const fimDeHoje = fimDoDiaBRT(agora);
     const fimDaSemana = new Date(agora.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-    const [contagens, proximosAgendamentos, atendimentosAguardando, estatisticas] =
-      await Promise.all([
-        contarResumoAgendamentosFuturos(agora, fimDeHoje, fimDaSemana),
-        listarAgendamentos({ apenasFuturos: true, limite: LIMITE_PROXIMOS_AGENDAMENTOS }),
-        listarAtendimentos({ status: 'aguardando_humano' }),
-        obterEstatisticasDashboard(agora),
-      ]);
+    const [
+      contagens,
+      proximosAgendamentos,
+      atendimentosAguardando,
+      estatisticas,
+      agendamentosEmDiasBloqueados,
+    ] = await Promise.all([
+      contarResumoAgendamentosFuturos(agora, fimDeHoje, fimDaSemana),
+      listarAgendamentos({ apenasFuturos: true, limite: LIMITE_PROXIMOS_AGENDAMENTOS }),
+      listarAtendimentos({ status: 'aguardando_humano' }),
+      obterEstatisticasDashboard(agora),
+      listarAgendamentosEmDiasBloqueados(agora),
+    ]);
 
     return NextResponse.json({
       resumo: {
@@ -40,6 +47,7 @@ export async function GET() {
       ),
       atendimentosAguardando,
       estatisticas,
+      agendamentosEmDiasBloqueados,
     });
   } catch (error) {
     return tratarErroApi(error, 'Erro inesperado ao carregar o dashboard');

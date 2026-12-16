@@ -117,12 +117,43 @@ export async function criarBloqueio(input: {
   return rows[0];
 }
 
+export type BloqueioNoPeriodo = {
+  id: number;
+  profissional_id: number;
+  profissional_nome: string;
+  inicio: string;
+  fim: string;
+  motivo: string | null;
+};
+
 export async function listarBloqueios(profissionalId: number) {
   const { rows } = await pool.query(
     `SELECT * FROM indisponibilidades
      WHERE profissional_id = $1 AND fim >= now()
      ORDER BY inicio`,
     [profissionalId],
+  );
+  return rows;
+}
+
+export async function listarBloqueiosNoPeriodo(
+  inicioPeriodo: Date,
+  fimPeriodo: Date,
+): Promise<BloqueioNoPeriodo[]> {
+  const { rows } = await pool.query<BloqueioNoPeriodo>(
+    `SELECT
+       i.id,
+       i.profissional_id,
+       p.nome AS profissional_nome,
+       i.inicio,
+       i.fim,
+       i.motivo
+     FROM indisponibilidades i
+     JOIN profissionais p ON p.id = i.profissional_id
+     WHERE i.inicio < $2
+       AND i.fim > $1
+     ORDER BY i.inicio ASC, i.id ASC`,
+    [inicioPeriodo, fimPeriodo],
   );
   return rows;
 }
