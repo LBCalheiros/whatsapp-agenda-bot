@@ -24,6 +24,7 @@ type Agendamento = {
   lembrete_enviado: boolean;
   observacoes: string | null;
   duracao_minutos: number;
+  intervalo_minutos: number;
   preco: string | null;
 };
 
@@ -157,7 +158,7 @@ export async function criarAgendamento(input: {
     }
 
     const { rows: servicos } = await pool.query(
-      `SELECT duracao_minutos, preco
+      `SELECT duracao_minutos, intervalo_minutos, preco
        FROM servicos
        WHERE id = $1 AND ativo = true`,
       [servicoId],
@@ -168,18 +169,25 @@ export async function criarAgendamento(input: {
     }
 
     const duracaoMinutos = servicos[0].duracao_minutos;
+    const intervaloMinutos = servicos[0].intervalo_minutos ?? 0;
     const preco = servicos[0].preco;
 
-    await validarHorarioDisponivel(profissionalId, dataHora, duracaoMinutos);
+    await validarHorarioDisponivel(
+      profissionalId,
+      dataHora,
+      duracaoMinutos,
+      undefined,
+      intervaloMinutos,
+    );
     await validarConflitoDeHorarioCliente(clienteId, 0, dataHora, duracaoMinutos, true);
 
     try {
       const { rows } = await pool.query(
         `INSERT INTO agendamentos
-         (cliente_id, profissional_id, servico_id, data_hora, duracao_minutos, preco)
-         VALUES ($1, $2, $3, $4, $5, $6)
+         (cliente_id, profissional_id, servico_id, data_hora, duracao_minutos, intervalo_minutos, preco)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING *`,
-        [clienteId, profissionalId, servicoId, dataHora, duracaoMinutos, preco],
+        [clienteId, profissionalId, servicoId, dataHora, duracaoMinutos, intervaloMinutos, preco],
       );
 
       return rows[0] as Agendamento;
@@ -236,7 +244,13 @@ export async function criarAgendamentoManual(input: {
       throw new AppError('Esse profissional não atende esse serviço');
     }
 
-    await validarConflitoDeHorario(profissionalId, 0, dataHora, servico.duracao_minutos);
+    await validarConflitoDeHorario(
+      profissionalId,
+      0,
+      dataHora,
+      servico.duracao_minutos,
+      servico.intervalo_minutos ?? 0,
+    );
 
     // só aqui, com tudo validado, para não deixar cliente órfão por causa de erro de regra
     const cliente = await buscarOuCriarClienteManual(telefone, nomeCliente);
@@ -246,8 +260,8 @@ export async function criarAgendamentoManual(input: {
     try {
       const { rows } = await pool.query(
         `INSERT INTO agendamentos
-         (cliente_id, profissional_id, servico_id, data_hora, duracao_minutos, preco, observacoes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         (cliente_id, profissional_id, servico_id, data_hora, duracao_minutos, intervalo_minutos, preco, observacoes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING *`,
         [
           cliente.id,
@@ -255,6 +269,7 @@ export async function criarAgendamentoManual(input: {
           servicoId,
           dataHora,
           servico.duracao_minutos,
+          servico.intervalo_minutos ?? 0,
           servico.preco,
           observacoes,
         ],
@@ -278,6 +293,7 @@ export {
   DIAS_HISTORICO,
   listarAgendamentos,
   contarResumoAgendamentosFuturos,
+  obterEstatisticasDashboard,
   calcularReceita,
 } from '@/models/agendamento/consultas';
 export {
@@ -468,6 +484,7 @@ export async function alterarServicoDoAgendamento(
           agendamentoId,
           new Date(agendamento.data_hora),
           servico.duracao_minutos,
+          servico.intervalo_minutos ?? 0,
         );
       } catch (error) {
         if (error instanceof AppError) {
@@ -481,10 +498,16 @@ export async function alterarServicoDoAgendamento(
       return withTransaction(async (client) => {
         const { rows } = await client.query(
           `UPDATE agendamentos
-           SET servico_id = $1, duracao_minutos = $2, preco = $3
-           WHERE id = $4 AND status = 'agendado'
+           SET servico_id = $1, duracao_minutos = $2, intervalo_minutos = $3, preco = $4
+           WHERE id = $5 AND status = 'agendado'
            RETURNING *`,
-          [servico.id, servico.duracao_minutos, servico.preco, agendamentoId],
+          [
+            servico.id,
+            servico.duracao_minutos,
+            servico.intervalo_minutos ?? 0,
+            servico.preco,
+            agendamentoId,
+          ],
         );
 
         if (rows.length === 0) {
@@ -555,6 +578,7 @@ export async function reagendarAgendamento(
     }
 
     const duracaoMinutos = agendamento.duracao_minutos;
+    const intervaloMinutos = agendamento.intervalo_minutos ?? 0;
 
     const { rows: limites } = await pool.query(
       `SELECT MIN(p.antecedencia_minima_horas)::int AS minima
@@ -600,7 +624,13 @@ export async function reagendarAgendamento(
         );
       }
 
-      await validarHorarioDisponivel(profissionalId, novaDataHora, duracaoMinutos, agendamentoId);
+      await validarHorarioDisponivel(
+        profissionalId,
+        novaDataHora,
+        duracaoMinutos,
+        agendamentoId,
+        intervaloMinutos,
+      );
       await validarConflitoDeHorarioCliente(
         agendamento.cliente_id,
         agendamentoId,
@@ -660,6 +690,7 @@ async function validarConflitoDeHorario(
   agendamentoId: number,
   novaDataHora: Date,
   duracaoMinutos: number,
+  intervaloMinutos = 0,
 ) {
   const { rows } = await pool.query(
     `SELECT 1
@@ -668,11 +699,11 @@ async function validarConflitoDeHorario(
        AND a.id <> $2
        AND a.status IN ('agendado', 'confirmado')
        AND a.data_hora <
-           $3::timestamptz + make_interval(mins => $4::integer)
+           $3::timestamptz + make_interval(mins => ($4::integer + $5::integer))
        AND a.data_hora +
-           make_interval(mins => a.duracao_minutos) > $3::timestamptz
+           make_interval(mins => (a.duracao_minutos + a.intervalo_minutos)) > $3::timestamptz
      LIMIT 1`,
-    [profissionalId, agendamentoId, novaDataHora, duracaoMinutos],
+    [profissionalId, agendamentoId, novaDataHora, duracaoMinutos, intervaloMinutos],
   );
 
   if (rows.length > 0) {
@@ -733,6 +764,7 @@ export async function reagendarComoAdmin(agendamentoId: number, novaDataHora: Da
         agendamentoId,
         novaDataHora,
         agendamento.duracao_minutos,
+        agendamento.intervalo_minutos ?? 0,
       );
       await validarConflitoDeHorarioCliente(
         agendamento.cliente_id,

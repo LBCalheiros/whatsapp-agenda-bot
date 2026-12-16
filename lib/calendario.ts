@@ -252,6 +252,26 @@ export function gerarSemana(dataReferenciaStr: string): IntervaloCalendario {
   };
 }
 
+export function gerarProximos7Dias(dataInicioStr: string): IntervaloCalendario {
+  const mesPrefixo = dataInicioStr.slice(0, 7);
+
+  const dias: DiaGradeCalendario[] = [];
+  for (let i = 0; i < 7; i += 1) {
+    const data = adicionarDiasYYYYMMDD(dataInicioStr, i);
+    dias.push({
+      data,
+      diaNumero: Number(data.slice(8, 10)),
+      mesAtual: data.startsWith(mesPrefixo),
+    });
+  }
+
+  return {
+    inicio: dias[0].data,
+    fim: dias[6].data,
+    dias,
+  };
+}
+
 export function extrairDataHoraBRT(iso: string): DataHoraBRT {
   const partes = new Intl.DateTimeFormat('en-CA', {
     timeZone: FUSO_BRASILIA,

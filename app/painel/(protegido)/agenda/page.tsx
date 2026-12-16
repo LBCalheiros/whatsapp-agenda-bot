@@ -1,7 +1,6 @@
 'use client';
 
 import { Suspense, useEffect, useMemo, useState, FormEvent } from 'react';
-import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError, precarregarApi } from '@/lib/apiClient';
@@ -76,11 +75,27 @@ function linkWhatsapp(telefone: string): string {
   return `https://wa.me/${telefone.replace(/\D/g, '')}`;
 }
 
+const ABAS_VALIDAS: ReadonlySet<string> = new Set([
+  'proximos',
+  'calendario',
+  'historico',
+  'receita',
+]);
+const PERIODOS_VALIDOS: ReadonlySet<string> = new Set(['todos', 'hoje', 'semana', 'mes']);
+
 function AgendaConteudo() {
   const searchParams = useSearchParams();
+  const abaParam = searchParams.get('aba');
+  const periodoParam = searchParams.get('periodo');
+  const modoParam = searchParams.get('modo') === 'semana' ? 'semana' : 'mes';
+  const semanaAPartirDeHoje = searchParams.get('inicio') === 'hoje';
 
-  const [abaEscolhida, setAba] = useState<Aba>('proximos');
-  const [periodo, setPeriodo] = useState<Periodo>('todos');
+  const [abaEscolhida, setAba] = useState<Aba>(
+    abaParam && ABAS_VALIDAS.has(abaParam) ? (abaParam as Aba) : 'proximos',
+  );
+  const [periodo, setPeriodo] = useState<Periodo>(
+    periodoParam && PERIODOS_VALIDOS.has(periodoParam) ? (periodoParam as Periodo) : 'todos',
+  );
   const [filtroServicoId, setFiltroServicoId] = useState('');
   const [filtroCliente, setFiltroCliente] = useState(searchParams.get('cliente') ?? '');
   const [filtroStatusHistorico, setFiltroStatusHistorico] = useState<
@@ -98,7 +113,9 @@ function AgendaConteudo() {
   const [limpando, setLimpando] = useState(false);
   const [erroLimpeza, setErroLimpeza] = useState<string | null>(null);
   const [resultadoLimpeza, setResultadoLimpeza] = useState<string | null>(null);
-  const [filtroClienteDebounced, setFiltroClienteDebounced] = useState('');
+  const [filtroClienteDebounced, setFiltroClienteDebounced] = useState(() =>
+    (searchParams.get('cliente') ?? '').trim(),
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -113,7 +130,7 @@ function AgendaConteudo() {
   const aba: Aba = abaEscolhida === 'receita' && !souGerente ? 'proximos' : abaEscolhida;
   const abaLista = aba === 'proximos' || aba === 'historico';
 
-  const calendario = useEstadoCalendario(aba === 'calendario');
+  const calendario = useEstadoCalendario(aba === 'calendario', modoParam, semanaAPartirDeHoje);
 
   const servicosEstado = useApiPolling<Servico[]>('/api/servicos', 60000);
   const servicos = servicosEstado.status === 'sucesso' ? servicosEstado.dados : [];
@@ -682,12 +699,21 @@ function AgendaConteudo() {
                     >
                       Editar nome
                     </button>
-                    <Link
-                      href={`/painel/atendimentos?cliente=${encodeURIComponent(selecionado.cliente_telefone)}`}
-                      className="foco-visivel rounded text-xs font-medium text-acento hover:underline"
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFiltroCliente(
+                          filtroCliente === selecionado.cliente_telefone
+                            ? ''
+                            : selecionado.cliente_telefone,
+                        )
+                      }
+                      className="foco-visivel cursor-pointer rounded text-xs font-medium text-acento hover:underline"
                     >
-                      Filtrar atendimentos deste cliente
-                    </Link>
+                      {filtroCliente === selecionado.cliente_telefone
+                        ? 'Limpar filtro do cliente'
+                        : 'Filtrar agendamentos deste cliente'}
+                    </button>
                   </div>
                   <Badge tom={TONS_STATUS[selecionado.status]}>
                     {ROTULOS_STATUS[selecionado.status]}

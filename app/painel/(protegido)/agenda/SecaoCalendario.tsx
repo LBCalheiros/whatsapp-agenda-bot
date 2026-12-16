@@ -18,8 +18,10 @@ import {
   formatarCabecalhoDia,
   formatarTituloSemana,
   gerarGradeMes,
+  gerarProximos7Dias,
   gerarSemana,
   MESES_NOMES,
+  obterDiaSemana,
   obterHojeYYYYMMDD,
   obterIdsCanceladosSubstituidos,
   ordenarItensCalendarioDia,
@@ -129,9 +131,16 @@ export function caminhoCalendarioMesAtual(agora: Date = new Date()): string {
   return `/api/agendamentos?dataInicio=${grade.inicio}&dataFim=${grade.fim}`;
 }
 
-export function useEstadoCalendario(ativo: boolean) {
+export function useEstadoCalendario(
+  ativo: boolean,
+  modoInicial: ModoCalendario = 'mes',
+  inicioSemanaAPartirDaReferenciaInicial = false,
+) {
   const hoje = useMemo(() => obterHojeYYYYMMDD(), []);
-  const [modo, setModo] = useState<ModoCalendario>('mes');
+  const [modo, setModo] = useState<ModoCalendario>(modoInicial);
+  const [semanaAPartirDaReferencia, setSemanaAPartirDaReferencia] = useState<boolean>(
+    inicioSemanaAPartirDaReferenciaInicial,
+  );
   const [dataReferencia, setDataReferencia] = useState<string>(hoje);
   const [diaSelecionado, setDiaSelecionado] = useState<string>(hoje);
   const [agendamentoDestacadoId, setAgendamentoDestacadoId] = useState<number | null>(null);
@@ -145,10 +154,12 @@ export function useEstadoCalendario(ativo: boolean) {
     setFiltrosStatus(lerCookieFiltros());
   }, []);
 
-  const intervalo = useMemo(
-    () => (modo === 'mes' ? gerarGradeMes(dataReferencia) : gerarSemana(dataReferencia)),
-    [modo, dataReferencia],
-  );
+  const intervalo = useMemo(() => {
+    if (modo === 'mes') return gerarGradeMes(dataReferencia);
+    return semanaAPartirDaReferencia
+      ? gerarProximos7Dias(dataReferencia)
+      : gerarSemana(dataReferencia);
+  }, [modo, dataReferencia, semanaAPartirDaReferencia]);
 
   const caminho = useMemo(() => {
     if (!ativo) return null;
@@ -242,6 +253,9 @@ export function useEstadoCalendario(ativo: boolean) {
     const alvo = dataAlvo ?? diaSelecionado;
     setTransicao(novoModo === 'semana' ? 'zoom-in' : 'zoom-out');
     setModo(novoModo);
+    if (novoModo === 'mes') {
+      setSemanaAPartirDaReferencia(false);
+    }
     setDataReferencia(alvo);
     setDiaSelecionado(alvo);
   }
@@ -872,7 +886,7 @@ export function SecaoCalendario({
               {/* Card compacto (< 560px): faixa de 7 dias + linha do tempo do dia selecionado */}
               <div className="flex flex-col gap-3 @[560px]:hidden">
                 <div className="grid grid-cols-7 gap-1">
-                  {intervalo.dias.map((dia, indice) => {
+                  {intervalo.dias.map((dia) => {
                     const itensDia = porDia.get(dia.data) ?? [];
                     const ehHoje = dia.data === hoje;
                     const selecionado = dia.data === diaSelecionado;
@@ -890,7 +904,7 @@ export function SecaoCalendario({
                         }`}
                       >
                         <span className="text-[10px] font-semibold uppercase opacity-75">
-                          {DIAS_SEMANA_CURTOS[indice]}
+                          {DIAS_SEMANA_CURTOS[obterDiaSemana(dia.data)]}
                         </span>
                         <span
                           className={`inline-flex h-6 w-6 items-center justify-center rounded-full font-mono text-xs font-bold tabular-nums ${
@@ -1004,7 +1018,7 @@ export function SecaoCalendario({
               <div className="hidden min-h-0 flex-1 flex-col @[560px]:flex">
                 <div className="grid grid-cols-[3.25rem_repeat(7,minmax(0,1fr))] border-b border-borda pb-2">
                   <div />
-                  {intervalo.dias.map((dia, indice) => {
+                  {intervalo.dias.map((dia) => {
                     const ehHoje = dia.data === hoje;
                     const selecionado = dia.data === diaSelecionado;
                     return (
@@ -1021,7 +1035,7 @@ export function SecaoCalendario({
                         }`}
                       >
                         <span className="text-[11px] font-semibold text-tinta-suave uppercase">
-                          {DIAS_SEMANA_CURTOS[indice]}
+                          {DIAS_SEMANA_CURTOS[obterDiaSemana(dia.data)]}
                         </span>
                         <span
                           className={`mt-0.5 inline-flex h-7 w-7 items-center justify-center rounded-full font-mono text-xs font-bold tabular-nums ${

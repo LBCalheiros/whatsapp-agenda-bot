@@ -6,6 +6,7 @@ import { z } from 'zod';
 const schemaPatchServico = z.object({
   nome: z.string().trim().min(1).max(100).optional(),
   duracaoMinutos: z.number().int().positive().max(1440).optional(),
+  intervaloMinutos: z.number().int().min(0).max(720).optional(),
   preco: z.number().nonnegative().max(99_999_999.99).nullable().optional(),
   ativo: z.boolean().optional(),
 });
@@ -26,6 +27,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const servico = await atualizarServico(idNumero, {
       nome: dados.nome,
       duracaoMinutos: dados.duracaoMinutos,
+      intervaloMinutos: dados.intervaloMinutos,
       preco: dados.preco,
       ativo: dados.ativo,
     });

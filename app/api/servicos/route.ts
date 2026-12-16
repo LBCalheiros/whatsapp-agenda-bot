@@ -6,6 +6,7 @@ import { z } from 'zod';
 const schemaCriarServico = z.object({
   nome: z.string().trim().min(1, 'Nome é obrigatório').max(100),
   duracaoMinutos: z.number().int().positive().max(1440),
+  intervaloMinutos: z.number().int().min(0).max(720).optional(),
   preco: z.number().nonnegative().max(99_999_999.99).nullable().optional(),
 });
 
@@ -40,6 +41,7 @@ export async function POST(request: Request) {
     const servico = await criarServico({
       nome: dados.nome,
       duracaoMinutos: dados.duracaoMinutos,
+      intervaloMinutos: dados.intervaloMinutos,
       preco: dados.preco,
     });
 

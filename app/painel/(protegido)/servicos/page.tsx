@@ -14,6 +14,7 @@ type Servico = {
   id: number;
   nome: string;
   duracao_minutos: number;
+  intervalo_minutos: number;
   preco: string | null;
   ativo: boolean;
 };
@@ -34,6 +35,7 @@ function FormularioServico({
 }) {
   const [nome, setNome] = useState(servico.nome);
   const [duracaoMinutos, setDuracaoMinutos] = useState(servico.duracao_minutos);
+  const [intervaloMinutos, setIntervaloMinutos] = useState(servico.intervalo_minutos ?? 0);
   const [preco, setPreco] = useState(servico.preco ?? '');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -48,6 +50,7 @@ function FormularioServico({
         body: JSON.stringify({
           nome,
           duracaoMinutos,
+          intervaloMinutos,
           preco: preco === '' ? null : Number(preco),
         }),
       });
@@ -127,9 +130,9 @@ function FormularioServico({
           />
         </label>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
-            Duração (minutos)
+            Duração (min)
             <input
               name="duracaoMinutos"
               type="number"
@@ -138,6 +141,20 @@ function FormularioServico({
               value={duracaoMinutos}
               onChange={(e) => setDuracaoMinutos(Number(e.target.value))}
               required
+              className="campo-base w-full font-mono tabular-nums"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
+            Pausa pós-serviço (min)
+            <input
+              name="intervaloMinutos"
+              type="number"
+              min={0}
+              max={720}
+              step={5}
+              value={intervaloMinutos}
+              onChange={(e) => setIntervaloMinutos(Number(e.target.value))}
               className="campo-base w-full font-mono tabular-nums"
             />
           </label>
@@ -187,6 +204,7 @@ function FormularioServico({
 function FormularioNovoServico({ onCriado }: { onCriado: () => void }) {
   const [nome, setNome] = useState('');
   const [duracaoMinutos, setDuracaoMinutos] = useState(30);
+  const [intervaloMinutos, setIntervaloMinutos] = useState(0);
   const [preco, setPreco] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -201,11 +219,13 @@ function FormularioNovoServico({ onCriado }: { onCriado: () => void }) {
         body: JSON.stringify({
           nome,
           duracaoMinutos,
+          intervaloMinutos,
           preco: preco === '' ? null : Number(preco),
         }),
       });
       setNome('');
       setDuracaoMinutos(30);
+      setIntervaloMinutos(0);
       setPreco('');
       onCriado();
     } catch (error) {
@@ -234,7 +254,7 @@ function FormularioNovoServico({ onCriado }: { onCriado: () => void }) {
           />
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
-          Duração (minutos)
+          Duração (min)
           <input
             name="duracaoMinutos"
             type="number"
@@ -246,7 +266,20 @@ function FormularioNovoServico({ onCriado }: { onCriado: () => void }) {
             className="campo-base w-full font-mono tabular-nums"
           />
         </label>
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria sm:col-span-2">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
+          Pausa pós-serviço (min)
+          <input
+            name="intervaloMinutos"
+            type="number"
+            min={0}
+            max={720}
+            step={5}
+            value={intervaloMinutos}
+            onChange={(e) => setIntervaloMinutos(Number(e.target.value))}
+            className="campo-base w-full font-mono tabular-nums"
+          />
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-tinta-secundaria">
           Preço (opcional)
           <input
             name="preco"
@@ -342,7 +375,10 @@ export default function ServicosPage() {
                         {!servico.ativo && <Badge tom="neutro">Inativo</Badge>}
                       </div>
                       <div className="mt-1 flex items-center justify-between font-mono text-xs opacity-80 tabular-nums">
-                        <span>{servico.duracao_minutos} min</span>
+                        <span>
+                          {servico.duracao_minutos} min
+                          {servico.intervalo_minutos > 0 && ` (+${servico.intervalo_minutos} min)`}
+                        </span>
                         <span>{formatarPreco(servico.preco)}</span>
                       </div>
                     </button>

@@ -68,7 +68,7 @@ const ESTADO_ENCERRADA = 'encerrada';
 const BOTOES_LIMITE_AGENDAMENTOS = [
   { id: 'menu_ver_agendamentos', titulo: 'Ver agendamentos' },
   { id: 'menu_atendente', titulo: 'Falar com atendente' },
-  ...BOTAO_VOLTAR,
+  { id: 'cancelamento_encerrar_bot', titulo: 'Encerrar agendamento' },
 ];
 
 const COMANDOS_OPTOUT_LEMBRETES = new Set([
@@ -132,9 +132,10 @@ const ROTULOS_BOTOES_CONHECIDOS: Record<string, string> = {
   pagina_anterior_datas: 'Anterior',
   mais_horarios: 'Mais horários',
   horarios_anteriores: 'Horários anteriores',
+  acao_cancelar_remarcar: 'Cancelar/Reagendar',
   acao_cancelar: 'Cancelar',
   acao_remarcar: 'Reagendar',
-  confirmar_cancelamento: 'Confirmar',
+  confirmar_cancelamento: 'Cancelar',
   manter_agendamento: 'Manter agendamento',
   confirmar_remarcacao: 'Confirmar',
   abortar_remarcacao: 'Escolher outro',
@@ -398,6 +399,38 @@ async function buscarProximoAgendamentoFuturoDoCliente(clienteId: number): Promi
   return rows[0]?.id ?? null;
 }
 
+async function escalarParaAtendente(
+  telefone: string,
+  clienteId: number,
+  contexto: Record<string, unknown> | null,
+) {
+  const agendamentoId =
+    (await obterAgendamentoDoContexto(clienteId, contexto)) ??
+    (await buscarProximoAgendamentoFuturoDoCliente(clienteId));
+  await iniciarAtendimento(clienteId, agendamentoId);
+  await atualizarEstado(telefone, 'aguardando_atendente');
+  try {
+    await enviarMensagemTexto(
+      telefone,
+      'Ok, um atendente vai falar com você em breve. Em que posso te ajudar?',
+    );
+  } catch (error) {
+    logger.error(
+      { error, telefone: mascararTelefone(telefone) },
+      'Falha ao enviar confirmação de atendimento ao cliente',
+    );
+  }
+}
+
+async function encerrarAtendimentoBot(telefone: string) {
+  await atualizarEstado(telefone, ESTADO_ENCERRADA);
+  await enviarMensagemTexto(
+    telefone,
+    'Atendimento encerrado. Quando precisar, é só mandar uma mensagem. 👋',
+  );
+  await encerrarConversaBotAtual();
+}
+
 async function processarMenu(
   telefone: string,
   entrada: Entrada,
@@ -413,37 +446,16 @@ async function processarMenu(
       case 'menu_ver_agendamentos':
         await iniciarFluxoVerAgendamentos(telefone, suportaListaServicos);
         return;
-      case 'menu_atendente': {
-        const agendamentoId =
-          (await obterAgendamentoDoContexto(clienteId, contexto)) ??
-          (await buscarProximoAgendamentoFuturoDoCliente(clienteId));
-        await iniciarAtendimento(clienteId, agendamentoId);
-        await atualizarEstado(telefone, 'aguardando_atendente');
-        try {
-          await enviarMensagemTexto(
-            telefone,
-            'Ok, um atendente vai falar com você em breve. Em que posso te ajudar?',
-          );
-        } catch (error) {
-          logger.error(
-            { error, telefone: mascararTelefone(telefone) },
-            'Falha ao enviar confirmação de atendimento ao cliente',
-          );
-        }
+      case 'menu_atendente':
+        await escalarParaAtendente(telefone, clienteId, contexto);
         return;
-      }
       case 'cancelamento_outros_agendamentos':
         await iniciarFluxoVerAgendamentos(telefone, suportaListaServicos, {
           fallbackParaMenu: true,
         });
         return;
       case 'cancelamento_encerrar_bot':
-        await atualizarEstado(telefone, ESTADO_ENCERRADA);
-        await enviarMensagemTexto(
-          telefone,
-          'Atendimento encerrado. Quando precisar, é só mandar uma mensagem. 👋',
-        );
-        await encerrarConversaBotAtual();
+        await encerrarAtendimentoBot(telefone);
         return;
     }
   }
@@ -1223,7 +1235,10 @@ async function iniciarFluxoVerAgendamentos(
     await enviarMensagemBotoes({
       telefone,
       corpo: 'Você não tem agendamentos futuros.',
-      botoes: BOTAO_VOLTAR,
+      botoes: [
+        ...BOTAO_VOLTAR,
+        { id: 'cancelamento_encerrar_bot', titulo: 'Encerrar atendimento' },
+      ],
     });
     await atualizarEstado(telefone, 'menu', contextoMenuComFormatoServicos(suportaListaServicos));
     return;
@@ -1328,19 +1343,29 @@ async function processarEscolhaAgendamento(
     throw error;
   }
 
+  const limiteMaximoAgendamentos = agendamentoIds.length >= MAX_BOTOES_WHATSAPP;
   await enviarMensagemBotoes({
     telefone,
     corpo: `O que você quer fazer com o agendamento de ${formatarDataHora(new Date(agendamento.data_hora))}?`,
-    botoes: [
-      { id: 'acao_cancelar', titulo: 'Cancelar' },
-      { id: 'acao_remarcar', titulo: 'Reagendar' },
-      ...BOTAO_VOLTAR,
-    ],
+    botoes: limiteMaximoAgendamentos
+      ? [
+          { id: 'acao_cancelar_remarcar', titulo: 'Cancelar/Reagendar' },
+          { id: 'menu_atendente', titulo: 'Falar com atendente' },
+          { id: 'cancelamento_encerrar_bot', titulo: 'Encerrar atendimento' },
+        ]
+      : [
+          { id: 'acao_cancelar', titulo: 'Cancelar' },
+          { id: 'acao_remarcar', titulo: 'Reagendar' },
+          ...BOTAO_VOLTAR,
+        ],
   });
   await atualizarEstado(
     telefone,
     'fluxo_agendamento_acao',
-    contextoMenuComFormatoServicos(suportaListaServicos, { agendamentoId }),
+    contextoMenuComFormatoServicos(suportaListaServicos, {
+      agendamentoId,
+      ...(limiteMaximoAgendamentos ? { menuCompacto: true } : {}),
+    }),
   );
 }
 
@@ -1352,8 +1377,37 @@ async function processarAcaoAgendamento(
 ) {
   const agendamentoId = lerIdPositivoDoContexto(contexto?.agendamentoId);
   const suportaListaServicos = suportaListaServicosNoContexto(contexto);
+  const menuCompacto = contexto?.menuCompacto === true;
   if (agendamentoId === null) {
     await resetarSessaoInvalida(telefone);
+    return;
+  }
+
+  if (entrada.tipo === 'botao' && entrada.id === 'acao_cancelar_remarcar') {
+    await enviarMensagemBotoes({
+      telefone,
+      corpo: 'O que você prefere fazer com esse agendamento?',
+      botoes: [
+        { id: 'acao_cancelar', titulo: 'Cancelar' },
+        { id: 'acao_remarcar', titulo: 'Reagendar' },
+        ...BOTAO_VOLTAR,
+      ],
+    });
+    await atualizarEstado(
+      telefone,
+      'fluxo_agendamento_acao',
+      contextoMenuComFormatoServicos(suportaListaServicos, { agendamentoId }),
+    );
+    return;
+  }
+
+  if (entrada.tipo === 'botao' && entrada.id === 'menu_atendente') {
+    await escalarParaAtendente(telefone, clienteId, contexto);
+    return;
+  }
+
+  if (entrada.tipo === 'botao' && entrada.id === 'cancelamento_encerrar_bot') {
+    await encerrarAtendimentoBot(telefone);
     return;
   }
 
@@ -1388,7 +1442,12 @@ async function processarAcaoAgendamento(
     return;
   }
 
-  await enviarMensagemTexto(telefone, 'Por favor, toque em Cancelar, Reagendar ou Voltar.');
+  await enviarMensagemTexto(
+    telefone,
+    menuCompacto
+      ? 'Por favor, toque em Cancelar/Reagendar, Falar com atendente ou Encerrar atendimento.'
+      : 'Por favor, toque em Cancelar, Reagendar ou Voltar.',
+  );
 }
 
 // Cancelamento pelo cliente só vale até 24h antes: oferece atendente, outros agendamentos
@@ -1426,7 +1485,7 @@ async function abrirConfirmacaoCancelamento(
     telefone,
     corpo: `Confirmar cancelamento do agendamento de ${formatarDataHora(dataHora)}?`,
     botoes: [
-      { id: 'confirmar_cancelamento', titulo: 'Confirmar' },
+      { id: 'confirmar_cancelamento', titulo: 'Cancelar' },
       { id: 'manter_agendamento', titulo: 'Manter agendamento' },
     ],
   });
@@ -1456,7 +1515,7 @@ async function processarConfirmacaoCancelamento(
   }
 
   if (entrada.tipo !== 'botao' || entrada.id !== 'confirmar_cancelamento') {
-    await enviarMensagemTexto(telefone, 'Por favor, toque em Confirmar ou Manter agendamento.');
+    await enviarMensagemTexto(telefone, 'Por favor, toque em Cancelar ou Manter agendamento.');
     return;
   }
 

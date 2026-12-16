@@ -18,7 +18,7 @@ import { Card } from '@/components/ui/Card';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
 
-type Servico = { id: number; nome: string; duracao_minutos: number };
+type Servico = { id: number; nome: string; duracao_minutos: number; intervalo_minutos?: number };
 
 type RespostaDatasDisponiveis = { datasDisponiveis: string[] };
 
@@ -77,7 +77,9 @@ export function FormNovoAgendamento({
   const podeSalvar =
     telefoneNormalizado !== null && servicoId !== '' && profissionalId !== '' && dataHora !== '';
 
-  const duracaoMinutos = servicos.find((s) => String(s.id) === servicoId)?.duracao_minutos ?? 0;
+  const servicoSelecionado = servicos.find((s) => String(s.id) === servicoId);
+  const duracaoMinutos = servicoSelecionado?.duracao_minutos ?? 0;
+  const intervaloMinutos = servicoSelecionado?.intervalo_minutos ?? 0;
   const consultaDisponibilidade = profissionalId !== '' && duracaoMinutos > 0;
   const gradeMes = useMemo(() => gerarGradeMes(mesReferencia), [mesReferencia]);
 
@@ -89,23 +91,32 @@ export function FormNovoAgendamento({
     const params = new URLSearchParams({
       profissionalId,
       duracaoMinutos: String(duracaoMinutos),
+      intervaloMinutos: String(intervaloMinutos),
       dataInicio: inicioVisivel,
       dataFim: gradeMes.fim,
       ignorarAntecedencia: 'true',
     });
     return `/api/disponibilidade/horarios?${params.toString()}`;
-  }, [consultaDisponibilidade, profissionalId, duracaoMinutos, gradeMes, hoje]);
+  }, [consultaDisponibilidade, profissionalId, duracaoMinutos, intervaloMinutos, gradeMes, hoje]);
 
   const caminhoHorariosDia = useMemo(() => {
     if (!consultaDisponibilidade || !diaSelecionado || diaSelecionado < hoje) return null;
     const params = new URLSearchParams({
       profissionalId,
       duracaoMinutos: String(duracaoMinutos),
+      intervaloMinutos: String(intervaloMinutos),
       data: diaSelecionado,
       ignorarAntecedencia: 'true',
     });
     return `/api/disponibilidade/horarios?${params.toString()}`;
-  }, [consultaDisponibilidade, profissionalId, duracaoMinutos, diaSelecionado, hoje]);
+  }, [
+    consultaDisponibilidade,
+    profissionalId,
+    duracaoMinutos,
+    intervaloMinutos,
+    diaSelecionado,
+    hoje,
+  ]);
 
   const datasMesEstado = useApiPolling<RespostaDatasDisponiveis>(caminhoDatasMes, 60000);
   const horariosDiaEstado = useApiPolling<RespostaHorariosDia>(caminhoHorariosDia, 30000);

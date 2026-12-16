@@ -11,6 +11,7 @@ import {
   formatarTituloMes,
   formatarTituloSemana,
   gerarGradeMes,
+  gerarProximos7Dias,
   gerarSemana,
   normalizarIntervaloDatas,
   obterDiaSemana,
@@ -68,6 +69,25 @@ describe('lib/calendario', () => {
     expect(semana.fim).toBe('2026-12-19');
     expect(obterDiaSemana(semana.inicio)).toBe(0);
     expect(obterDiaSemana(semana.fim)).toBe(6);
+  });
+
+  test('gerarProximos7Dias retorna 7 dias consecutivos começando na data informada', () => {
+    // 2026-12-16 é quarta-feira
+    const proximos7 = gerarProximos7Dias('2026-12-16');
+    expect(proximos7.dias).toHaveLength(7);
+    expect(proximos7.inicio).toBe('2026-12-16');
+    expect(proximos7.fim).toBe('2026-12-22');
+    expect(obterDiaSemana(proximos7.inicio)).toBe(3); // quarta
+    expect(obterDiaSemana(proximos7.fim)).toBe(2); // terça
+    expect(proximos7.dias.map((d) => d.data)).toEqual([
+      '2026-12-16',
+      '2026-12-17',
+      '2026-12-18',
+      '2026-12-19',
+      '2026-12-20',
+      '2026-12-21',
+      '2026-12-22',
+    ]);
   });
 
   test('extrairDataHoraBRT converte ISO UTC para data, hora e minutos em Brasília', () => {

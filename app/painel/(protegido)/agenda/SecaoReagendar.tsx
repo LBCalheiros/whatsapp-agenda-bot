@@ -21,6 +21,7 @@ type AgendamentoParaReagendar = {
   profissional_nome: string;
   servico_nome: string;
   duracao_minutos: number;
+  intervalo_minutos?: number;
   data_hora: string;
 };
 
@@ -61,19 +62,28 @@ export function SecaoReagendar({
     const params = new URLSearchParams({
       profissionalId: String(agendamento.profissional_id),
       duracaoMinutos: String(agendamento.duracao_minutos),
+      intervaloMinutos: String(agendamento.intervalo_minutos ?? 0),
       agendamentoIdIgnorado: String(agendamento.id),
       dataInicio: inicioVisivel,
       dataFim: gradeMes.fim,
       ignorarAntecedencia: 'true',
     });
     return `/api/disponibilidade/horarios?${params.toString()}`;
-  }, [agendamento.id, agendamento.profissional_id, agendamento.duracao_minutos, gradeMes, hoje]);
+  }, [
+    agendamento.id,
+    agendamento.profissional_id,
+    agendamento.duracao_minutos,
+    agendamento.intervalo_minutos,
+    gradeMes,
+    hoje,
+  ]);
 
   const caminhoHorariosDia = useMemo(() => {
     if (diaSelecionado < hoje) return null;
     const params = new URLSearchParams({
       profissionalId: String(agendamento.profissional_id),
       duracaoMinutos: String(agendamento.duracao_minutos),
+      intervaloMinutos: String(agendamento.intervalo_minutos ?? 0),
       agendamentoIdIgnorado: String(agendamento.id),
       data: diaSelecionado,
       ignorarAntecedencia: 'true',
@@ -83,6 +93,7 @@ export function SecaoReagendar({
     agendamento.id,
     agendamento.profissional_id,
     agendamento.duracao_minutos,
+    agendamento.intervalo_minutos,
     diaSelecionado,
     hoje,
   ]);

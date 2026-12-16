@@ -500,12 +500,27 @@ describe('models/conversa (integração)', () => {
       id: `agendamento_${agendamentoIds[2]}`,
     });
     expect(mockEnviarBotoes.mock.calls[0][0].botoes.map((b: { id: string }) => b.id)).toEqual([
+      'acao_cancelar_remarcar',
+      'menu_atendente',
+      'cancelamento_encerrar_bot',
+    ]);
+
+    // texto livre no submenu compacto de 3 agendamentos orienta com as opções exibidas
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'ajuda' });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      'Por favor, toque em Cancelar/Reagendar, Falar com atendente ou Encerrar atendimento.',
+    );
+
+    // entra em Cancelar/Reagendar e depois toca em Voltar para retornar à listagem
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_cancelar_remarcar' });
+    expect(mockEnviarBotoes.mock.calls[0][0].botoes.map((b: { id: string }) => b.id)).toEqual([
       'acao_cancelar',
       'acao_remarcar',
       'voltar_menu',
     ]);
-
-    // toca em Voltar após selecionar o 3º agendamento e retorna para a listagem
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'voltar_menu' });
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
@@ -519,7 +534,17 @@ describe('models/conversa (integração)', () => {
       tipo: 'botao',
       id: `agendamento_${agendamentoIds[0]}`,
     });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_cancelar_remarcar' });
+    mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_cancelar' });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        botoes: [
+          { id: 'confirmar_cancelamento', titulo: 'Cancelar' },
+          { id: 'manter_agendamento', titulo: 'Manter agendamento' },
+        ],
+      }),
+    );
     mockEnviarTexto.mockClear();
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_cancelamento' });
@@ -1668,7 +1693,8 @@ describe('models/conversa (integração)', () => {
         id: `lembrete_remarcar_${agendamento.id}`,
       });
       const datas = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
-      const dataId = datas.find((b) => b.id.startsWith('remarcar_data_'))!.id;
+      const datasDisponiveis = datas.filter((b) => b.id.startsWith('remarcar_data_'));
+      const dataId = datasDisponiveis[1]?.id ?? datasDisponiveis[0].id;
       await processarMensagem(TELEFONE, { tipo: 'botao', id: dataId });
 
       const slots = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
@@ -1821,6 +1847,11 @@ describe('models/conversa (integração)', () => {
       expect(mockEnviarBotoes).toHaveBeenCalledWith(
         expect.objectContaining({
           corpo: expect.stringContaining('limite de 2 agendamentos ativos'),
+          botoes: [
+            { id: 'menu_ver_agendamentos', titulo: 'Ver agendamentos' },
+            { id: 'menu_atendente', titulo: 'Falar com atendente' },
+            { id: 'cancelamento_encerrar_bot', titulo: 'Encerrar agendamento' },
+          ],
         }),
       );
 
@@ -2028,7 +2059,8 @@ describe('models/conversa (integração)', () => {
         id: `lembrete_remarcar_${agendamento.id}`,
       });
       const datas = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
-      const dataId = datas.find((b) => b.id.startsWith('remarcar_data_'))!.id;
+      const datasDisponiveis = datas.filter((b) => b.id.startsWith('remarcar_data_'));
+      const dataId = datasDisponiveis[1]?.id ?? datasDisponiveis[0].id;
       await processarMensagem(TELEFONE, { tipo: 'botao', id: dataId });
 
       const slots = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
@@ -2483,6 +2515,19 @@ describe('models/conversa (integração)', () => {
       `agendamento_${ids[2]}`,
     ]);
 
+    // Tocar em Encerrar atendimento no submenu de 3 agendamentos encerra a conversa do bot
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `agendamento_${ids[1]}` });
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'cancelamento_encerrar_bot' });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      expect.stringContaining('Atendimento encerrado'),
+    );
+
+    // Reabre e testa passo 3
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_ver_agendamentos' });
+
     // 3) Se os agendamentos não forem mais futuros quando clicar em Voltar, volta ao menu principal sem mensagem de vazio
     await processarMensagem(TELEFONE, { tipo: 'botao', id: `agendamento_${ids[0]}` });
     await pool.query(`UPDATE agendamentos SET status = 'cancelado' WHERE id = ANY($1::int[])`, [
@@ -2502,6 +2547,26 @@ describe('models/conversa (integração)', () => {
     );
     expect(mockEnviarBotoes).not.toHaveBeenCalledWith(
       expect.objectContaining({ corpo: 'Você não tem agendamentos futuros.' }),
+    );
+
+    // 4) Quando não há agendamentos futuros, exibe Voltar e Encerrar atendimento, permitindo encerrar
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_ver_agendamentos' });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        corpo: 'Você não tem agendamentos futuros.',
+        botoes: [
+          { id: 'voltar_menu', titulo: 'Voltar' },
+          { id: 'cancelamento_encerrar_bot', titulo: 'Encerrar atendimento' },
+        ],
+      }),
+    );
+
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'cancelamento_encerrar_bot' });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      expect.stringContaining('Atendimento encerrado'),
     );
 
     // 4) Agendamento salvo em cliente legado sem 9º dígito continua acessível e Voltar não cai em vazio
@@ -2696,8 +2761,8 @@ describe('models/conversa (integração)', () => {
     const {
       rows: [servico30],
     } = await pool.query(
-      `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
-       VALUES ('000 Serviço 30min Intervalo Jest', 30, 40, true) RETURNING id`,
+      `INSERT INTO servicos (nome, duracao_minutos, intervalo_minutos, preco, ativo)
+       VALUES ('000 Serviço 30min Intervalo Jest', 30, 15, 40, true) RETURNING id`,
     );
     const {
       rows: [outroCliente],
@@ -2714,18 +2779,18 @@ describe('models/conversa (integração)', () => {
         `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
         [profTeste.id, servico30.id],
       );
-      // expediente 09:00 às 15:00 com folga de 15 min entre atendimentos
+      // expediente 09:00 às 15:00; pausa de 15 min configurada no serviço
       await pool.query(
         `INSERT INTO regras_disponibilidade
-         (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
-         VALUES ($1, $2, '09:00', '15:00', 15)`,
+         (profissional_id, dia_semana, horario_inicio, horario_fim)
+         VALUES ($1, $2, '09:00', '15:00')`,
         [profTeste.id, diaSemanaAlvo],
       );
       for (const hora of [9, 12]) {
         await pool.query(
           `INSERT INTO agendamentos
-           (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
-           VALUES ($1, $2, $3, $4, 'agendado', 60, 60)`,
+           (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco)
+           VALUES ($1, $2, $3, $4, 'agendado', 60, 15, 60)`,
           [outroCliente.id, profTeste.id, servico30.id, horaBRT(hora)],
         );
       }
