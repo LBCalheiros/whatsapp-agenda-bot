@@ -5,7 +5,11 @@ jest.mock('@/infra/autenticacaoMiddleware', () => ({
 import { pool } from '@/infra/database';
 import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
 import { GET as getClientes } from '@/app/api/clientes/route';
-import { GET as getClienteDetalhe, PATCH as patchCliente } from '@/app/api/clientes/[id]/route';
+import {
+  DELETE as deleteCliente,
+  GET as getClienteDetalhe,
+  PATCH as patchCliente,
+} from '@/app/api/clientes/[id]/route';
 
 const mockSessao = obterSessaoAtual as jest.Mock;
 
@@ -216,5 +220,90 @@ describe('app/api/clientes (autorização, privacidade e inputs adversariais)', 
     const atualizado = await resPatchOk.json();
     expect(atualizado.nome).toBe('Nome Editado API Jest');
     expect(atualizado.nome_editado_manualmente).toBe(true);
+  });
+
+  it('DELETE /api/clientes/[id] exige gerente, valida IDs adversariais, exclui dados (LGPD) e retorna 404 após exclusão', async () => {
+    const alvoId = (
+      await pool.query<{ id: number }>(
+        `INSERT INTO clientes (telefone, nome)
+         VALUES ('5511900000723', 'Cliente Delete LGPD API Jest') RETURNING id`,
+      )
+    ).rows[0].id;
+
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, '2026-06-15T18:00:00Z', 'agendado', 30, 120)`,
+      [alvoId, profissionalId, servicoId],
+    );
+    await pool.query(
+      `INSERT INTO conversas_atendimento (cliente_id, status) VALUES ($1, 'aguardando_humano')`,
+      [alvoId],
+    );
+    await pool.query(`INSERT INTO conversas (telefone, estado) VALUES ('5511900000723', 'menu')`);
+
+    try {
+      // Sem sessão -> 401
+      mockSessao.mockResolvedValue(null);
+      const r401 = await deleteCliente(new Request(`http://localhost/api/clientes/${alvoId}`), {
+        params: Promise.resolve({ id: String(alvoId) }),
+      });
+      expect(r401.status).toBe(401);
+
+      // Funcionário -> 403 e cliente continua intacto
+      mockSessao.mockResolvedValue(sessaoFuncionario);
+      const r403 = await deleteCliente(new Request(`http://localhost/api/clientes/${alvoId}`), {
+        params: Promise.resolve({ id: String(alvoId) }),
+      });
+      expect(r403.status).toBe(403);
+      expect(
+        (await pool.query(`SELECT id FROM clientes WHERE id = $1`, [alvoId])).rows,
+      ).toHaveLength(1);
+
+      // Gerente com IDs adversariais -> 400
+      mockSessao.mockResolvedValue(sessaoGerente);
+      for (const idInvalido of ['abc', '-1', '0', '999999999999999', '1;DROP TABLE clientes']) {
+        const r400 = await deleteCliente(
+          new Request(`http://localhost/api/clientes/${encodeURIComponent(idInvalido)}`),
+          { params: Promise.resolve({ id: idInvalido }) },
+        );
+        expect(r400.status).toBe(400);
+      }
+
+      // Gerente com ID inexistente -> 404
+      const r404 = await deleteCliente(new Request('http://localhost/api/clientes/999999999'), {
+        params: Promise.resolve({ id: '999999999' }),
+      });
+      expect(r404.status).toBe(404);
+
+      // Gerente exclui -> 200 com contagens
+      const r200 = await deleteCliente(new Request(`http://localhost/api/clientes/${alvoId}`), {
+        params: Promise.resolve({ id: String(alvoId) }),
+      });
+      expect(r200.status).toBe(200);
+      const body = await r200.json();
+      expect(body).toEqual({
+        clienteId: alvoId,
+        agendamentosRemovidos: 1,
+        atendimentosRemovidos: 1,
+        conversasBotRemovidas: 1,
+      });
+
+      // GET e segundo DELETE após exclusão -> 404
+      const rGetApos = await getClienteDetalhe(
+        new Request(`http://localhost/api/clientes/${alvoId}`),
+        { params: Promise.resolve({ id: String(alvoId) }) },
+      );
+      expect(rGetApos.status).toBe(404);
+
+      const rDeleteApos = await deleteCliente(
+        new Request(`http://localhost/api/clientes/${alvoId}`),
+        { params: Promise.resolve({ id: String(alvoId) }) },
+      );
+      expect(rDeleteApos.status).toBe(404);
+    } finally {
+      await pool.query(`DELETE FROM conversas WHERE telefone = '5511900000723'`);
+      await pool.query(`DELETE FROM clientes WHERE id = $1`, [alvoId]);
+    }
   });
 });

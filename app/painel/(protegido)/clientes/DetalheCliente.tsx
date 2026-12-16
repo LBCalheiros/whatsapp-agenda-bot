@@ -75,14 +75,23 @@ function linkWhatsapp(telefone: string): string {
   return `https://wa.me/${telefone.replace(/\D/g, '')}`;
 }
 
+export type ResultadoExclusaoClienteLGPD = {
+  clienteId: number;
+  agendamentosRemovidos: number;
+  atendimentosRemovidos: number;
+  conversasBotRemovidas: number;
+};
+
 export function DetalheCliente({
   clienteId,
   onVoltarMobile,
   onAtualizado,
+  onExcluido,
 }: {
   clienteId: number;
   onVoltarMobile: () => void;
   onAtualizado: () => void;
+  onExcluido?: (resultado: ResultadoExclusaoClienteLGPD) => void;
 }) {
   const { role } = useSessao();
   const souGerente = role === 'gerente';
@@ -93,6 +102,8 @@ export function DetalheCliente({
   const [nomeRascunho, setNomeRascunho] = useState('');
   const [salvandoNome, setSalvandoNome] = useState(false);
   const [erroNome, setErroNome] = useState<string | null>(null);
+  const [excluindo, setExcluindo] = useState(false);
+  const [erroExclusao, setErroExclusao] = useState<string | null>(null);
 
   if (estado.status === 'carregando') {
     return (
@@ -145,6 +156,30 @@ export function DetalheCliente({
       setErroNome(error instanceof ApiError ? error.message : 'Erro inesperado');
     } finally {
       setSalvandoNome(false);
+    }
+  }
+
+  async function excluirDadosLGPD() {
+    const identificacao = cliente.nome ? `${cliente.nome} (${cliente.telefone})` : cliente.telefone;
+    const confirmado = confirm(
+      `Excluir definitivamente TODOS os dados de ${identificacao}?\n\nSerão apagados o cadastro, agendamentos, histórico, lembretes e conversas de atendimento. Essa ação atende à LGPD e não pode ser desfeita.`,
+    );
+    if (!confirmado) return;
+
+    setErroExclusao(null);
+    setExcluindo(true);
+    try {
+      const resultado = await apiFetch<ResultadoExclusaoClienteLGPD>(
+        `/api/clientes/${cliente.id}`,
+        {
+          method: 'DELETE',
+        },
+      );
+      onExcluido?.(resultado);
+    } catch (error) {
+      setErroExclusao(error instanceof ApiError ? error.message : 'Erro inesperado');
+    } finally {
+      setExcluindo(false);
     }
   }
 
@@ -386,6 +421,24 @@ export function DetalheCliente({
           </ul>
         )}
       </div>
+
+      {souGerente && (
+        <div className="mt-2 flex flex-col gap-2.5 border-t border-borda pt-4">
+          <div className="flex flex-col gap-1">
+            <h3 className="text-sm font-semibold text-tinta">Privacidade e LGPD</h3>
+            <p className="text-xs text-tinta-suave">
+              Remove definitivamente o cadastro, agendamentos, histórico, lembretes e conversas
+              vinculadas a este cliente.
+            </p>
+          </div>
+          {erroExclusao && <ErrorState mensagem={erroExclusao} />}
+          <div>
+            <Button variante="perigo" tamanho="sm" onClick={excluirDadosLGPD} disabled={excluindo}>
+              {excluindo ? 'Apagando dados…' : 'Apagar todos os dados do cliente (LGPD)'}
+            </Button>
+          </div>
+        </div>
+      )}
     </Card>
   );
 }

@@ -1,5 +1,6 @@
-import { pool } from '@/infra/database';
+import { pool, withTransaction } from '@/infra/database';
 import { AppError } from '@/infra/errors';
+import { comLockDeConversa } from '@/infra/lockConversa';
 import { normalizarTelefone, variantesDoTelefone } from '@/infra/telefone';
 
 export type Cliente = {
@@ -452,4 +453,65 @@ export async function obterDetalheClienteComEstatisticas(
     ...mapearClienteComEstatisticas(clienteRows[0], incluirReceita),
     agendamentosRecentes: agendamentosRows,
   };
+}
+
+export type ResultadoExclusaoClienteLGPD = {
+  clienteId: number;
+  agendamentosRemovidos: number;
+  atendimentosRemovidos: number;
+  conversasBotRemovidas: number;
+};
+
+// Remove todos os dados pessoais vinculados ao cliente em transação atômica
+// serializada por telefone (LGPD Art. 18), preservando eventual conversa de
+// outra variante legada do 9º dígito pertencente a outro registro de cliente.
+export async function excluirDadosClienteLGPD(id: number): Promise<ResultadoExclusaoClienteLGPD> {
+  const { rows: encontrados } = await pool.query<{ id: number; telefone: string }>(
+    `SELECT id, telefone FROM clientes WHERE id = $1`,
+    [id],
+  );
+  if (encontrados.length === 0) {
+    throw new AppError('Cliente não encontrado', 404);
+  }
+
+  return comLockDeConversa(encontrados[0].telefone, () =>
+    withTransaction(async (client) => {
+      const { rows: travados } = await client.query<{ id: number; telefone: string }>(
+        `SELECT id, telefone FROM clientes WHERE id = $1 FOR UPDATE`,
+        [id],
+      );
+      if (travados.length === 0) {
+        throw new AppError('Cliente não encontrado', 404);
+      }
+
+      const variantes = variantesDoTelefone(travados[0].telefone);
+
+      const resAtendimentos = await client.query(
+        `DELETE FROM conversas_atendimento WHERE cliente_id = $1`,
+        [id],
+      );
+      const resAgendamentos = await client.query(`DELETE FROM agendamentos WHERE cliente_id = $1`, [
+        id,
+      ]);
+      const resConversas = await client.query(
+        `DELETE FROM conversas
+         WHERE telefone = ANY($1::text[])
+           AND NOT EXISTS (
+             SELECT 1
+             FROM clientes c
+             WHERE c.id <> $2
+               AND c.telefone = conversas.telefone
+           )`,
+        [variantes, id],
+      );
+      await client.query(`DELETE FROM clientes WHERE id = $1`, [id]);
+
+      return {
+        clienteId: id,
+        agendamentosRemovidos: resAgendamentos.rowCount ?? 0,
+        atendimentosRemovidos: resAtendimentos.rowCount ?? 0,
+        conversasBotRemovidas: resConversas.rowCount ?? 0,
+      };
+    }),
+  );
 }
