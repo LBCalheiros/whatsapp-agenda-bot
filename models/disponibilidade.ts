@@ -9,6 +9,9 @@ import {
 
 const PASSO_GRADE_MINUTOS = 30;
 const PASSO_GRADE_MS = PASSO_GRADE_MINUTOS * 60_000;
+// Teto de intervalo_minutos aceito pela API: a busca de agendamentos vizinhos é ampliada por ele,
+// para que a margem de folga também valha para agendamentos que cruzam a meia-noite.
+const MARGEM_MAXIMA_BUSCA_MS = 720 * 60_000;
 
 type RegraDisponibilidade = {
   id: number;
@@ -218,7 +221,12 @@ export async function consultarHorariosDisponiveis(
          AND a.data_hora + make_interval(mins => a.duracao_minutos) > $2
          AND a.status IN ('agendado', 'confirmado')
          AND ($4::integer IS NULL OR a.id <> $4)`,
-      [profissionalId, inicioDia, fimDia, agendamentoIdIgnorado ?? null],
+      [
+        profissionalId,
+        new Date(inicioDia.getTime() - MARGEM_MAXIMA_BUSCA_MS),
+        new Date(fimDia.getTime() + MARGEM_MAXIMA_BUSCA_MS),
+        agendamentoIdIgnorado ?? null,
+      ],
     ),
     pool.query(
       `SELECT inicio, fim FROM indisponibilidades
@@ -305,7 +313,12 @@ async function carregarDadosGradeParaProfissionais(
          AND a.data_hora + make_interval(mins => a.duracao_minutos) > $2
          AND a.status IN ('agendado', 'confirmado')
          AND ($4::integer IS NULL OR a.id <> $4)`,
-      [ids, inicioJanela, fimJanela, agendamentoIdIgnorado ?? null],
+      [
+        ids,
+        new Date(inicioJanela.getTime() - MARGEM_MAXIMA_BUSCA_MS),
+        new Date(fimJanela.getTime() + MARGEM_MAXIMA_BUSCA_MS),
+        agendamentoIdIgnorado ?? null,
+      ],
     ),
     pool.query<{ profissional_id: number; inicio: string; fim: string }>(
       `SELECT profissional_id, inicio, fim

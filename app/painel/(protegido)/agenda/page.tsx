@@ -49,6 +49,7 @@ type Agendamento = {
 type Servico = {
   id: number;
   nome: string;
+  duracao_minutos: number;
 };
 
 const ROTULOS_STATUS: Record<StatusAgendamento, string> = {

@@ -2679,4 +2679,100 @@ describe('models/conversa (integração)', () => {
       }
     }
   });
+
+  it('lista no WhatsApp apenas horários da grade de 30 min respeitando expediente, bloqueio e intervalo_minutos como margem', async () => {
+    const { rows: ativosAntes } = await pool.query<{ id: number }>(
+      `SELECT id FROM profissionais WHERE ativo = true`,
+    );
+    const idsAtivosAntes = ativosAntes.map((p) => p.id);
+    await pool.query(`UPDATE profissionais SET ativo = false`);
+
+    const {
+      rows: [profTeste],
+    } = await pool.query(
+      `INSERT INTO profissionais (nome, ativo, padrao, antecedencia_minima_horas)
+       VALUES ('Prof Intervalo Jest', true, false, 2) RETURNING id`,
+    );
+    const {
+      rows: [servico30],
+    } = await pool.query(
+      `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+       VALUES ('000 Serviço 30min Intervalo Jest', 30, 40, true) RETURNING id`,
+    );
+    const {
+      rows: [outroCliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ('5511966664444') RETURNING id`);
+
+    const dataAlvo = formatarDataYYYYMMDD(new Date(Date.now() + 8 * 24 * 3600_000));
+    const diaSemanaAlvo = criarDataBRT(dataAlvo).getUTCDay();
+    const horaBRT = (hora: number, minuto = 0) =>
+      new Date(criarDataBRT(dataAlvo).getTime() + (hora + 3) * 3600_000 + minuto * 60_000);
+
+    try {
+      await pool.query(
+        `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+        [profTeste.id, servico30.id],
+      );
+      // expediente 09:00 às 15:00 com folga de 15 min entre atendimentos
+      await pool.query(
+        `INSERT INTO regras_disponibilidade
+         (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
+         VALUES ($1, $2, '09:00', '15:00', 15)`,
+        [profTeste.id, diaSemanaAlvo],
+      );
+      for (const hora of [9, 12]) {
+        await pool.query(
+          `INSERT INTO agendamentos
+           (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+           VALUES ($1, $2, $3, $4, 'agendado', 60, 60)`,
+          [outroCliente.id, profTeste.id, servico30.id, horaBRT(hora)],
+        );
+      }
+      // bloqueio 14:00 às 14:30 remove apenas esse encaixe
+      await pool.query(
+        `INSERT INTO indisponibilidades (profissional_id, inicio, fim, motivo)
+         VALUES ($1, $2, $3, 'Bloqueio WhatsApp Jest')`,
+        [profTeste.id, horaBRT(14), horaBRT(14, 30)],
+      );
+
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servico30.id}` });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'proxima_pagina_datas' });
+
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: `data_${dataAlvo}` });
+      const opcoes = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+        id: string;
+        titulo: string;
+      }[];
+      const slots = opcoes.filter((b) => b.id.startsWith('slot_')).map((b) => b.id);
+
+      // 09:00-10:00 e 12:00-13:00 ocupados com folga de 15 min: a grade segue de 30 em 30
+      expect(slots).toEqual(
+        [horaBRT(10, 30), horaBRT(11), horaBRT(13, 30), horaBRT(14, 30)].map(
+          (h) => `slot_${h.toISOString()}`,
+        ),
+      );
+      expect(opcoes.some((b) => b.id === 'mais_horarios')).toBe(false);
+      expect(opcoes.some((b) => b.id === 'escolher_outra_data')).toBe(true);
+    } finally {
+      await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profTeste.id]);
+      await pool.query(`DELETE FROM indisponibilidades WHERE profissional_id = $1`, [profTeste.id]);
+      await pool.query(`DELETE FROM regras_disponibilidade WHERE profissional_id = $1`, [
+        profTeste.id,
+      ]);
+      await pool.query(`DELETE FROM profissional_servicos WHERE profissional_id = $1`, [
+        profTeste.id,
+      ]);
+      await pool.query(`DELETE FROM servicos WHERE id = $1`, [servico30.id]);
+      await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profTeste.id]);
+      await pool.query(`DELETE FROM clientes WHERE id = $1`, [outroCliente.id]);
+      if (idsAtivosAntes.length > 0) {
+        await pool.query(`UPDATE profissionais SET ativo = true WHERE id = ANY($1::int[])`, [
+          idsAtivosAntes,
+        ]);
+      }
+    }
+  });
 });

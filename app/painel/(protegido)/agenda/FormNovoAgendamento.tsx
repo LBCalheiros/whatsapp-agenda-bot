@@ -4,12 +4,25 @@ import { FormEvent, useMemo, useState } from 'react';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { normalizarTelefone } from '@/infra/telefone';
+import {
+  extrairDataHoraBRT,
+  formatarCabecalhoDia,
+  formatarDataCurtaDDMMYYYY,
+  gerarGradeMes,
+  obterHojeYYYYMMDD,
+} from '@/lib/calendario';
+import { CalendarioMensal } from '@/components/ui/CalendarioMensal';
+import { Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
 
-type Servico = { id: number; nome: string };
+type Servico = { id: number; nome: string; duracao_minutos: number };
+
+type RespostaDatasDisponiveis = { datasDisponiveis: string[] };
+
+type RespostaHorariosDia = { data: string; horarios: string[] };
 
 type ProfissionalComServicos = { id: number; nome: string; servicoIds: number[] };
 
@@ -32,7 +45,10 @@ export function FormNovoAgendamento({
   const [nome, setNome] = useState('');
   const [servicoId, setServicoId] = useState('');
   const [profissionalEscolhido, setProfissionalEscolhido] = useState('');
-  const [dataHora, setDataHora] = useState('');
+  const hoje = useMemo(() => obterHojeYYYYMMDD(), []);
+  const [mesReferencia, setMesReferencia] = useState(hoje);
+  const [diaSelecionado, setDiaSelecionado] = useState<string | null>(null);
+  const [hora, setHora] = useState('');
   const [observacoes, setObservacoes] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -56,8 +72,59 @@ export function FormNovoAgendamento({
   const telefoneNormalizado = telefone.trim() ? normalizarTelefone(telefone) : null;
   const telefoneInvalido = telefone.trim() !== '' && telefoneNormalizado === null;
 
+  const dataHora = diaSelecionado && hora ? `${diaSelecionado}T${hora}` : '';
+
   const podeSalvar =
     telefoneNormalizado !== null && servicoId !== '' && profissionalId !== '' && dataHora !== '';
+
+  const duracaoMinutos = servicos.find((s) => String(s.id) === servicoId)?.duracao_minutos ?? 0;
+  const consultaDisponibilidade = profissionalId !== '' && duracaoMinutos > 0;
+  const gradeMes = useMemo(() => gerarGradeMes(mesReferencia), [mesReferencia]);
+
+  // A criação manual ignora expediente, mas o calendário sinaliza os horários livres da grade
+  const caminhoDatasMes = useMemo(() => {
+    if (!consultaDisponibilidade) return null;
+    const inicioVisivel = gradeMes.inicio < hoje ? hoje : gradeMes.inicio;
+    if (inicioVisivel > gradeMes.fim) return null;
+    const params = new URLSearchParams({
+      profissionalId,
+      duracaoMinutos: String(duracaoMinutos),
+      dataInicio: inicioVisivel,
+      dataFim: gradeMes.fim,
+      ignorarAntecedencia: 'true',
+    });
+    return `/api/disponibilidade/horarios?${params.toString()}`;
+  }, [consultaDisponibilidade, profissionalId, duracaoMinutos, gradeMes, hoje]);
+
+  const caminhoHorariosDia = useMemo(() => {
+    if (!consultaDisponibilidade || !diaSelecionado || diaSelecionado < hoje) return null;
+    const params = new URLSearchParams({
+      profissionalId,
+      duracaoMinutos: String(duracaoMinutos),
+      data: diaSelecionado,
+      ignorarAntecedencia: 'true',
+    });
+    return `/api/disponibilidade/horarios?${params.toString()}`;
+  }, [consultaDisponibilidade, profissionalId, duracaoMinutos, diaSelecionado, hoje]);
+
+  const datasMesEstado = useApiPolling<RespostaDatasDisponiveis>(caminhoDatasMes, 60000);
+  const horariosDiaEstado = useApiPolling<RespostaHorariosDia>(caminhoHorariosDia, 30000);
+
+  const conjuntoDatasDisponiveis = useMemo(() => {
+    if (datasMesEstado.status !== 'sucesso') return new Set<string>();
+    return new Set(datasMesEstado.dados.datasDisponiveis);
+  }, [datasMesEstado]);
+
+  const horariosDisponiveis =
+    horariosDiaEstado.status === 'sucesso' ? horariosDiaEstado.dados.horarios : [];
+
+  function selecionarDia(dataYYYYMMDD: string) {
+    setDiaSelecionado(dataYYYYMMDD);
+    setHora('');
+    if (!dataYYYYMMDD.startsWith(mesReferencia.slice(0, 7))) {
+      setMesReferencia(dataYYYYMMDD);
+    }
+  }
 
   async function salvar(evento: FormEvent) {
     evento.preventDefault();
@@ -206,21 +273,119 @@ export function FormNovoAgendamento({
           </div>
         </div>
 
-        <div>
-          <label
-            htmlFor="novo-data-hora"
-            className="mb-1.5 block text-sm font-medium text-tinta-secundaria"
-          >
-            Data e hora
-          </label>
-          <input
-            id="novo-data-hora"
-            name="dataHora"
-            type="datetime-local"
-            value={dataHora}
-            onChange={(e) => setDataHora(e.target.value)}
-            className="campo-base w-full font-mono tabular-nums sm:w-auto"
+        <div className="flex flex-col gap-2.5">
+          <span className="block text-sm font-medium text-tinta-secundaria">Data e hora</span>
+          <CalendarioMensal
+            ariaLabel="Calendário mensal para o novo agendamento"
+            mesReferencia={mesReferencia}
+            onMudarMesReferencia={setMesReferencia}
+            onSelecionarDia={selecionarDia}
+            diaSelecionado={diaSelecionado}
+            carregando={datasMesEstado.status === 'carregando'}
+            desabilitarDia={(dia) => dia.data < hoje}
+            descreverDia={(dia) => {
+              if (dia.data < hoje) return 'data passada';
+              return conjuntoDatasDisponiveis.has(dia.data)
+                ? 'com horários disponíveis'
+                : 'sem horários na grade';
+            }}
+            renderConteudoDia={(dia) => {
+              if (dia.data < hoje || !consultaDisponibilidade) return null;
+              return (
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    conjuntoDatasDisponiveis.has(dia.data)
+                      ? 'bg-[var(--status-success-ink)]'
+                      : 'bg-tinta-suave/30'
+                  }`}
+                />
+              );
+            }}
           />
+
+          {diaSelecionado && (
+            <div className="flex flex-col gap-3 rounded-xl border border-borda bg-elevated p-3">
+              <div className="border-b border-borda/80 pb-2">
+                <p className="text-xs font-semibold text-tinta">
+                  {formatarCabecalhoDia(diaSelecionado)}
+                </p>
+                <p className="font-mono text-[11px] text-tinta-suave tabular-nums">
+                  {formatarDataCurtaDDMMYYYY(diaSelecionado)}
+                </p>
+              </div>
+
+              {horariosDiaEstado.status === 'carregando' && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  aria-label="Carregando horários disponíveis"
+                  className="grid grid-cols-4 gap-1.5"
+                >
+                  {Array.from({ length: 8 }).map((_, idx) => (
+                    <Skeleton key={idx} className="h-8 w-full rounded-lg" />
+                  ))}
+                </div>
+              )}
+
+              {horariosDiaEstado.status === 'sucesso' && horariosDisponiveis.length > 0 && (
+                <div
+                  role="group"
+                  aria-label={`Horários livres em ${formatarDataCurtaDDMMYYYY(diaSelecionado)}`}
+                  className="grid max-h-56 grid-cols-4 gap-1.5 overflow-y-auto pr-0.5"
+                >
+                  {horariosDisponiveis.map((iso) => {
+                    const horaSlot = extrairDataHoraBRT(iso).hora;
+                    const selecionado = hora === horaSlot;
+                    return (
+                      <button
+                        key={iso}
+                        type="button"
+                        aria-pressed={selecionado}
+                        onClick={() => setHora(horaSlot)}
+                        className={`foco-visivel cursor-pointer rounded-lg border px-2 py-1.5 font-mono text-xs font-semibold tabular-nums transition-colors ${
+                          selecionado
+                            ? 'border-acento bg-acento text-acento-tinta'
+                            : 'border-borda bg-subtle/50 text-tinta hover:border-borda-forte hover:bg-subtle'
+                        }`}
+                      >
+                        {horaSlot}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {horariosDiaEstado.status === 'sucesso' && horariosDisponiveis.length === 0 && (
+                <p className="text-xs text-tinta-suave">
+                  Nenhum horário livre na grade de expediente nesta data.
+                </p>
+              )}
+              {!consultaDisponibilidade && (
+                <p className="text-xs text-tinta-suave">
+                  Escolha serviço e profissional para ver os horários livres.
+                </p>
+              )}
+
+              <div>
+                <label
+                  htmlFor="novo-hora"
+                  className="mb-1 block text-xs font-medium text-tinta-secundaria"
+                >
+                  Horário
+                </label>
+                <input
+                  id="novo-hora"
+                  name="hora"
+                  type="time"
+                  value={hora}
+                  onChange={(e) => setHora(e.target.value)}
+                  className="campo-base font-mono tabular-nums"
+                />
+              </div>
+            </div>
+          )}
+
           <p className="mt-1 text-xs text-tinta-suave">
             Expediente, bloqueios e antecedência mínima são ignorados. Apenas conflitos de horário
             do mesmo profissional são bloqueados.
