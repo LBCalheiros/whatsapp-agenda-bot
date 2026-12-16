@@ -2706,7 +2706,8 @@ describe('models/conversa (integração)', () => {
     const dataAlvo = formatarDataYYYYMMDD(new Date(Date.now() + 8 * 24 * 3600_000));
     const diaSemanaAlvo = criarDataBRT(dataAlvo).getUTCDay();
     const horaBRT = (hora: number, minuto = 0) =>
-      new Date(criarDataBRT(dataAlvo).getTime() + (hora + 3) * 3600_000 + minuto * 60_000);
+      // criarDataBRT devolve o meio-dia de Brasília (15:00Z)
+      new Date(criarDataBRT(dataAlvo).getTime() + (hora - 12) * 3600_000 + minuto * 60_000);
 
     try {
       await pool.query(
