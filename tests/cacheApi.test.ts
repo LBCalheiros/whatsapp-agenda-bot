@@ -63,6 +63,7 @@ describe('cacheApi em memória (segurança e SWR)', () => {
   test('invalida chaves relacionadas e notifica ouvintes ao ocorrer mutação', () => {
     salvarNoCache('/api/agendamentos?escopo=proximos', [{ id: 1 }]);
     salvarNoCache('/api/dashboard', { resumo: { agendamentosHoje: 1 } });
+    salvarNoCache('/api/clientes', { clientes: [] });
     salvarNoCache('/api/configuracoes', { nomeEmpresa: 'Teste' });
 
     const eventosDashboard: string[] = [];
@@ -72,6 +73,7 @@ describe('cacheApi em memória (segurança e SWR)', () => {
 
     expect(obterDoCache('/api/agendamentos?escopo=proximos')).toBeUndefined();
     expect(obterDoCache('/api/dashboard')).toBeUndefined();
+    expect(obterDoCache('/api/clientes')).toBeUndefined();
     // Recurso não relacionado permanece em cache
     expect(obterDoCache('/api/configuracoes')?.dados).toEqual({ nomeEmpresa: 'Teste' });
     expect(eventosDashboard).toEqual(['invalidado']);

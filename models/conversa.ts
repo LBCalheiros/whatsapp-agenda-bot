@@ -53,6 +53,7 @@ import {
   enviarTextoBot as enviarMensagemTexto,
   executarComConversaBot,
   MAX_AGENDAMENTOS_LISTADOS,
+  MAX_CHARS_TITULO_LISTA,
   MAX_HORARIOS_EXIBIDOS,
   MAX_BOTOES_WHATSAPP,
   obterConversaBotAtual,
@@ -610,7 +611,7 @@ async function exibirServicosEmLista(
         linhas: [
           ...pagina.map((s) => ({
             id: `servico_${s.id}`,
-            titulo: truncarTituloBotao(s.nome),
+            titulo: truncarTituloBotao(s.nome, MAX_CHARS_TITULO_LISTA),
           })),
           ...(podeVoltar ? [{ id: 'servicos_anteriores', titulo: 'Serviços anteriores' }] : []),
           ...(podeAvancar ? [{ id: 'mais_servicos', titulo: 'Mais serviços' }] : []),

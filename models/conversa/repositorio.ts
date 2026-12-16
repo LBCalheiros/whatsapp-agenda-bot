@@ -95,12 +95,22 @@ export type EstadoConversa = {
 export type Entrada =
   { tipo: 'texto'; valor: string } | { tipo: 'botao'; id: string; titulo?: string };
 
-const MAX_CHARS_TITULO_BOTAO = 20;
+export const MAX_CHARS_TITULO_BOTAO = 20;
+export const MAX_CHARS_TITULO_LISTA = 24;
 
-export function truncarTituloBotao(titulo: string): string {
+const segmentadorGrafemas = new Intl.Segmenter('pt-BR', { granularity: 'grapheme' });
+
+export function truncarTituloBotao(titulo: string, limite = MAX_CHARS_TITULO_BOTAO): string {
   const limpo = titulo.trim();
-  if (limpo.length <= MAX_CHARS_TITULO_BOTAO) return limpo;
-  return `${limpo.slice(0, MAX_CHARS_TITULO_BOTAO - 1).trimEnd()}…`;
+  if (limpo.length <= limite) return limpo;
+
+  let acumulado = '';
+  for (const { segment } of segmentadorGrafemas.segment(limpo)) {
+    if (acumulado.length + segment.length > limite - 1) break;
+    acumulado += segment;
+  }
+
+  return `${acumulado.trimEnd()}…`;
 }
 
 export async function buscarOuCriarConversa(

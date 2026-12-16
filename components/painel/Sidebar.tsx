@@ -50,6 +50,13 @@ const ITENS_NAV: ItemNav[] = [
     grupo: 'operacao',
   },
   {
+    href: '/painel/clientes',
+    label: 'Clientes',
+    labelCurto: 'Clientes',
+    icone: 'clientes',
+    grupo: 'gestao',
+  },
+  {
     href: '/painel/servicos',
     label: 'Serviços',
     labelCurto: 'Serviços',
@@ -79,13 +86,6 @@ const ITENS_NAV: ItemNav[] = [
   },
 ];
 
-const ABAS_INFERIORES_HREF = [
-  '/painel',
-  '/painel/atendimentos',
-  '/painel/agenda',
-  '/painel/servicos',
-];
-
 const PREFETCH_POR_ROTA: Record<string, string[]> = {
   '/painel': ['/api/dashboard'],
   '/painel/atendimentos': ['/api/atendimentos'],
@@ -98,6 +98,7 @@ const PREFETCH_POR_ROTA: Record<string, string[]> = {
     '/api/disponibilidade/bloqueios',
     '/api/disponibilidade/configuracoes',
   ],
+  '/painel/clientes': ['/api/clientes'],
   '/painel/servicos': ['/api/servicos?incluirInativos=true'],
   '/painel/profissionais': ['/api/profissionais?incluirInativos=true', '/api/servicos'],
   '/painel/funcionarios': ['/api/funcionarios'],
@@ -118,8 +119,8 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
   const itemAtual = ITENS_NAV.find((item) => item.href === pathname);
   const itensOperacao = ITENS_NAV.filter((item) => item.grupo === 'operacao');
   const itensGestao = ITENS_NAV.filter((item) => item.grupo === 'gestao');
-  const abasInferiores = ITENS_NAV.filter((item) => ABAS_INFERIORES_HREF.includes(item.href));
-  const itensSheetMais = ITENS_NAV.filter((item) => !ABAS_INFERIORES_HREF.includes(item.href));
+  const abasInferiores = itensOperacao;
+  const itensSheetMais = itensGestao;
   const abaMaisAtiva = itensSheetMais.some((item) => item.href === pathname);
 
   const precarregarRota = useCallback(
@@ -239,7 +240,7 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
       <aside
         id="menu-lateral-painel"
         aria-label="Navegação principal"
-        className="hidden md:sticky md:top-3 md:m-3 md:mr-0 md:flex md:h-[calc(100vh-1.5rem)] md:w-64 md:shrink-0 md:flex-col md:rounded-[26px] md:border md:border-borda/85 md:bg-elevated/95 md:px-3.5 md:py-4 md:shadow-[var(--shadow-float)]"
+        className="hidden md:sticky md:top-3 md:m-3 md:mr-0 md:flex md:h-[calc(100vh-1.5rem)] md:w-56 md:shrink-0 md:flex-col md:rounded-[26px] md:border md:border-borda/85 md:bg-elevated/95 md:px-3.5 md:py-4 md:shadow-[var(--shadow-float)] xl:w-64"
       >
         <div className="mb-5 flex items-center gap-3 px-2 pt-1">
           <Link
@@ -309,7 +310,7 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Mais opções do aplicativo"
+            aria-label="Menu de gestão"
             className="animate-sheet barra-inferior-segura relative z-10 rounded-t-[28px] border-t border-borda bg-elevated px-4 pt-3 shadow-[var(--shadow-drawer)]"
           >
             <div
@@ -317,7 +318,7 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
               className="mx-auto mb-4 h-1.5 w-11 rounded-full bg-borda-forte"
             />
             <div className="mb-3 flex items-center justify-between px-1">
-              <p className="text-sm font-bold text-tinta">Mais opções</p>
+              <p className="text-sm font-bold text-tinta">Gestão</p>
               <button
                 type="button"
                 onClick={fecharSheet}
@@ -420,7 +421,7 @@ export function Sidebar({ escopoSessao }: { escopoSessao: string }) {
             <span className={abaMaisAtiva || sheetAberta ? 'animate-icone-ativo text-acento' : ''}>
               <IconeNav nome="mais" tamanho="lg" />
             </span>
-            <span>Mais</span>
+            <span>Gestão</span>
           </button>
         </div>
       </nav>

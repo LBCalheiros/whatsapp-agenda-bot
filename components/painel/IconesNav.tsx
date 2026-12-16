@@ -49,6 +49,40 @@ export function IconeNav({ nome, tamanho = 'md' }: { nome: string; tamanho?: 'md
           </g>
         </svg>
       );
+    case 'clientes':
+      // ph:address-book-duotone
+      return (
+        <svg aria-hidden="true" viewBox="0 0 256 256" fill="none" className={cls}>
+          <rect x="56" y="32" width="152" height="192" rx="12" fill="currentColor" opacity=".2" />
+          <rect
+            x="56"
+            y="32"
+            width="152"
+            height="192"
+            rx="12"
+            stroke="currentColor"
+            strokeWidth="16"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle
+            cx="136"
+            cy="112"
+            r="24"
+            stroke="currentColor"
+            strokeWidth="16"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M96 168a44 44 0 0 1 80 0M36 72h20M36 128h20M36 184h20"
+            stroke="currentColor"
+            strokeWidth="16"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
     case 'servicos':
       // ph:tag-duotone
       return (
