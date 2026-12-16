@@ -24,6 +24,7 @@ type Regra = {
   dia_semana: number;
   horario_inicio: string;
   horario_fim: string;
+  intervalo_minutos: number;
 };
 
 type Bloqueio = {
@@ -70,19 +71,21 @@ function LinhaDia({
     diaSemana: number;
     horarioInicio: string;
     horarioFim: string;
+    intervaloMinutos: number;
   }) => Promise<void>;
   onRemover: (diaSemana: number) => Promise<void>;
 }) {
   const [editando, setEditando] = useState(false);
   const [horarioInicio, setHorarioInicio] = useState(regra?.horario_inicio.slice(0, 5) ?? '09:00');
   const [horarioFim, setHorarioFim] = useState(regra?.horario_fim.slice(0, 5) ?? '18:00');
+  const [intervaloMinutos, setIntervaloMinutos] = useState(regra?.intervalo_minutos ?? 0);
   const [salvando, setSalvando] = useState(false);
 
   async function salvar(evento: FormEvent) {
     evento.preventDefault();
     setSalvando(true);
     try {
-      await onSalvar({ diaSemana, horarioInicio, horarioFim });
+      await onSalvar({ diaSemana, horarioInicio, horarioFim, intervaloMinutos });
       setEditando(false);
     } finally {
       setSalvando(false);
@@ -124,6 +127,17 @@ function LinhaDia({
             onChange={(e) => setHorarioFim(e.target.value)}
             className="campo-base font-mono tabular-nums"
           />
+          <input
+            aria-label={`Intervalo entre agendamentos de ${NOMES_DIAS[diaSemana]} em minutos`}
+            type="number"
+            min={0}
+            max={720}
+            step={5}
+            value={intervaloMinutos}
+            onChange={(e) => setIntervaloMinutos(Number(e.target.value))}
+            className="campo-base w-20 font-mono tabular-nums"
+          />
+          <span className="text-xs text-tinta-suave">min de folga entre agendamentos</span>
         </div>
         <div className="flex items-center gap-2 sm:ml-auto">
           <Button type="submit" tamanho="sm" disabled={salvando}>
@@ -149,6 +163,11 @@ function LinhaDia({
             <span className="font-mono text-xs text-tinta-secundaria tabular-nums">
               {regra.horario_inicio.slice(0, 5)} às {regra.horario_fim.slice(0, 5)}
             </span>
+            {regra.intervalo_minutos > 0 && (
+              <span className="text-xs text-tinta-suave">
+                folga de {regra.intervalo_minutos} min entre agendamentos
+              </span>
+            )}
           </div>
         ) : (
           <Badge tom="neutro">Fechado</Badge>
@@ -352,6 +371,7 @@ export default function DisponibilidadePage() {
     diaSemana: number;
     horarioInicio: string;
     horarioFim: string;
+    intervaloMinutos: number;
   }) {
     setErroBloqueio(null);
     try {

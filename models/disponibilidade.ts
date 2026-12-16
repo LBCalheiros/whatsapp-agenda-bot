@@ -16,12 +16,16 @@ type RegraDisponibilidade = {
   dia_semana: number;
   horario_inicio: string;
   horario_fim: string;
+  intervalo_minutos: number;
   antecedencia_minima_horas: number;
 };
 
-function validarRegra(horarioInicio: string, horarioFim: string) {
+function validarRegra(horarioInicio: string, horarioFim: string, intervaloMinutos: number) {
   if (horarioInicio >= horarioFim) {
     throw new AppError('Horário inicial precisa ser antes do horário final');
+  }
+  if (!Number.isInteger(intervaloMinutos) || intervaloMinutos < 0) {
+    throw new AppError('Intervalo entre consultas não pode ser negativo');
   }
 }
 
@@ -30,20 +34,21 @@ export async function criarRegraDisponibilidade(input: {
   diaSemana: number;
   horarioInicio: string;
   horarioFim: string;
+  intervaloMinutos?: number;
 }) {
-  const { profissionalId, diaSemana, horarioInicio, horarioFim } = input;
+  const { profissionalId, diaSemana, horarioInicio, horarioFim, intervaloMinutos = 0 } = input;
 
   if (diaSemana < 0 || diaSemana > 6) {
     throw new AppError('Dia da semana inválido, use um número de 0 (domingo) a 6 (sábado)');
   }
-  validarRegra(horarioInicio, horarioFim);
+  validarRegra(horarioInicio, horarioFim, intervaloMinutos);
 
   const { rows } = await pool.query(
     `INSERT INTO regras_disponibilidade
-       (profissional_id, dia_semana, horario_inicio, horario_fim)
-     VALUES ($1, $2, $3, $4)
+       (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
+     VALUES ($1, $2, $3, $4, $5)
      RETURNING *`,
-    [profissionalId, diaSemana, horarioInicio, horarioFim],
+    [profissionalId, diaSemana, horarioInicio, horarioFim, intervaloMinutos],
   );
 
   return rows[0] as RegraDisponibilidade;
@@ -54,24 +59,26 @@ export async function upsertRegraDisponibilidade(input: {
   diaSemana: number;
   horarioInicio: string;
   horarioFim: string;
+  intervaloMinutos?: number;
 }) {
-  const { profissionalId, diaSemana, horarioInicio, horarioFim } = input;
+  const { profissionalId, diaSemana, horarioInicio, horarioFim, intervaloMinutos = 0 } = input;
 
   if (diaSemana < 0 || diaSemana > 6) {
     throw new AppError('Dia da semana inválido, use um número de 0 (domingo) a 6 (sábado)');
   }
-  validarRegra(horarioInicio, horarioFim);
+  validarRegra(horarioInicio, horarioFim, intervaloMinutos);
 
   const { rows } = await pool.query(
     `INSERT INTO regras_disponibilidade
-       (profissional_id, dia_semana, horario_inicio, horario_fim)
-     VALUES ($1, $2, $3, $4)
+       (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
+     VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (profissional_id, dia_semana)
      DO UPDATE SET
        horario_inicio = EXCLUDED.horario_inicio,
-       horario_fim = EXCLUDED.horario_fim
+       horario_fim = EXCLUDED.horario_fim,
+       intervalo_minutos = EXCLUDED.intervalo_minutos
      RETURNING *`,
-    [profissionalId, diaSemana, horarioInicio, horarioFim],
+    [profissionalId, diaSemana, horarioInicio, horarioFim, intervaloMinutos],
   );
 
   return rows[0] as RegraDisponibilidade;
@@ -220,9 +227,12 @@ export async function consultarHorariosDisponiveis(
     ),
   ]);
 
+  // intervalo_minutos e margem de folga entre agendamentos ativos, nunca o passo da grade
+  const margemMs = (regra.intervalo_minutos ?? 0) * 60_000;
   const faixasOcupadas = ocupados.map((r) => {
-    const inicio = new Date(r.data_hora);
-    const fim = new Date(inicio.getTime() + r.duracao_minutos * 60_000);
+    const inicioMs = new Date(r.data_hora).getTime();
+    const inicio = new Date(inicioMs - margemMs);
+    const fim = new Date(inicioMs + r.duracao_minutos * 60_000 + margemMs);
     return { inicio, fim };
   });
 
@@ -257,6 +267,7 @@ type DadosGradeLote = {
       dia_semana: number;
       horario_inicio: string;
       horario_fim: string;
+      intervalo_minutos: number;
     }
   >;
   ocupadosPorProf: Map<number, Array<{ inicio: number; fim: number }>>;
@@ -279,8 +290,9 @@ async function carregarDadosGradeParaProfissionais(
       dia_semana: number;
       horario_inicio: string;
       horario_fim: string;
+      intervalo_minutos: number;
     }>(
-      `SELECT profissional_id, dia_semana, horario_inicio, horario_fim
+      `SELECT profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos
        FROM regras_disponibilidade
        WHERE profissional_id = ANY($1::int[])`,
       [ids],
@@ -383,6 +395,7 @@ function coletarSlotsDoDiaEmLote(
     const antecedenciaMinimaMs = ignorarAntecedencia
       ? 0
       : prof.antecedencia_minima_horas * 60 * 60 * 1000;
+    const margemMs = (regra.intervalo_minutos ?? 0) * 60_000;
     const faixasOc = dados.ocupadosPorProf.get(prof.id) ?? [];
     const faixasBl = dados.bloqueiosPorProf.get(prof.id) ?? [];
 
@@ -395,7 +408,9 @@ function coletarSlotsDoDiaEmLote(
       if (conjuntoDia.has(slotMs)) continue;
 
       const slotFimMs = slotMs + duracaoMs;
-      if (faixasOc.some((f) => slotMs < f.fim && slotFimMs > f.inicio)) continue;
+      if (faixasOc.some((f) => slotMs < f.fim + margemMs && slotFimMs + margemMs > f.inicio)) {
+        continue;
+      }
       if (faixasBl.some((b) => slotMs < b.fim && slotFimMs > b.inicio)) continue;
 
       const instante = new Date(slotMs);

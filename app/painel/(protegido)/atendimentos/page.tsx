@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState, FormEvent } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, FormEvent } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { Button } from '@/components/ui/Button';
@@ -9,6 +10,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge, TomBadge } from '@/components/ui/Badge';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { ErrorState } from '@/components/ui/ErrorState';
+import { normalizarTelefone, variantesDoTelefone } from '@/infra/telefone';
 
 type StatusAtendimento = 'bot_ativo' | 'aguardando_humano' | 'humano_ativo' | 'encerrado';
 
@@ -59,7 +61,9 @@ function formatarHora(iso: string): string {
   });
 }
 
-export default function AtendimentosPage() {
+function AtendimentosConteudo() {
+  const searchParams = useSearchParams();
+  const filtroClienteParam = (searchParams.get('cliente') ?? '').trim();
   const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
   const [rascunho, setRascunho] = useState('');
   const [enviando, setEnviando] = useState(false);
@@ -79,6 +83,14 @@ export default function AtendimentosPage() {
 
   const lista = listaEstado.status === 'sucesso' ? listaEstado.dados : [];
   const selecionado = lista.find((a) => a.id === selecionadoId) ?? null;
+  const telefonesFiltro = useMemo(() => {
+    if (!filtroClienteParam) return null;
+    const normalizado = normalizarTelefone(filtroClienteParam) ?? filtroClienteParam;
+    return new Set(variantesDoTelefone(normalizado));
+  }, [filtroClienteParam]);
+  const listaFiltrada = telefonesFiltro
+    ? lista.filter((a) => telefonesFiltro.has(a.cliente_telefone))
+    : lista;
   const totalMensagens = mensagensEstado.status === 'sucesso' ? mensagensEstado.dados.length : 0;
 
   useEffect(() => {
@@ -193,6 +205,20 @@ export default function AtendimentosPage() {
           <p className="mt-0.5 text-xs text-tinta-suave">
             Conversas ativas com o bot e atendimentos humanos via WhatsApp.
           </p>
+          {telefonesFiltro && (
+            <p className="mt-2 flex flex-wrap items-center gap-x-2 text-xs text-tinta-secundaria">
+              <span>
+                Filtrando pelo cliente{' '}
+                <span className="font-mono tabular-nums">{filtroClienteParam}</span>
+              </span>
+              <Link
+                href="/painel/atendimentos"
+                className="foco-visivel rounded font-medium text-acento hover:underline"
+              >
+                Limpar filtro
+              </Link>
+            </p>
+          )}
         </div>
 
         {listaEstado.status === 'carregando' && <LoadingState texto="Carregando atendimentos…" />}
@@ -200,7 +226,7 @@ export default function AtendimentosPage() {
 
         {listaEstado.status === 'sucesso' &&
           grupos.map((grupo) => {
-            const itens = lista.filter((a) => a.status === grupo.status);
+            const itens = listaFiltrada.filter((a) => a.status === grupo.status);
             return (
               <div key={grupo.status} className="mb-5">
                 <div className="mb-2 flex items-center justify-between px-1">
@@ -477,5 +503,13 @@ export default function AtendimentosPage() {
         )}
       </section>
     </div>
+  );
+}
+
+export default function AtendimentosPage() {
+  return (
+    <Suspense fallback={<LoadingState texto="Carregando atendimentos…" />}>
+      <AtendimentosConteudo />
+    </Suspense>
   );
 }
