@@ -10,6 +10,8 @@ export type AgendamentoElegivelLembrete = {
 export type AgendamentoLembreteAtual = AgendamentoElegivelLembrete & {
   status: string;
   lembrete_enviado: boolean;
+  criado_em: string;
+  aceita_lembretes: boolean;
 };
 
 export type FuncionarioElegivelResumo = {
@@ -28,6 +30,7 @@ export type DadosResumoFuncionario = {
 export async function listarAgendamentosElegiveisLembrete(
   inicioDia: Date,
   fimDia: Date,
+  antecedenciaMinimaCriacaoHoras = 6,
 ): Promise<AgendamentoElegivelLembrete[]> {
   const { rows } = await pool.query<AgendamentoElegivelLembrete>(
     `SELECT a.id, a.data_hora, c.telefone, s.nome AS servico_nome
@@ -36,9 +39,18 @@ export async function listarAgendamentosElegiveisLembrete(
      JOIN servicos s ON s.id = a.servico_id
      WHERE a.status IN ('agendado', 'confirmado')
        AND a.lembrete_enviado = false
+       AND c.aceita_lembretes = true
        AND a.data_hora BETWEEN $1 AND $2
+       AND a.data_hora > now() + interval '2 hours'
+       AND a.data_hora - a.criado_em >= ($3::int * interval '1 hour')
+       AND NOT EXISTS (
+         SELECT 1
+         FROM lembretes_enviados le
+         WHERE le.agendamento_id = a.id
+           AND le.tipo = 'lembrete_24h'
+       )
      ORDER BY a.data_hora ASC, a.id ASC`,
-    [inicioDia, fimDia],
+    [inicioDia, fimDia, antecedenciaMinimaCriacaoHoras],
   );
   return rows;
 }
@@ -52,7 +64,9 @@ export async function buscarAgendamentoParaLembrete(
        a.data_hora,
        a.status,
        a.lembrete_enviado,
+       a.criado_em,
        c.telefone,
+       c.aceita_lembretes,
        s.nome AS servico_nome
      FROM agendamentos a
      JOIN clientes c ON c.id = a.cliente_id
@@ -61,6 +75,63 @@ export async function buscarAgendamentoParaLembrete(
     [agendamentoId],
   );
   return rows[0] ?? null;
+}
+
+export async function reivindicarEnvioLembrete(
+  agendamentoId: number,
+  tipo = 'lembrete_24h',
+): Promise<boolean> {
+  const { rows } = await pool.query<{ id: number }>(
+    `INSERT INTO lembretes_enviados (agendamento_id, tipo)
+     VALUES ($1, $2)
+     ON CONFLICT (agendamento_id, tipo) DO NOTHING
+     RETURNING id`,
+    [agendamentoId, tipo],
+  );
+  return rows.length > 0;
+}
+
+export async function concluirEnvioLembrete(
+  agendamentoId: number,
+  wamid: string | null,
+  tipo = 'lembrete_24h',
+): Promise<void> {
+  await pool.query(
+    `UPDATE agendamentos
+     SET lembrete_enviado = true
+     WHERE id = $1 AND lembrete_enviado = false`,
+    [agendamentoId],
+  );
+  await pool.query(
+    `UPDATE lembretes_enviados
+     SET wamid = COALESCE($3, wamid)
+     WHERE agendamento_id = $1 AND tipo = $2`,
+    [agendamentoId, tipo, wamid],
+  );
+}
+
+export async function liberarEnvioLembrete(
+  agendamentoId: number,
+  tipo = 'lembrete_24h',
+): Promise<void> {
+  await pool.query(
+    `DELETE FROM lembretes_enviados
+     WHERE agendamento_id = $1 AND tipo = $2 AND wamid IS NULL`,
+    [agendamentoId, tipo],
+  );
+}
+
+export async function contarLembretesEnviadosDesde(
+  inicio: Date,
+  tipo = 'lembrete_24h',
+): Promise<number> {
+  const { rows } = await pool.query<{ total: number }>(
+    `SELECT COUNT(*)::int AS total
+     FROM lembretes_enviados
+     WHERE tipo = $2 AND criado_em >= $1`,
+    [inicio, tipo],
+  );
+  return rows[0]?.total ?? 0;
 }
 
 export async function marcarLembreteEnviado(agendamentoId: number): Promise<void> {

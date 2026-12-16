@@ -262,4 +262,51 @@ describe('app/api/webhook (integração)', () => {
       titulo: '09:00',
     });
   });
+
+  it('extrai contacts[].profile.name cruzando wa_id com message.from (inclusive variante 9o dígito) e ignora vazio', async () => {
+    const sufixo = Date.now();
+    const payload = JSON.stringify({
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                contacts: [
+                  { wa_id: '5511990000309', profile: { name: '  Ana Beatriz  ' } },
+                  { wa_id: '5511900000310', profile: { name: '   ' } },
+                ],
+                messages: [
+                  {
+                    id: `wamid.webhook-jest-nome-1-${sufixo}`,
+                    from: '551190000309',
+                    type: 'text',
+                    text: { body: 'oi' },
+                  },
+                  {
+                    id: `wamid.webhook-jest-nome-2-${sufixo}`,
+                    from: '5511900000310',
+                    type: 'text',
+                    text: { body: 'ola' },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await POST(criarPost(payload, assinar(payload)));
+    expect(res.status).toBe(200);
+    expect(mockProcessarMensagem).toHaveBeenNthCalledWith(
+      1,
+      '551190000309',
+      { tipo: 'texto', valor: 'oi' },
+      { nomePerfil: 'Ana Beatriz' },
+    );
+    expect(mockProcessarMensagem).toHaveBeenNthCalledWith(2, '5511900000310', {
+      tipo: 'texto',
+      valor: 'ola',
+    });
+  });
 });

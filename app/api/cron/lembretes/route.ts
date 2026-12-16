@@ -18,15 +18,27 @@ import {
   AgendamentoElegivelLembrete,
   buscarAgendamentoParaLembrete,
   buscarResumoAtualFuncionario,
+  concluirEnvioLembrete,
+  contarLembretesEnviadosDesde,
   FuncionarioElegivelResumo,
+  liberarEnvioLembrete,
   listarAgendamentosElegiveisLembrete,
   listarFuncionariosElegiveisResumoDiario,
-  marcarLembreteEnviado,
   registrarResumoDiarioEnviado,
+  reivindicarEnvioLembrete,
 } from '@/models/lembrete';
 
 export const maxDuration = 60;
 const CONCORRENCIA_CRON = process.env.NODE_ENV === 'test' ? 1 : 5;
+const LIMITE_DIARIO_LEMBRETES_PADRAO = 200;
+const ANTECEDENCIA_MINIMA_LEMBRETE_HORAS_PADRAO = 6;
+
+function lerInteiroNaoNegativoEnv(nome: string, padrao: number): number {
+  const bruto = process.env[nome];
+  if (bruto === undefined || bruto === '') return padrao;
+  const valor = Number(bruto);
+  return Number.isInteger(valor) && valor >= 0 ? valor : padrao;
+}
 
 async function processarEmLotes<T>(
   itens: T[],
@@ -57,10 +69,23 @@ export async function GET(request: Request) {
   // limites do dia em horário de Brasília, não do servidor (que pode estar em UTC)
   const inicioDia = inicioDoDiaBRT(amanha);
   const fimDia = fimDoDiaBRT(amanha);
+  const inicioHoje = inicioDoDiaBRT(new Date());
+  const limiteDiario = lerInteiroNaoNegativoEnv(
+    'LIMITE_DIARIO_LEMBRETES',
+    LIMITE_DIARIO_LEMBRETES_PADRAO,
+  );
+  const antecedenciaMinimaCriacaoHoras = lerInteiroNaoNegativoEnv(
+    'LEMBRETE_ANTECEDENCIA_MINIMA_HORAS',
+    ANTECEDENCIA_MINIMA_LEMBRETE_HORAS_PADRAO,
+  );
 
   let agendamentos: AgendamentoElegivelLembrete[];
+  let enviadosHoje = 0;
   try {
-    agendamentos = await listarAgendamentosElegiveisLembrete(inicioDia, fimDia);
+    [agendamentos, enviadosHoje] = await Promise.all([
+      listarAgendamentosElegiveisLembrete(inicioDia, fimDia, antecedenciaMinimaCriacaoHoras),
+      contarLembretesEnviadosDesde(inicioHoje),
+    ]);
   } catch (error) {
     logger.error({ error }, 'Falha ao consultar agendamentos elegíveis no cron de lembretes');
     return Response.json({ ok: false, error: 'Erro interno' }, { status: 500 });
@@ -68,40 +93,87 @@ export async function GET(request: Request) {
 
   let enviados = 0;
   let falhas = 0;
+  let circuitBreakerAtingido = enviadosHoje >= limiteDiario;
 
-  await processarEmLotes(agendamentos, CONCORRENCIA_CRON, async (agendamento) => {
+  const capacidadeRestante = Math.max(0, limiteDiario - enviadosHoje);
+  const agendamentosParaProcessar = agendamentos.slice(0, capacidadeRestante);
+  if (agendamentos.length > agendamentosParaProcessar.length) {
+    circuitBreakerAtingido = true;
+    logger.warn(
+      { limiteDiario, enviadosHoje, pendentes: agendamentos.length },
+      'Circuit breaker diário de lembretes atingido; limitando envios',
+    );
+  }
+
+  await processarEmLotes(agendamentosParaProcessar, CONCORRENCIA_CRON, async (agendamento) => {
+    if (enviadosHoje + enviados >= limiteDiario) {
+      circuitBreakerAtingido = true;
+      return;
+    }
+
     try {
       await comLockDeAgendamento(agendamento.id, async () => {
+        if (enviadosHoje + enviados >= limiteDiario) {
+          circuitBreakerAtingido = true;
+          return;
+        }
+
         const atual = await buscarAgendamentoParaLembrete(agendamento.id);
         const dataHoraAtual = atual ? new Date(atual.data_hora) : null;
+        const criadoEmAtual = atual ? new Date(atual.criado_em) : null;
+        const agoraMs = Date.now();
+        const antecedenciaCriacaoMs = antecedenciaMinimaCriacaoHoras * 60 * 60 * 1000;
         const elegivel =
           atual &&
           !atual.lembrete_enviado &&
+          atual.aceita_lembretes &&
           (atual.status === 'agendado' || atual.status === 'confirmado') &&
           dataHoraAtual !== null &&
+          criadoEmAtual !== null &&
           dataHoraAtual >= inicioDia &&
-          dataHoraAtual <= fimDia;
+          dataHoraAtual <= fimDia &&
+          dataHoraAtual.getTime() > agoraMs + 2 * 60 * 60 * 1000 &&
+          dataHoraAtual.getTime() - criadoEmAtual.getTime() >= antecedenciaCriacaoMs;
 
         if (!elegivel) {
           return;
         }
 
-        const respostaMeta = await enviarMensagemTemplateComBotoes({
-          telefone: atual.telefone,
-          nomeTemplate: NOME_TEMPLATE_LEMBRETE,
-          idiomaCodigo: IDIOMA_TEMPLATE,
-          parametrosCorpo: [formatarDataHora(new Date(atual.data_hora)), atual.servico_nome],
-          payloadsBotoes: [`lembrete_confirmar_${atual.id}`, `lembrete_nao_comparecer_${atual.id}`],
-        });
+        const reivindicado = await reivindicarEnvioLembrete(atual.id);
+        if (!reivindicado) {
+          return;
+        }
 
-        const wamid = respostaMeta?.messages?.[0]?.id;
+        let respostaMeta;
+        try {
+          respostaMeta = await enviarMensagemTemplateComBotoes({
+            telefone: atual.telefone,
+            nomeTemplate: NOME_TEMPLATE_LEMBRETE,
+            idiomaCodigo: IDIOMA_TEMPLATE,
+            parametrosCorpo: [formatarDataHora(new Date(atual.data_hora)), atual.servico_nome],
+            payloadsBotoes: [
+              `lembrete_confirmar_${atual.id}`,
+              `lembrete_nao_comparecer_${atual.id}`,
+            ],
+          });
+        } catch (erroEnvio) {
+          await liberarEnvioLembrete(atual.id).catch((erroLiberar) => {
+            logger.error(
+              { agendamentoId: atual.id, error: erroLiberar },
+              'Falha ao liberar reivindicação de lembrete após erro da Meta',
+            );
+          });
+          throw erroEnvio;
+        }
+
+        const wamid = respostaMeta?.messages?.[0]?.id ?? null;
 
         try {
-          await marcarLembreteEnviado(atual.id);
+          await concluirEnvioLembrete(atual.id, wamid);
         } catch (erroUpdate) {
           logger.error(
             { agendamentoId: atual.id, wamid, error: erroUpdate },
-            'Lembrete enviado pela Meta, mas falhou ao marcar lembrete_enviado no banco',
+            'Lembrete enviado pela Meta, mas falhou ao concluir registro no banco',
           );
           throw erroUpdate;
         }
@@ -144,6 +216,7 @@ export async function GET(request: Request) {
       total: agendamentos.length,
       enviados,
       falhas,
+      circuitBreakerAtingido,
       resumoFuncionarios,
       mensagensAntigasRemovidas,
     },
@@ -155,6 +228,7 @@ export async function GET(request: Request) {
     total: agendamentos.length,
     enviados,
     falhas,
+    circuitBreakerAtingido,
     resumoFuncionarios,
   });
 }

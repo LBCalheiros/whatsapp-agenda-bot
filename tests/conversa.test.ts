@@ -13,14 +13,22 @@ jest.mock('@/infra/whatsapp', () => ({
 
 import { pool } from '@/infra/database';
 import { AppError } from '@/infra/errors';
-import { enviarMensagemBotoes, enviarMensagemTexto } from '@/infra/whatsapp';
+import { criarDataBRT, formatarDataYYYYMMDD } from '@/infra/data';
+import { enviarMensagemBotoes, enviarMensagemLista, enviarMensagemTexto } from '@/infra/whatsapp';
 import { processarMensagem } from '@/models/conversa';
-import { buscarOuCriarConversa, conversaExpirou } from '@/models/conversa/repositorio';
+import {
+  buscarOuCriarConversa,
+  conversaExpirou,
+  MAX_HORARIOS_EXIBIDOS,
+  TEXTO_MENU_RETORNO,
+} from '@/models/conversa/repositorio';
+import { atualizarNomeCliente } from '@/models/cliente';
 import { encerrarAtendimento, marcarConversaEncerrada } from '@/models/atendimento';
 import { atualizarConfiguracaoEmpresa } from '@/models/configuracaoEmpresa';
 
 const mockEnviarTexto = enviarMensagemTexto as jest.Mock;
 const mockEnviarBotoes = enviarMensagemBotoes as jest.Mock;
+const mockEnviarLista = enviarMensagemLista as jest.Mock;
 
 describe('models/conversa (integração)', () => {
   const TELEFONE = '5511900000201';
@@ -101,6 +109,7 @@ describe('models/conversa (integração)', () => {
   beforeEach(async () => {
     mockEnviarTexto.mockClear();
     mockEnviarBotoes.mockClear();
+    mockEnviarLista.mockClear();
     await limparEstadoTelefones();
     if (configOriginal) {
       await atualizarConfiguracaoEmpresa({
@@ -179,11 +188,13 @@ describe('models/conversa (integração)', () => {
     await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
     mockEnviarBotoes.mockClear();
 
-    // 2) escolhe agendar -> lista até 3 serviços
+    // 2) escolhe agendar -> com 4 serviços ativos em nova conversa, exibe lista (até 10 linhas + Voltar)
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
     const chamadaServicos = mockEnviarBotoes.mock.calls[0][0];
-    expect(chamadaServicos.botoes.length).toBeLessThanOrEqual(3);
+    expect(mockEnviarLista).toHaveBeenCalledTimes(1);
+    expect(chamadaServicos.botoes.length).toBeLessThanOrEqual(10);
     expect(chamadaServicos.botoes[0].id).toMatch(/^servico_\d+$/);
+    expect(chamadaServicos.botoes.at(-1)).toEqual({ id: 'voltar_menu', titulo: 'Voltar' });
 
     // 3) escolhe o nosso serviço -> lista até 3 horários
     mockEnviarBotoes.mockClear();
@@ -337,15 +348,21 @@ describe('models/conversa (integração)', () => {
     const datasPrimeiraPagina = primeiraPagina.filter((botao) => botao.id.startsWith('data_'));
     expect(datasPrimeiraPagina.length).toBeGreaterThan(0);
     expect(datasPrimeiraPagina.length).toBeLessThanOrEqual(7);
-    const abreviacoesDias = ['dom', 'seg', 'ter', 'quar', 'qui', 'sex', 'sab'];
+    const abreviacoesDias = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
     const dataNumerica = datasPrimeiraPagina[0].id.slice('data_'.length);
     const diaSemana = abreviacoesDias[new Date(`${dataNumerica}T00:00:00Z`).getUTCDay()];
     expect(datasPrimeiraPagina[0].titulo).toBe(
       `${dataNumerica.slice(8, 10)}/${dataNumerica.slice(5, 7)} (${diaSemana})`,
     );
+    expect(primeiraPagina).toContainEqual(
+      expect.objectContaining({
+        id: 'proxima_pagina_datas',
+        titulo: 'Próximo',
+      }),
+    );
     expect(primeiraPagina.at(-1)).toMatchObject({
-      id: 'proxima_pagina_datas',
-      titulo: 'Próximo',
+      id: 'voltar_menu',
+      titulo: 'Voltar',
     });
     expect(primeiraPagina.some((botao) => botao.id === 'pagina_anterior_datas')).toBe(false);
 
@@ -415,7 +432,7 @@ describe('models/conversa (integração)', () => {
       expect.stringContaining('acabou de ser ocupado'),
     );
     expect(mockEnviarBotoes).toHaveBeenCalledWith(
-      expect.objectContaining({ corpo: expect.stringContaining('Escolha uma data') }),
+      expect.objectContaining({ corpo: expect.stringContaining('Escolha um horário para') }),
     );
   });
 
@@ -1131,7 +1148,10 @@ describe('models/conversa (integração)', () => {
     mockEnviarBotoes.mockClear();
     await processarMensagem(TELEFONE, { tipo: 'botao', id: 'voltar_menu' });
 
-    expect(mockEnviarBotoes).toHaveBeenCalledWith(expect.objectContaining({ corpo: 'Olá!' }));
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({ corpo: TEXTO_MENU_RETORNO }),
+    );
+    expect(mockEnviarBotoes).not.toHaveBeenCalledWith(expect.objectContaining({ corpo: 'Olá!' }));
 
     const { rows } = await pool.query(`SELECT estado FROM conversas WHERE telefone = $1`, [
       TELEFONE,
@@ -1364,5 +1384,683 @@ describe('models/conversa (integração)', () => {
     expect(atendimentos).toEqual([
       { status: 'aguardando_humano', agendamento_id: agendamentoAlvo.id },
     ]);
+  });
+
+  it('exibe todos os horários de grade parcial e serviço longo (Combo) após agendamento no mesmo dia preservando paginação', async () => {
+    const profComboId = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo, antecedencia_minima_horas)
+         VALUES ('Prof Combo Audit Jest', true, 0) RETURNING id`,
+      )
+    ).rows[0].id as number;
+    const servicoComboId = (
+      await pool.query(
+        `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+         VALUES ('000 Combo Longo Audit Jest', 90, 120, true) RETURNING id`,
+      )
+    ).rows[0].id as number;
+
+    try {
+      await pool.query(
+        `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+        [profComboId, servicoComboId],
+      );
+      // Grade parcial com 10h00 a 16h30 em passos de 30min (suficiente para paginação com 90min)
+      await pool.query(
+        `INSERT INTO regras_disponibilidade
+         (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
+         SELECT $1, dia, '10:00', '16:30', 30 FROM generate_series(0, 6) AS dia`,
+        [profComboId],
+      );
+
+      // Cria um agendamento já existente no dia alvo (daqui a 8 dias -> 2a página de datas!) das 10:00 às 11:00 BRT
+      const dataAlvo = formatarDataYYYYMMDD(new Date(Date.now() + 8 * 24 * 3600_000));
+      const {
+        rows: [outroCliente],
+      } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [
+        OUTRO_TELEFONE,
+      ]);
+      const dataBaseMeioDia = criarDataBRT(dataAlvo);
+      const inicioOcupado = new Date(dataBaseMeioDia.getTime() - 2 * 3600_000); // 10:00 BRT
+      await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', 60, 50)`,
+        [outroCliente.id, profComboId, servicoComboId, inicioOcupado],
+      );
+
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicoComboId}` });
+
+      // Avança para a 2ª página de datas (deslocamentoDatas = 7)
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'proxima_pagina_datas' });
+      const botoesDatas = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
+      expect(botoesDatas.some((b) => b.id === `data_${dataAlvo}`)).toBe(true);
+
+      // Seleciona a dataAlvo e confere a 1ª página de horários para o Combo (90 min)
+      // Ocupado 10:00-11:00 -> para duração 90min, 10:00 e 10:30 conflitam; primeiro livre é 11:00 BRT.
+      // Último válido para terminar até 16:30 com 90min é 15:00 BRT -> 11:00, 11:30, ..., 15:00 (9 slots).
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: `data_${dataAlvo}` });
+      const pag1 = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+        id: string;
+        titulo: string;
+      }[];
+      const slotsPag1 = pag1.filter((b) => b.id.startsWith('slot_'));
+      expect(slotsPag1).toHaveLength(MAX_HORARIOS_EXIBIDOS);
+      expect(slotsPag1[0].titulo).toContain('11:00');
+      expect(pag1.some((b) => b.id === 'mais_horarios')).toBe(true);
+
+      // Avança para a 2ª página de horários (deslocamento = 7, deslocamentoDatas = 7)
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'mais_horarios' });
+      const pag2 = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+        id: string;
+        titulo: string;
+      }[];
+      const slotsPag2 = pag2.filter((b) => b.id.startsWith('slot_'));
+      expect(slotsPag2.map((s) => s.titulo)).toEqual([
+        expect.stringContaining('14:30'),
+        expect.stringContaining('15:00'),
+      ]);
+      expect(pag2.some((b) => b.id === 'horarios_anteriores')).toBe(true);
+
+      // Escolhe slot na 2ª página e clica em "Escolher outro": deve voltar para a 2ª página preservando deslocamento e deslocamentoDatas
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: slotsPag2[0].id });
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'abortar_agendamento' });
+      const botoesVoltou = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+        id: string;
+        titulo: string;
+      }[];
+      expect(botoesVoltou.filter((b) => b.id.startsWith('slot_'))).toHaveLength(2);
+
+      // Escolher outra data preserva deslocamentoDatas = 7
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'escolher_outra_data' });
+      const { rows: conv } = await pool.query(
+        `SELECT contexto FROM conversas WHERE telefone = $1`,
+        [TELEFONE],
+      );
+      expect(conv[0].contexto.deslocamentoDatas).toBe(7);
+    } finally {
+      await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [profComboId]);
+      await pool.query(`DELETE FROM regras_disponibilidade WHERE profissional_id = $1`, [
+        profComboId,
+      ]);
+      await pool.query(`DELETE FROM profissional_servicos WHERE profissional_id = $1`, [
+        profComboId,
+      ]);
+      await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoComboId]);
+      await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profComboId]);
+    }
+  });
+
+  it('confirma remarcação em slot de 30 min com profissional de intervalo 45 min e encerra sem reabrir menu', async () => {
+    const prof45Id = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo, antecedencia_minima_horas)
+         VALUES ('Prof 45min Remarcar Jest', true, 2) RETURNING id`,
+      )
+    ).rows[0].id as number;
+    const servico45Id = (
+      await pool.query(
+        `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+         VALUES ('000 Servico 45min Jest', 30, 60, true) RETURNING id`,
+      )
+    ).rows[0].id as number;
+
+    try {
+      await pool.query(
+        `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+        [prof45Id, servico45Id],
+      );
+      await pool.query(
+        `INSERT INTO regras_disponibilidade
+         (profissional_id, dia_semana, horario_inicio, horario_fim, intervalo_minutos)
+         SELECT $1, dia, '08:00', '18:00', 45 FROM generate_series(0, 6) AS dia`,
+        [prof45Id],
+      );
+
+      const {
+        rows: [cliente],
+      } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+      const dataAtual = new Date(Date.now() + 72 * 3600_000);
+      const {
+        rows: [agendamento],
+      } = await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', 30, 60) RETURNING id`,
+        [cliente.id, prof45Id, servico45Id, dataAtual],
+      );
+
+      await processarMensagem(TELEFONE, {
+        tipo: 'botao',
+        id: `lembrete_remarcar_${agendamento.id}`,
+      });
+      const datas = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
+      const dataId = datas.find((b) => b.id.startsWith('remarcar_data_'))!.id;
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: dataId });
+
+      const slots = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
+      // slots[1] é 08:30 (não múltiplo de 45 min!), exigindo passoMinutos na confirmação
+      const slot30Min = slots[1].id;
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: slot30Min });
+
+      mockEnviarTexto.mockClear();
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_remarcacao' });
+
+      expect(mockEnviarTexto).toHaveBeenCalledTimes(1);
+      expect(mockEnviarTexto).toHaveBeenCalledWith(
+        TELEFONE,
+        expect.stringContaining('Agendamento reagendado'),
+      );
+      expect(mockEnviarBotoes).not.toHaveBeenCalled();
+
+      const { rows: conv } = await pool.query(`SELECT estado FROM conversas WHERE telefone = $1`, [
+        TELEFONE,
+      ]);
+      expect(conv[0].estado).toBe('encerrada');
+
+      const { rows: botAtend } = await pool.query(
+        `SELECT status FROM conversas_atendimento WHERE cliente_id = $1`,
+        [cliente.id],
+      );
+      expect(botAtend).toEqual([{ status: 'encerrado' }]);
+    } finally {
+      await pool.query(
+        `DELETE FROM historico_agendamentos WHERE agendamento_id IN (SELECT id FROM agendamentos WHERE profissional_id = $1)`,
+        [prof45Id],
+      );
+      await pool.query(`DELETE FROM agendamentos WHERE profissional_id = $1`, [prof45Id]);
+      await pool.query(`DELETE FROM regras_disponibilidade WHERE profissional_id = $1`, [prof45Id]);
+      await pool.query(`DELETE FROM profissional_servicos WHERE profissional_id = $1`, [prof45Id]);
+      await pool.query(`DELETE FROM servicos WHERE id = $1`, [servico45Id]);
+      await pool.query(`DELETE FROM profissionais WHERE id = $1`, [prof45Id]);
+    }
+  });
+
+  it('voltar_menu em acao/remarcacao/bloqueio 24h retorna para Ver agendamentos sem enviar Olá!', async () => {
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+    const {
+      rows: [agendamento],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 6 * 3600_000)],
+    );
+
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_ver_agendamentos' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `agendamento_${agendamento.id}` });
+
+    // Voltar a partir de fluxo_agendamento_acao -> retorna para Ver agendamentos
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'voltar_menu' });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({ corpo: expect.stringContaining('Seus agendamentos') }),
+    );
+    expect(mockEnviarBotoes).not.toHaveBeenCalledWith(expect.objectContaining({ corpo: 'Olá!' }));
+
+    // Entra no bloqueio de 24h ao tentar remarcar e toca em Voltar -> retorna para Ver agendamentos sem "Olá!"
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `agendamento_${agendamento.id}` });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_remarcar' });
+    expect(mockEnviarBotoes.mock.calls.at(-1)?.[0].corpo).toContain('24h');
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'voltar_menu' });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({ corpo: expect.stringContaining('Seus agendamentos') }),
+    );
+    expect(mockEnviarBotoes).not.toHaveBeenCalledWith(expect.objectContaining({ corpo: 'Olá!' }));
+  });
+
+  it('captura nomePerfil do WhatsApp antes de edição manual e nunca sobrescreve nome editado na Agenda', async () => {
+    await processarMensagem(
+      TELEFONE,
+      { tipo: 'texto', valor: 'oi' },
+      { nomePerfil: '  Maria Silva  ' },
+    );
+    const { rows: inicial } = await pool.query(
+      `SELECT id, nome, nome_editado_manualmente FROM clientes WHERE telefone = $1`,
+      [TELEFONE],
+    );
+    expect(inicial[0].nome).toBe('Maria Silva');
+    expect(inicial[0].nome_editado_manualmente).toBe(false);
+
+    // Enquanto não houver edição manual, novo profile.name atualiza normalmente
+    await processarMensagem(
+      TELEFONE,
+      { tipo: 'botao', id: 'menu_ver_agendamentos' },
+      { nomePerfil: 'Maria Souza' },
+    );
+    const { rows: atualizadoPerfil } = await pool.query(
+      `SELECT nome, nome_editado_manualmente FROM clientes WHERE id = $1`,
+      [inicial[0].id],
+    );
+    expect(atualizadoPerfil[0]).toEqual({ nome: 'Maria Souza', nome_editado_manualmente: false });
+
+    // Edição manual na Agenda trava futuras sobrescritas pelo webhook
+    await atualizarNomeCliente(inicial[0].id, 'Maria VIP');
+    await processarMensagem(
+      TELEFONE,
+      { tipo: 'botao', id: 'voltar_menu' },
+      { nomePerfil: 'Outro Nome Webhook' },
+    );
+    const { rows: aposManual } = await pool.query(
+      `SELECT nome, nome_editado_manualmente FROM clientes WHERE id = $1`,
+      [inicial[0].id],
+    );
+    expect(aposManual[0]).toEqual({ nome: 'Maria VIP', nome_editado_manualmente: true });
+  });
+
+  it('bloqueia anti-spam de agendamentos ativos por telefone (incluindo variante 9o dígito), duplo clique e trata opt-out', async () => {
+    const TEL_COM_NOVE = '5511990000209';
+    const TEL_SEM_NOVE = '551190000209';
+    const limiteOriginal = process.env.LIMITE_AGENDAMENTOS_ATIVOS_CLIENTE;
+    const janelaOriginal = process.env.BOT_JANELA_DUPLO_CLIQUE_SEGUNDOS;
+
+    try {
+      process.env.LIMITE_AGENDAMENTOS_ATIVOS_CLIENTE = '2';
+
+      const {
+        rows: [clienteNove],
+      } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [
+        TEL_COM_NOVE,
+      ]);
+      for (const h of [48, 72]) {
+        await pool.query(
+          `INSERT INTO agendamentos
+           (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+           VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+          [clienteNove.id, profissionalId, servicosIds[0], new Date(Date.now() + h * 3600_000)],
+        );
+      }
+
+      // Tentativa usando a grafia sem 9º dígito deve respeitar o limite acumulado do mesmo cliente
+      await processarMensagem(TEL_SEM_NOVE, { tipo: 'texto', valor: 'oi' });
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TEL_SEM_NOVE, { tipo: 'botao', id: 'menu_agendar' });
+      expect(mockEnviarBotoes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          corpo: expect.stringContaining('limite de 2 agendamentos ativos'),
+        }),
+      );
+
+      // Duplo clique idêntico dentro da janela deve ser ignorado sem envio repetido
+      process.env.BOT_JANELA_DUPLO_CLIQUE_SEGUNDOS = '5';
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_ver_agendamentos' });
+      expect(mockEnviarBotoes).toHaveBeenCalledTimes(1);
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_ver_agendamentos' });
+      expect(mockEnviarBotoes).not.toHaveBeenCalled();
+
+      // Opt-out e opt-in de lembretes
+      mockEnviarTexto.mockClear();
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'parar' });
+      expect(mockEnviarTexto).toHaveBeenCalledWith(
+        TELEFONE,
+        expect.stringContaining('desativados'),
+      );
+      expect(mockEnviarBotoes).not.toHaveBeenCalled();
+      const { rows: prefOff } = await pool.query(
+        `SELECT aceita_lembretes FROM clientes WHERE telefone = $1`,
+        [TELEFONE],
+      );
+      expect(prefOff[0].aceita_lembretes).toBe(false);
+
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'ativar lembretes' });
+      const { rows: prefOn } = await pool.query(
+        `SELECT aceita_lembretes FROM clientes WHERE telefone = $1`,
+        [TELEFONE],
+      );
+      expect(prefOn[0].aceita_lembretes).toBe(true);
+    } finally {
+      if (limiteOriginal === undefined) delete process.env.LIMITE_AGENDAMENTOS_ATIVOS_CLIENTE;
+      else process.env.LIMITE_AGENDAMENTOS_ATIVOS_CLIENTE = limiteOriginal;
+      if (janelaOriginal === undefined) delete process.env.BOT_JANELA_DUPLO_CLIQUE_SEGUNDOS;
+      else process.env.BOT_JANELA_DUPLO_CLIQUE_SEGUNDOS = janelaOriginal;
+
+      await pool.query(
+        `DELETE FROM mensagens_atendimento WHERE conversa_atendimento_id IN (
+           SELECT ca.id FROM conversas_atendimento ca JOIN clientes c ON c.id = ca.cliente_id
+           WHERE c.telefone = ANY($1::text[])
+         )`,
+        [[TEL_COM_NOVE, TEL_SEM_NOVE]],
+      );
+      await pool.query(
+        `DELETE FROM conversas_atendimento WHERE cliente_id IN (
+           SELECT id FROM clientes WHERE telefone = ANY($1::text[])
+         )`,
+        [[TEL_COM_NOVE, TEL_SEM_NOVE]],
+      );
+      await pool.query(
+        `DELETE FROM agendamentos WHERE cliente_id IN (
+           SELECT id FROM clientes WHERE telefone = ANY($1::text[])
+         )`,
+        [[TEL_COM_NOVE, TEL_SEM_NOVE]],
+      );
+      await pool.query(`DELETE FROM conversas WHERE telefone = ANY($1::text[])`, [
+        [TEL_COM_NOVE, TEL_SEM_NOVE],
+      ]);
+      await pool.query(`DELETE FROM clientes WHERE telefone = ANY($1::text[])`, [
+        [TEL_COM_NOVE, TEL_SEM_NOVE],
+      ]);
+    }
+  });
+
+  it('não envia lista vazia quando não há nenhuma data disponível nos próximos 30 dias', async () => {
+    const profSemHorariosId = (
+      await pool.query(
+        `INSERT INTO profissionais (nome, ativo) VALUES ('Prof Sem Grade Jest', true) RETURNING id`,
+      )
+    ).rows[0].id as number;
+    const servicoSemHorariosId = (
+      await pool.query(
+        `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+         VALUES ('000 Sem Grade Jest', 30, 50, true) RETURNING id`,
+      )
+    ).rows[0].id as number;
+
+    try {
+      await pool.query(
+        `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+        [profSemHorariosId, servicoSemHorariosId],
+      );
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, {
+        tipo: 'botao',
+        id: `servico_${servicoSemHorariosId}`,
+      });
+
+      expect(mockEnviarBotoes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          corpo: expect.stringContaining('Não há horários disponíveis nos próximos 30 dias'),
+          botoes: [
+            { id: 'menu_atendente', titulo: 'Falar com atendente' },
+            { id: 'voltar_menu', titulo: 'Voltar' },
+          ],
+        }),
+      );
+    } finally {
+      await pool.query(`DELETE FROM profissional_servicos WHERE profissional_id = $1`, [
+        profSemHorariosId,
+      ]);
+      await pool.query(`DELETE FROM servicos WHERE id = $1`, [servicoSemHorariosId]);
+      await pool.query(`DELETE FROM profissionais WHERE id = $1`, [profSemHorariosId]);
+    }
+  });
+
+  it('lista de datas inclui Voltar no novo agendamento e na remarcacao sem enviar Ola!', async () => {
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `servico_${servicosIds[0]}` });
+
+    const listaDatasNovo = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+      id: string;
+      titulo: string;
+    }[];
+    expect(listaDatasNovo.length).toBeLessThanOrEqual(10);
+    expect(listaDatasNovo.at(-1)).toEqual({ id: 'voltar_menu', titulo: 'Voltar' });
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'voltar_menu' });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({ corpo: TEXTO_MENU_RETORNO }),
+    );
+    expect(mockEnviarBotoes).not.toHaveBeenCalledWith(expect.objectContaining({ corpo: 'Olá!' }));
+
+    const {
+      rows: [cliente],
+    } = await pool.query(`SELECT id FROM clientes WHERE telefone = $1`, [TELEFONE]);
+    const {
+      rows: [agendamento],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 72 * 3600_000)],
+    );
+
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_ver_agendamentos' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `agendamento_${agendamento.id}` });
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'acao_remarcar' });
+
+    const listaDatasRemarcar = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as {
+      id: string;
+      titulo: string;
+    }[];
+    expect(listaDatasRemarcar.length).toBeLessThanOrEqual(10);
+    expect(listaDatasRemarcar.at(-1)).toEqual({ id: 'voltar_menu', titulo: 'Voltar' });
+
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'voltar_menu' });
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({ corpo: expect.stringContaining('Seus agendamentos') }),
+    );
+    expect(mockEnviarBotoes).not.toHaveBeenCalledWith(expect.objectContaining({ corpo: 'Olá!' }));
+  });
+
+  it('bloqueia remarcacao ja na entrada quando limite 24h anti-spam foi atingido e preserva data em conflito na confirmacao', async () => {
+    const limiteOpOriginal = process.env.LIMITE_OPERACOES_AGENDAMENTO_24H;
+
+    try {
+      const {
+        rows: [cliente],
+      } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+      const dataBase = new Date(Date.now() + 72 * 3600_000);
+      const {
+        rows: [agendamento],
+      } = await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+        [cliente.id, profissionalId, servicosIds[0], dataBase],
+      );
+
+      // 1) Bloqueio antecipado ao atingir limite de operacoes em 24h (antes de listar datas)
+      process.env.LIMITE_OPERACOES_AGENDAMENTO_24H = '1';
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, {
+        tipo: 'botao',
+        id: `lembrete_remarcar_${agendamento.id}`,
+      });
+      expect(mockEnviarBotoes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          corpo: expect.stringContaining('limite'),
+          botoes: [
+            { id: 'menu_atendente', titulo: 'Falar com atendente' },
+            { id: 'voltar_menu', titulo: 'Voltar' },
+          ],
+        }),
+      );
+
+      // 2) Libera limite e simula conflito de concorrencia entre escolha do slot e confirmacao
+      process.env.LIMITE_OPERACOES_AGENDAMENTO_24H = '10';
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, {
+        tipo: 'botao',
+        id: `lembrete_remarcar_${agendamento.id}`,
+      });
+      const datas = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
+      const dataId = datas.find((b) => b.id.startsWith('remarcar_data_'))!.id;
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: dataId });
+
+      const slots = mockEnviarBotoes.mock.calls.at(-1)?.[0].botoes as { id: string }[];
+      const slotEscolhidoId = slots.find((b) => b.id.startsWith('remarcar_slot_'))!.id;
+      const horarioEscolhido = new Date(slotEscolhidoId.slice('remarcar_slot_'.length));
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: slotEscolhidoId });
+
+      // Outro cliente ocupa o mesmo horario antes da confirmacao
+      const {
+        rows: [outroCliente],
+      } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [
+        OUTRO_TELEFONE,
+      ]);
+      await pool.query(
+        `INSERT INTO agendamentos
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+         VALUES ($1, $2, $3, $4, 'agendado', 30, 50)`,
+        [outroCliente.id, profissionalId, servicosIds[0], horarioEscolhido],
+      );
+
+      mockEnviarTexto.mockClear();
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'confirmar_remarcacao' });
+
+      expect(mockEnviarTexto).toHaveBeenCalledWith(TELEFONE, expect.stringContaining('horário'));
+      const { rows: conv } = await pool.query(
+        `SELECT estado, contexto FROM conversas WHERE telefone = $1`,
+        [TELEFONE],
+      );
+      expect(conv[0].estado).toBe('fluxo_remarcar_escolhendo_horario');
+      expect(conv[0].contexto.data).toBe(dataId.slice('remarcar_data_'.length));
+    } finally {
+      if (limiteOpOriginal === undefined) delete process.env.LIMITE_OPERACOES_AGENDAMENTO_24H;
+      else process.env.LIMITE_OPERACOES_AGENDAMENTO_24H = limiteOpOriginal;
+    }
+  });
+
+  it('usa enviarMensagemBotoes com até 3 serviços, enviarMensagemLista (>3) com paginação e preserva fluxo legado em andamento', async () => {
+    const servicosExtrasIds: number[] = [];
+
+    try {
+      // 1) Conversa já em andamento antes da atualização (sem flag suportaListaServicos no contexto):
+      // mesmo com 4 serviços ativos, mantém enviarMensagemBotoes até encerrar
+      await pool.query(
+        `INSERT INTO clientes (telefone) VALUES ($1) ON CONFLICT (telefone) DO NOTHING`,
+        [TELEFONE],
+      );
+      await pool.query(
+        `INSERT INTO conversas (telefone, estado, contexto)
+         VALUES ($1, 'menu', NULL)
+         ON CONFLICT (telefone) DO UPDATE SET estado = 'menu', contexto = NULL, atualizado_em = now()`,
+        [TELEFONE],
+      );
+
+      mockEnviarBotoes.mockClear();
+      mockEnviarLista.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+      expect(mockEnviarLista).not.toHaveBeenCalled();
+      expect(mockEnviarBotoes).toHaveBeenCalledTimes(1);
+      expect(mockEnviarBotoes.mock.calls[0][0].botoes).toHaveLength(3);
+
+      // Volta ao menu na mesma conversa em andamento e verifica que continua no formato legado
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'voltar_menu' });
+      mockEnviarBotoes.mockClear();
+      mockEnviarLista.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+      expect(mockEnviarLista).not.toHaveBeenCalled();
+
+      // Encerra a conversa e inicia uma nova conversa: agora adota o formato de lista para >3 serviços
+      await pool.query(`UPDATE conversas SET estado = 'encerrada' WHERE telefone = $1`, [TELEFONE]);
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+
+      // Adiciona mais 4 serviços extras (total = 8 ativos) para exercitar paginação (> 7 serviços)
+      for (let i = 1; i <= 4; i += 1) {
+        const { rows } = await pool.query(
+          `INSERT INTO servicos (nome, duracao_minutos, preco, ativo)
+           VALUES ($1, 30, 50, true) RETURNING id`,
+          [`001 Extra Lista ${i} Jest`],
+        );
+        servicosExtrasIds.push(rows[0].id);
+        await pool.query(
+          `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2)`,
+          [profissionalId, rows[0].id],
+        );
+      }
+
+      mockEnviarLista.mockClear();
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+      expect(mockEnviarLista).toHaveBeenCalledTimes(1);
+      const pag1Linhas = mockEnviarLista.mock.calls[0][0].secoes[0].linhas as {
+        id: string;
+        titulo: string;
+      }[];
+      expect(pag1Linhas.length).toBeLessThanOrEqual(10);
+      expect(pag1Linhas.filter((l) => l.id.startsWith('servico_'))).toHaveLength(7);
+      expect(pag1Linhas.some((l) => l.id === 'mais_servicos')).toBe(true);
+      expect(pag1Linhas.at(-1)).toEqual({ id: 'voltar_menu', titulo: 'Voltar' });
+
+      // Avança para página 2 e volta para página 1
+      mockEnviarLista.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'mais_servicos' });
+      const pag2Linhas = mockEnviarLista.mock.calls[0][0].secoes[0].linhas as { id: string }[];
+      expect(pag2Linhas.some((l) => l.id === 'servicos_anteriores')).toBe(true);
+      expect(pag2Linhas.some((l) => l.id === 'mais_servicos')).toBe(false);
+
+      // Com apenas 3 serviços ativos em nova conversa, volta a usar enviarMensagemBotoes
+      await pool.query(`UPDATE servicos SET ativo = false WHERE id = ANY($1::int[])`, [
+        [servicosIds[3], ...servicosExtrasIds],
+      ]);
+      await pool.query(`UPDATE conversas SET estado = 'encerrada' WHERE telefone = $1`, [TELEFONE]);
+      await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+
+      mockEnviarLista.mockClear();
+      mockEnviarBotoes.mockClear();
+      await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_agendar' });
+      expect(mockEnviarLista).not.toHaveBeenCalled();
+      expect(mockEnviarBotoes).toHaveBeenCalledTimes(1);
+      expect(mockEnviarBotoes.mock.calls[0][0].botoes).toHaveLength(3);
+    } finally {
+      await pool.query(`UPDATE servicos SET ativo = true WHERE id = $1`, [servicosIds[3]]);
+      if (servicosExtrasIds.length > 0) {
+        await pool.query(`DELETE FROM profissional_servicos WHERE servico_id = ANY($1::int[])`, [
+          servicosExtrasIds,
+        ]);
+        await pool.query(`DELETE FROM servicos WHERE id = ANY($1::int[])`, [servicosExtrasIds]);
+      }
+    }
+  });
+
+  it('unifica rotulo Reagendar em acao de agendamento e lembretes', async () => {
+    const {
+      rows: [cliente],
+    } = await pool.query(`INSERT INTO clientes (telefone) VALUES ($1) RETURNING id`, [TELEFONE]);
+    const {
+      rows: [agendamento],
+    } = await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 50) RETURNING id`,
+      [cliente.id, profissionalId, servicosIds[0], new Date(Date.now() + 72 * 3600_000)],
+    );
+
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'oi' });
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: 'menu_ver_agendamentos' });
+    mockEnviarBotoes.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'botao', id: `agendamento_${agendamento.id}` });
+
+    expect(mockEnviarBotoes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        botoes: expect.arrayContaining([
+          expect.objectContaining({ id: 'acao_cancelar', titulo: 'Cancelar' }),
+          expect.objectContaining({ id: 'acao_remarcar', titulo: 'Reagendar' }),
+        ]),
+      }),
+    );
+
+    mockEnviarTexto.mockClear();
+    await processarMensagem(TELEFONE, { tipo: 'texto', valor: 'texto invalido' });
+    expect(mockEnviarTexto).toHaveBeenCalledWith(
+      TELEFONE,
+      'Por favor, toque em Cancelar, Reagendar ou Voltar.',
+    );
   });
 });

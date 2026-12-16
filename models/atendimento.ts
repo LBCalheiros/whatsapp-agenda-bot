@@ -2,7 +2,7 @@ import { pool } from '@/infra/database';
 import { AppError } from '@/infra/errors';
 import { enviarMensagemTexto } from '@/infra/whatsapp';
 import { logger } from '@/infra/logger';
-import { variantesDoTelefone } from '@/infra/telefone';
+import { mascararTelefone, variantesDoTelefone } from '@/infra/telefone';
 
 export type StatusAtendimento = 'bot_ativo' | 'aguardando_humano' | 'humano_ativo' | 'encerrado';
 export type RemetenteMensagem = 'cliente' | 'funcionario' | 'bot';
@@ -133,6 +133,7 @@ export async function iniciarAtendimento(clienteId: number, agendamentoId: numbe
   const { rows: promovidos } = await pool.query(
     `UPDATE conversas_atendimento
      SET status = 'aguardando_humano',
+         escalado_humano = true,
          agendamento_id = COALESCE($2, agendamento_id),
          atualizado_em = now()
      WHERE cliente_id = $1 AND status = 'bot_ativo'
@@ -145,8 +146,8 @@ export async function iniciarAtendimento(clienteId: number, agendamentoId: numbe
   } else {
     try {
       const { rows } = await pool.query(
-        `INSERT INTO conversas_atendimento (cliente_id, agendamento_id, status)
-         VALUES ($1, $2, 'aguardando_humano') RETURNING *`,
+        `INSERT INTO conversas_atendimento (cliente_id, agendamento_id, status, escalado_humano)
+         VALUES ($1, $2, 'aguardando_humano', true) RETURNING *`,
         [clienteId, agendamentoId],
       );
       atendimento = rows[0];
@@ -191,7 +192,7 @@ async function notificarFuncionariosNovoAtendimento(clienteId: number) {
     } catch (error) {
       // não deixa a falha de notificação quebrar a criação do atendimento
       logger.error(
-        { error, telefone: funcionario.telefone_notificacao },
+        { error, telefone: mascararTelefone(funcionario.telefone_notificacao) },
         'Falha ao notificar funcionário sobre novo atendimento',
       );
     }
@@ -230,7 +231,12 @@ export async function buscarAtendimentoAbertoPorTelefone(telefone: string) {
 }
 
 export async function listarAtendimentos(
-  filtros: { status?: string; limite?: number; offset?: number } = {},
+  filtros: {
+    status?: string;
+    limite?: number;
+    offset?: number;
+    incluirApenasBot?: boolean;
+  } = {},
 ) {
   await encerrarConversasBotExpiradas();
   await encerrarAtendimentosExpirados();
@@ -244,6 +250,10 @@ export async function listarAtendimentos(
     }
     valores.push(filtros.status);
     condicoes.push(`ca.status = $${valores.length}`);
+  }
+
+  if (filtros.incluirApenasBot !== true && filtros.status !== 'bot_ativo') {
+    condicoes.push(`ca.escalado_humano = true`);
   }
 
   const where = condicoes.length ? `WHERE ${condicoes.join(' AND ')}` : '';
@@ -285,7 +295,7 @@ export async function buscarAtendimentoPorId(id: number) {
 export async function assumirAtendimento(id: number, funcionarioId: number) {
   const { rows } = await pool.query(
     `UPDATE conversas_atendimento
-     SET funcionario_id = $1, status = 'humano_ativo', atualizado_em = now()
+     SET funcionario_id = $1, status = 'humano_ativo', escalado_humano = true, atualizado_em = now()
      WHERE id = $2
        AND status <> 'encerrado'
        AND (status <> 'humano_ativo' OR funcionario_id IS NULL OR funcionario_id = $1)

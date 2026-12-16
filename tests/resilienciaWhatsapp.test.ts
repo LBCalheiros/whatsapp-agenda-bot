@@ -468,7 +468,7 @@ describe('Resiliência e testes adversariais (duplicidade, falhas parciais e con
     const { rows: conv } = await pool.query(`SELECT estado FROM conversas WHERE telefone = $1`, [
       TELEFONE_BOT,
     ]);
-    expect(conv[0].estado).toBe('menu');
+    expect(conv[0].estado).toBe('encerrada');
     expect(mockEnviarBotoes).not.toHaveBeenCalled();
   });
 
