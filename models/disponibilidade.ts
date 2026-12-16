@@ -1,6 +1,11 @@
 import { pool } from '@/infra/database';
 import { AppError } from '@/infra/errors';
-import { paraHorarioLocal, paraInstanteReal } from '@/infra/data';
+import {
+  criarDataBRT,
+  formatarDataYYYYMMDD,
+  paraHorarioLocal,
+  paraInstanteReal,
+} from '@/infra/data';
 
 type RegraDisponibilidade = {
   id: number;
@@ -200,7 +205,8 @@ export async function consultarHorariosDisponiveis(
       `SELECT a.data_hora, a.duracao_minutos
        FROM agendamentos a
        WHERE a.profissional_id = $1
-         AND a.data_hora BETWEEN $2 AND $3
+         AND a.data_hora < $3
+         AND a.data_hora + make_interval(mins => a.duracao_minutos) > $2
          AND a.status IN ('agendado', 'confirmado')
          AND ($4::integer IS NULL OR a.id <> $4)`,
       [profissionalId, inicioDia, fimDia, agendamentoIdIgnorado ?? null],
@@ -236,17 +242,28 @@ export async function consultarHorariosDisponiveis(
   });
 }
 
-// Busca os próximos horários disponíveis para um serviço em uma janela de `dias`
-// executando no máximo 4 queries em lote (em vez de N+1 por dia e por profissional).
-export async function consultarProximosHorariosParaServico(
-  servicoId: number,
-  duracaoMinutos: number,
-  dias: number,
-  maxHorarios: number,
-  agendamentoIdIgnorado?: number,
-): Promise<Date[]> {
-  if (dias <= 0 || maxHorarios <= 0) return [];
+type DadosGradeLote = {
+  profissionais: Array<{ id: number; antecedencia_minima_horas: number }>;
+  regrasPorProfDia: Map<
+    string,
+    {
+      profissional_id: number;
+      dia_semana: number;
+      horario_inicio: string;
+      horario_fim: string;
+      intervalo_minutos: number;
+    }
+  >;
+  ocupadosPorProf: Map<number, Array<{ inicio: number; fim: number }>>;
+  bloqueiosPorProf: Map<number, Array<{ inicio: number; fim: number }>>;
+};
 
+async function carregarDadosGradeEmLote(
+  servicoId: number,
+  inicioJanela: Date,
+  fimJanela: Date,
+  agendamentoIdIgnorado?: number,
+): Promise<DadosGradeLote | null> {
   const { rows: profissionais } = await pool.query<{
     id: number;
     antecedencia_minima_horas: number;
@@ -258,20 +275,8 @@ export async function consultarProximosHorariosParaServico(
     [servicoId],
   );
 
-  if (profissionais.length === 0) return [];
+  if (profissionais.length === 0) return null;
 
-  const agoraMs = Date.now();
-  const diasDatas = Array.from(
-    { length: dias },
-    (_, i) => new Date(agoraMs + i * 24 * 60 * 60 * 1000),
-  );
-  const primeiroLocal = paraHorarioLocal(diasDatas[0]);
-  primeiroLocal.setUTCHours(0, 0, 0, 0);
-  const ultimoLocal = paraHorarioLocal(diasDatas[diasDatas.length - 1]);
-  ultimoLocal.setUTCHours(23, 59, 59, 999);
-
-  const inicioJanela = paraInstanteReal(primeiroLocal);
-  const fimJanela = paraInstanteReal(ultimoLocal);
   const ids = profissionais.map((p) => p.id);
 
   const [{ rows: regras }, { rows: ocupados }, { rows: bloqueios }] = await Promise.all([
@@ -291,7 +296,8 @@ export async function consultarProximosHorariosParaServico(
       `SELECT a.profissional_id, a.data_hora, a.duracao_minutos
        FROM agendamentos a
        WHERE a.profissional_id = ANY($1::int[])
-         AND a.data_hora BETWEEN $2 AND $3
+         AND a.data_hora < $3
+         AND a.data_hora + make_interval(mins => a.duracao_minutos) > $2
          AND a.status IN ('agendado', 'confirmado')
          AND ($4::integer IS NULL OR a.id <> $4)`,
       [ids, inicioJanela, fimJanela, agendamentoIdIgnorado ?? null],
@@ -325,48 +331,146 @@ export async function consultarProximosHorariosParaServico(
     bloqueiosPorProf.set(b.profissional_id, lista);
   }
 
+  return { profissionais, regrasPorProfDia, ocupadosPorProf, bloqueiosPorProf };
+}
+
+function coletarSlotsDoDiaEmLote(
+  dados: DadosGradeLote,
+  dataLocal: Date,
+  duracaoMinutos: number,
+  agoraMs: number,
+  passoMinutos?: number,
+  pararNoPrimeiro = false,
+): Date[] {
+  const diaSemana = dataLocal.getUTCDay();
+  const conjuntoDia = new Map<number, Date>();
+  const duracaoMs = duracaoMinutos * 60_000;
+
+  for (const prof of dados.profissionais) {
+    const regra = dados.regrasPorProfDia.get(`${prof.id}:${diaSemana}`);
+    if (!regra) continue;
+
+    const [horaIni, minIni] = regra.horario_inicio.split(':').map(Number);
+    const [horaFim, minFim] = regra.horario_fim.split(':').map(Number);
+
+    const iniLocal = new Date(dataLocal);
+    iniLocal.setUTCHours(horaIni, minIni, 0, 0);
+    const fimLocal = new Date(dataLocal);
+    fimLocal.setUTCHours(horaFim, minFim, 0, 0);
+
+    const inicioExpMs = paraInstanteReal(iniLocal).getTime();
+    const fimExpMs = paraInstanteReal(fimLocal).getTime();
+    const passoMs = (passoMinutos ?? regra.intervalo_minutos) * 60_000;
+    const antecedenciaMinimaMs = prof.antecedencia_minima_horas * 60 * 60 * 1000;
+    const faixasOc = dados.ocupadosPorProf.get(prof.id) ?? [];
+    const faixasBl = dados.bloqueiosPorProf.get(prof.id) ?? [];
+
+    for (let slotMs = inicioExpMs; slotMs + duracaoMs <= fimExpMs; slotMs += passoMs) {
+      if (slotMs - agoraMs < antecedenciaMinimaMs) continue;
+      if (conjuntoDia.has(slotMs)) continue;
+
+      const slotFimMs = slotMs + duracaoMs;
+      if (faixasOc.some((f) => slotMs < f.fim && slotFimMs > f.inicio)) continue;
+      if (faixasBl.some((b) => slotMs < b.fim && slotFimMs > b.inicio)) continue;
+
+      const instante = new Date(slotMs);
+      if (pararNoPrimeiro) return [instante];
+      conjuntoDia.set(slotMs, instante);
+    }
+  }
+
+  return [...conjuntoDia.values()].sort((a, b) => a.getTime() - b.getTime());
+}
+
+// Retorna as datas (YYYY-MM-DD em BRT) que possuem ao menos um horário disponível
+// na janela [dataInicioYYYYMMDD, dataFimYYYYMMDD] com no máximo 4 queries em lote.
+export async function consultarDatasDisponiveisParaServico(
+  servicoId: number,
+  duracaoMinutos: number,
+  dataInicioYYYYMMDD: string,
+  dataFimYYYYMMDD: string,
+  agendamentoIdIgnorado?: number,
+  passoMinutos?: number,
+): Promise<string[]> {
+  const inicioBase = criarDataBRT(dataInicioYYYYMMDD);
+  const fimBase = criarDataBRT(dataFimYYYYMMDD);
+  if (dataInicioYYYYMMDD > dataFimYYYYMMDD) return [];
+
+  const primeiroLocal = paraHorarioLocal(inicioBase);
+  primeiroLocal.setUTCHours(0, 0, 0, 0);
+  const ultimoLocal = paraHorarioLocal(fimBase);
+  ultimoLocal.setUTCHours(23, 59, 59, 999);
+
+  const dados = await carregarDadosGradeEmLote(
+    servicoId,
+    paraInstanteReal(primeiroLocal),
+    paraInstanteReal(ultimoLocal),
+    agendamentoIdIgnorado,
+  );
+  if (!dados) return [];
+
+  const agoraMs = Date.now();
+  const datasDisponiveis: string[] = [];
+  const totalDias = Math.round((fimBase.getTime() - inicioBase.getTime()) / (24 * 60 * 60 * 1000));
+
+  for (let i = 0; i <= totalDias; i += 1) {
+    const dia = new Date(inicioBase.getTime() + i * 24 * 60 * 60 * 1000);
+    const dataLocal = paraHorarioLocal(dia);
+    const slots = coletarSlotsDoDiaEmLote(
+      dados,
+      dataLocal,
+      duracaoMinutos,
+      agoraMs,
+      passoMinutos,
+      true,
+    );
+    if (slots.length > 0) {
+      datasDisponiveis.push(formatarDataYYYYMMDD(dia));
+    }
+  }
+
+  return datasDisponiveis;
+}
+
+// Busca os próximos horários disponíveis para um serviço em uma janela de `dias`
+// executando no máximo 4 queries em lote (em vez de N+1 por dia e por profissional).
+export async function consultarProximosHorariosParaServico(
+  servicoId: number,
+  duracaoMinutos: number,
+  dias: number,
+  maxHorarios: number,
+  agendamentoIdIgnorado?: number,
+): Promise<Date[]> {
+  if (dias <= 0 || maxHorarios <= 0) return [];
+
+  const agoraMs = Date.now();
+  const diasDatas = Array.from(
+    { length: dias },
+    (_, i) => new Date(agoraMs + i * 24 * 60 * 60 * 1000),
+  );
+  const primeiroLocal = paraHorarioLocal(diasDatas[0]);
+  primeiroLocal.setUTCHours(0, 0, 0, 0);
+  const ultimoLocal = paraHorarioLocal(diasDatas[diasDatas.length - 1]);
+  ultimoLocal.setUTCHours(23, 59, 59, 999);
+
+  const dados = await carregarDadosGradeEmLote(
+    servicoId,
+    paraInstanteReal(primeiroLocal),
+    paraInstanteReal(ultimoLocal),
+    agendamentoIdIgnorado,
+  );
+  if (!dados) return [];
+
   const encontrados: Date[] = [];
 
   for (const dia of diasDatas) {
     if (encontrados.length >= maxHorarios) break;
-
-    const dataLocal = paraHorarioLocal(dia);
-    const diaSemana = dataLocal.getUTCDay();
-    const conjuntoDia = new Map<number, Date>();
-
-    for (const prof of profissionais) {
-      const regra = regrasPorProfDia.get(`${prof.id}:${diaSemana}`);
-      if (!regra) continue;
-
-      const [horaIni, minIni] = regra.horario_inicio.split(':').map(Number);
-      const [horaFim, minFim] = regra.horario_fim.split(':').map(Number);
-
-      const iniLocal = new Date(dataLocal);
-      iniLocal.setUTCHours(horaIni, minIni, 0, 0);
-      const fimLocal = new Date(dataLocal);
-      fimLocal.setUTCHours(horaFim, minFim, 0, 0);
-
-      const inicioExpMs = paraInstanteReal(iniLocal).getTime();
-      const fimExpMs = paraInstanteReal(fimLocal).getTime();
-      const duracaoMs = duracaoMinutos * 60_000;
-      const passoMs = regra.intervalo_minutos * 60_000;
-      const antecedenciaMinimaMs = prof.antecedencia_minima_horas * 60 * 60 * 1000;
-      const faixasOc = ocupadosPorProf.get(prof.id) ?? [];
-      const faixasBl = bloqueiosPorProf.get(prof.id) ?? [];
-
-      for (let slotMs = inicioExpMs; slotMs + duracaoMs <= fimExpMs; slotMs += passoMs) {
-        if (slotMs - agoraMs < antecedenciaMinimaMs) continue;
-        if (conjuntoDia.has(slotMs)) continue;
-
-        const slotFimMs = slotMs + duracaoMs;
-        if (faixasOc.some((f) => slotMs < f.fim && slotFimMs > f.inicio)) continue;
-        if (faixasBl.some((b) => slotMs < b.fim && slotFimMs > b.inicio)) continue;
-
-        conjuntoDia.set(slotMs, new Date(slotMs));
-      }
-    }
-
-    const ordenadosDia = [...conjuntoDia.values()].sort((a, b) => a.getTime() - b.getTime());
+    const ordenadosDia = coletarSlotsDoDiaEmLote(
+      dados,
+      paraHorarioLocal(dia),
+      duracaoMinutos,
+      agoraMs,
+    );
     for (const horario of ordenadosDia) {
       if (encontrados.length >= maxHorarios) break;
       encontrados.push(horario);

@@ -278,6 +278,30 @@ export function extrairDataHoraBRT(iso: string): DataHoraBRT {
   };
 }
 
+export function formatarDataCurtaDDMMYYYY(dataYYYYMMDD: string): string {
+  const [ano, mes, dia] = dataYYYYMMDD.split('-');
+  if (!ano || !mes || !dia) return dataYYYYMMDD;
+  return `${dia}/${mes}/${ano}`;
+}
+
+export function normalizarIntervaloDatas(a: string, b: string): { inicio: string; fim: string } {
+  return a <= b ? { inicio: a, fim: b } : { inicio: b, fim: a };
+}
+
+export function bloquearSobrepoeDiaBRT(
+  inicioIso: string,
+  fimIso: string,
+  diaYYYYMMDD: string,
+): boolean {
+  const inicioDiaMs = new Date(`${diaYYYYMMDD}T00:00:00-03:00`).getTime();
+  if (Number.isNaN(inicioDiaMs)) return false;
+  const fimDiaExclusivoMs = inicioDiaMs + 24 * 60 * 60 * 1000;
+  const inicioBloqueioMs = new Date(inicioIso).getTime();
+  const fimBloqueioMs = new Date(fimIso).getTime();
+  if (Number.isNaN(inicioBloqueioMs) || Number.isNaN(fimBloqueioMs)) return false;
+  return inicioBloqueioMs < fimDiaExclusivoMs && fimBloqueioMs > inicioDiaMs;
+}
+
 function capitalizar(texto: string): string {
   if (!texto) return texto;
   return texto.charAt(0).toUpperCase() + texto.slice(1);

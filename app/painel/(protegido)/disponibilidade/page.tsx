@@ -1,10 +1,18 @@
 'use client';
 
-import { useState, FormEvent } from 'react';
+import { useMemo, useState, FormEvent } from 'react';
 import { useApiPolling } from '@/hooks/useApiPolling';
 import { apiFetch, ApiError } from '@/lib/apiClient';
 import { useSessao } from '@/components/painel/SessaoProvider';
 import { formatarDataHoraBRT, paraInputDatetimeLocalBRT } from '@/lib/formatacao';
+import {
+  bloquearSobrepoeDiaBRT,
+  formatarCabecalhoDia,
+  formatarDataCurtaDDMMYYYY,
+  obterDiaSemana,
+  obterHojeYYYYMMDD,
+} from '@/lib/calendario';
+import { CalendarioMensal } from '@/components/ui/CalendarioMensal';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -294,6 +302,8 @@ export default function DisponibilidadePage() {
     paraInputDatetimeLocal(new Date(Date.now() + 60 * 60 * 1000)),
   );
   const [motivoBloqueio, setMotivoBloqueio] = useState('');
+  const [mesCalendario, setMesCalendario] = useState(() => obterHojeYYYYMMDD());
+  const [diaSelecionado, setDiaSelecionado] = useState(() => obterHojeYYYYMMDD());
 
   const { role } = useSessao();
   const souGerente = role === 'gerente';
@@ -321,8 +331,37 @@ export default function DisponibilidadePage() {
     INTERVALO_POLLING_MS,
   );
 
-  function forcarAtualizacao() {
-    // apiFetch já invalida e revalida as chaves de /api/disponibilidade automaticamente
+  const regrasPorDiaSemana = useMemo(() => {
+    const mapa = new Map<number, Regra>();
+    if (regrasEstado.status === 'sucesso') {
+      for (const r of regrasEstado.dados) {
+        mapa.set(r.dia_semana, r);
+      }
+    }
+    return mapa;
+  }, [regrasEstado]);
+
+  const bloqueios = useMemo(
+    () => (bloqueiosEstado.status === 'sucesso' ? bloqueiosEstado.dados : []),
+    [bloqueiosEstado],
+  );
+
+  const regraDiaSelecionado = regrasPorDiaSemana.get(obterDiaSemana(diaSelecionado));
+  const bloqueiosDiaSelecionado = useMemo(
+    () => bloqueios.filter((b) => bloquearSobrepoeDiaBRT(b.inicio, b.fim, diaSelecionado)),
+    [bloqueios, diaSelecionado],
+  );
+
+  function selecionarDiaCalendario(dataYYYYMMDD: string) {
+    setDiaSelecionado(dataYYYYMMDD);
+    if (!dataYYYYMMDD.startsWith(mesCalendario.slice(0, 7))) {
+      setMesCalendario(dataYYYYMMDD);
+    }
+    const regra = regrasPorDiaSemana.get(obterDiaSemana(dataYYYYMMDD));
+    const horaIni = regra ? regra.horario_inicio.slice(0, 5) : '09:00';
+    const horaFim = regra ? regra.horario_fim.slice(0, 5) : '18:00';
+    setInicioBloqueio(`${dataYYYYMMDD}T${horaIni}`);
+    setFimBloqueio(`${dataYYYYMMDD}T${horaFim}`);
   }
 
   async function salvarRegra(dados: {
@@ -340,7 +379,6 @@ export default function DisponibilidadePage() {
           ...(profissionalSelecionadoId ? { profissionalId: profissionalSelecionadoId } : {}),
         }),
       });
-      forcarAtualizacao();
     } catch (error) {
       setErroBloqueio(error instanceof ApiError ? error.message : 'Erro ao salvar expediente');
       throw error;
@@ -353,7 +391,6 @@ export default function DisponibilidadePage() {
       await apiFetch(`/api/disponibilidade/regras/${diaSemana}${queryIsolada}`, {
         method: 'DELETE',
       });
-      forcarAtualizacao();
     } catch (error) {
       setErroBloqueio(error instanceof ApiError ? error.message : 'Erro ao fechar dia');
     }
@@ -374,7 +411,6 @@ export default function DisponibilidadePage() {
         }),
       });
       setMotivoBloqueio('');
-      forcarAtualizacao();
     } catch (error) {
       setErroBloqueio(error instanceof ApiError ? error.message : 'Erro inesperado');
     } finally {
@@ -389,7 +425,6 @@ export default function DisponibilidadePage() {
       await apiFetch(`/api/disponibilidade/bloqueios/${id}${queryIsolada}`, {
         method: 'DELETE',
       });
-      forcarAtualizacao();
     } catch (error) {
       setErroBloqueio(error instanceof ApiError ? error.message : 'Erro ao remover bloqueio');
     }
@@ -417,7 +452,6 @@ export default function DisponibilidadePage() {
                 value={profissionalSelecionadoId ?? idProfissionalPadrao ?? ''}
                 onChange={(e) => {
                   setProfissionalSelecionadoId(e.target.value ? Number(e.target.value) : null);
-                  forcarAtualizacao();
                 }}
                 className="campo-base w-full sm:w-56"
               >
@@ -431,6 +465,158 @@ export default function DisponibilidadePage() {
           )}
         </div>
       </div>
+
+      <Card className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borda pb-3">
+          <div>
+            <h2 className="text-base font-semibold text-tinta">
+              Calendário de disponibilidade e bloqueios
+            </h2>
+            <p className="text-xs text-tinta-suave">
+              Visualize os dias abertos e bloqueados. Clique em um dia para inspecionar ou preencher
+              um bloqueio.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_260px]">
+          <div className="flex flex-col gap-3">
+            <CalendarioMensal
+              ariaLabel="Calendário mensal de disponibilidade e bloqueios"
+              mesReferencia={mesCalendario}
+              onMudarMesReferencia={setMesCalendario}
+              onSelecionarDia={selecionarDiaCalendario}
+              diaSelecionado={diaSelecionado}
+              carregando={
+                regrasEstado.status === 'carregando' || bloqueiosEstado.status === 'carregando'
+              }
+              descreverDia={(dia) => {
+                const regra = regrasPorDiaSemana.get(obterDiaSemana(dia.data));
+                const temBloqueio = bloqueios.some((b) =>
+                  bloquearSobrepoeDiaBRT(b.inicio, b.fim, dia.data),
+                );
+                if (temBloqueio) return 'com bloqueio';
+                return regra
+                  ? `aberto ${regra.horario_inicio.slice(0, 5)} às ${regra.horario_fim.slice(0, 5)}`
+                  : 'fechado';
+              }}
+              renderConteudoDia={(dia) => {
+                const regra = regrasPorDiaSemana.get(obterDiaSemana(dia.data));
+                const temBloqueio = bloqueios.some((b) =>
+                  bloquearSobrepoeDiaBRT(b.inicio, b.fim, dia.data),
+                );
+                return (
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span
+                      aria-hidden="true"
+                      className={`h-2 w-2 shrink-0 rounded-full ${
+                        temBloqueio
+                          ? 'bg-[var(--status-warning-ink)]'
+                          : regra
+                            ? 'bg-[var(--status-success-ink)]'
+                            : 'bg-tinta-suave/40'
+                      }`}
+                    />
+                    <span className="hidden truncate font-mono text-[10px] text-tinta-suave tabular-nums sm:inline">
+                      {temBloqueio ? 'Bloq.' : regra ? regra.horario_inicio.slice(0, 5) : 'Fech.'}
+                    </span>
+                  </div>
+                );
+              }}
+            />
+
+            <div className="flex flex-wrap items-center gap-4 border-t border-borda/80 pt-3 text-xs text-tinta-suave">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-[var(--status-success-ink)]"
+                />
+                <span>Aberto pelo expediente</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-[var(--status-warning-ink)]"
+                />
+                <span>Com bloqueio</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-tinta-suave/40" />
+                <span>Fechado</span>
+              </span>
+            </div>
+          </div>
+
+          <aside className="flex flex-col gap-3 rounded-xl border border-borda bg-subtle/40 p-3.5">
+            <div className="border-b border-borda/80 pb-2.5">
+              <h3 className="text-sm font-bold text-tinta">
+                {formatarCabecalhoDia(diaSelecionado)}
+              </h3>
+              <p className="mt-0.5 font-mono text-[11px] text-tinta-suave tabular-nums">
+                {formatarDataCurtaDDMMYYYY(diaSelecionado)}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-1.5 text-xs">
+              <span className="font-semibold text-tinta-secundaria">Expediente</span>
+              {regraDiaSelecionado ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tom="sucesso">Aberto</Badge>
+                  <span className="font-mono text-tinta tabular-nums">
+                    {regraDiaSelecionado.horario_inicio.slice(0, 5)} às{' '}
+                    {regraDiaSelecionado.horario_fim.slice(0, 5)}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <Badge tom="neutro">Fechado</Badge>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1.5 text-xs">
+              <span className="font-semibold text-tinta-secundaria">Bloqueios do dia</span>
+              {bloqueiosDiaSelecionado.length === 0 ? (
+                <p className="text-tinta-suave">Nenhum bloqueio neste dia.</p>
+              ) : (
+                <ul className="flex flex-col gap-1.5">
+                  {bloqueiosDiaSelecionado.map((b) => (
+                    <li
+                      key={b.id}
+                      className="flex flex-col gap-1 rounded-lg border border-borda bg-elevated p-2"
+                    >
+                      <span className="font-mono text-[11px] text-tinta tabular-nums">
+                        {formatarDataHora(b.inicio)} até {formatarDataHora(b.fim)}
+                      </span>
+                      {b.motivo && <span className="text-[11px] text-tinta-suave">{b.motivo}</span>}
+                      <button
+                        type="button"
+                        onClick={() => removerBloqueio(b.id)}
+                        className="foco-visivel self-start rounded text-[11px] font-medium text-[var(--status-danger-ink)] hover:underline"
+                      >
+                        Remover
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <Button
+              type="button"
+              variante="secundario"
+              tamanho="sm"
+              onClick={() => {
+                setInicioBloqueio(`${diaSelecionado}T00:00`);
+                setFimBloqueio(`${diaSelecionado}T23:59`);
+              }}
+              className="mt-auto w-full"
+            >
+              Preencher bloqueio dia inteiro
+            </Button>
+          </aside>
+        </div>
+      </Card>
 
       <Card>
         <h2 className="mb-3 border-b border-borda pb-3 text-base font-semibold text-tinta">
