@@ -7,6 +7,9 @@ import {
   paraInstanteReal,
 } from '@/infra/data';
 
+const PASSO_GRADE_MINUTOS = 30;
+const PASSO_GRADE_MS = PASSO_GRADE_MINUTOS * 60_000;
+
 type RegraDisponibilidade = {
   id: number;
   profissional_id: number;
@@ -183,7 +186,7 @@ export async function consultarHorariosDisponiveis(
   const fimExpedienteMs = fimExpediente.getTime();
   while (cursorMs + duracaoMs <= fimExpedienteMs) {
     candidatos.push(new Date(cursorMs));
-    cursorMs += duracaoMs;
+    cursorMs += PASSO_GRADE_MS;
   }
 
   const antecedenciaMinimaMs = opcoes?.ignorarAntecedencia
@@ -383,7 +386,7 @@ function coletarSlotsDoDiaEmLote(
     const faixasOc = dados.ocupadosPorProf.get(prof.id) ?? [];
     const faixasBl = dados.bloqueiosPorProf.get(prof.id) ?? [];
 
-    for (let slotMs = inicioExpMs; slotMs + duracaoMs <= fimExpMs; slotMs += duracaoMs) {
+    for (let slotMs = inicioExpMs; slotMs + duracaoMs <= fimExpMs; slotMs += PASSO_GRADE_MS) {
       if (ignorarAntecedencia) {
         if (slotMs <= agoraMs) continue;
       } else if (slotMs - agoraMs < antecedenciaMinimaMs) {

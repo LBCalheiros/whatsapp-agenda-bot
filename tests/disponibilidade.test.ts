@@ -206,26 +206,76 @@ describe('models/disponibilidade (integração)', () => {
       horarioFim: '19:00',
     });
 
-    // serviço de 60 min em 09:00-19:00 -> 09:00 até 18:00 (18:00 + 60 min = 19:00)
+    // serviço de 60 min em 09:00-19:00 -> grade de 30 em 30 min de 09:00 até 18:00 (18:00 + 60 min = 19:00)
     const horarios60 = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 60);
     expect(horarios60).toEqual([
       horarioBRT(diaFuturo, 9, 0),
+      horarioBRT(diaFuturo, 9, 30),
       horarioBRT(diaFuturo, 10, 0),
+      horarioBRT(diaFuturo, 10, 30),
       horarioBRT(diaFuturo, 11, 0),
+      horarioBRT(diaFuturo, 11, 30),
       horarioBRT(diaFuturo, 12, 0),
+      horarioBRT(diaFuturo, 12, 30),
       horarioBRT(diaFuturo, 13, 0),
+      horarioBRT(diaFuturo, 13, 30),
       horarioBRT(diaFuturo, 14, 0),
+      horarioBRT(diaFuturo, 14, 30),
       horarioBRT(diaFuturo, 15, 0),
+      horarioBRT(diaFuturo, 15, 30),
       horarioBRT(diaFuturo, 16, 0),
+      horarioBRT(diaFuturo, 16, 30),
       horarioBRT(diaFuturo, 17, 0),
+      horarioBRT(diaFuturo, 17, 30),
       horarioBRT(diaFuturo, 18, 0),
     ]);
 
-    // serviço de 45 min em 09:00-19:00 -> último slot válido é 18:00 (termina 18:45; próximo 18:45 estouraria 19:00)
+    // serviço de 45 min em 09:00-19:00 -> grade de 30 em 30 min, último slot válido é 18:00 (18:30 + 45 min estouraria 19:00)
     const horarios45 = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 45);
     expect(horarios45[0]).toEqual(horarioBRT(diaFuturo, 9, 0));
-    expect(horarios45[1]).toEqual(horarioBRT(diaFuturo, 9, 45));
+    expect(horarios45[1]).toEqual(horarioBRT(diaFuturo, 9, 30));
     expect(horarios45[horarios45.length - 1]).toEqual(horarioBRT(diaFuturo, 18, 0));
+  });
+
+  it('percorre grade de 30 em 30 min para serviço de 180 min após agendamento de 90 min às 09:00', async () => {
+    await upsertRegraDisponibilidade({
+      profissionalId: prof1Id,
+      diaSemana: diaSemanaFuturo,
+      horarioInicio: '09:00',
+      horarioFim: '19:00',
+    });
+
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'confirmado', 90, 90)`,
+      [clienteId, prof1Id, servicoId, horarioBRT(diaFuturo, 9, 0)],
+    );
+
+    const esperados = [
+      horarioBRT(diaFuturo, 10, 30),
+      horarioBRT(diaFuturo, 11, 0),
+      horarioBRT(diaFuturo, 11, 30),
+      horarioBRT(diaFuturo, 12, 0),
+      horarioBRT(diaFuturo, 12, 30),
+      horarioBRT(diaFuturo, 13, 0),
+      horarioBRT(diaFuturo, 13, 30),
+      horarioBRT(diaFuturo, 14, 0),
+      horarioBRT(diaFuturo, 14, 30),
+      horarioBRT(diaFuturo, 15, 0),
+      horarioBRT(diaFuturo, 15, 30),
+      horarioBRT(diaFuturo, 16, 0),
+    ];
+
+    const horarios180 = await consultarHorariosDisponiveis(prof1Id, diaFuturo, 180);
+    expect(horarios180).toEqual(esperados);
+
+    const horariosServico180 = await consultarHorariosDisponiveisParaServico(
+      servicoId,
+      diaFuturo,
+      180,
+    );
+    expect(horariosServico180).toEqual(esperados);
   });
 
   it('filtra agendamentos ativos e bloqueios, libera cancelados/concluídos e suporta agendamentoIdIgnorado', async () => {
@@ -543,7 +593,9 @@ describe('models/disponibilidade (integração)', () => {
     );
     expect(horariosSemAntecedencia).toEqual([
       horarioBRT(criarDataBRT(diasJanela[0]), 9, 0),
+      horarioBRT(criarDataBRT(diasJanela[0]), 9, 30),
       horarioBRT(criarDataBRT(diasJanela[0]), 10, 0),
+      horarioBRT(criarDataBRT(diasJanela[0]), 10, 30),
       horarioBRT(criarDataBRT(diasJanela[0]), 11, 0),
     ]);
   });
