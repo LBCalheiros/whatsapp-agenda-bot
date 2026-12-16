@@ -11,6 +11,11 @@ import {
   type ModoClienteAgendamento,
 } from '@/lib/selecaoCliente';
 import {
+  montarCaminhoDatasManual,
+  montarCaminhoHorariosManual,
+  resolverEstadoGradeManual,
+} from '@/lib/agendamentoManual';
+import {
   extrairDataHoraBRT,
   formatarCabecalhoDia,
   formatarDataCurtaDDMMYYYY,
@@ -116,43 +121,44 @@ export function FormNovoAgendamento({
   const consultaDisponibilidade = profissionalId !== '' && duracaoMinutos > 0;
   const gradeMes = useMemo(() => gerarGradeMes(mesReferencia), [mesReferencia]);
 
-  // A criação manual ignora expediente, mas o calendário sinaliza os horários livres da grade
+  // A criação manual ignora expediente, bloqueios e antecedência mínima, exibindo a grade de 00:00 a 23:30
   const caminhoDatasMes = useMemo(() => {
-    if (!consultaDisponibilidade) return null;
     const inicioVisivel = gradeMes.inicio < hoje ? hoje : gradeMes.inicio;
-    if (inicioVisivel > gradeMes.fim) return null;
-    const params = new URLSearchParams({
+    return montarCaminhoDatasManual({
       profissionalId,
-      duracaoMinutos: String(duracaoMinutos),
-      intervaloMinutos: String(intervaloMinutos),
+      duracaoMinutos,
+      intervaloMinutos,
       dataInicio: inicioVisivel,
       dataFim: gradeMes.fim,
-      ignorarAntecedencia: 'true',
     });
-    return `/api/disponibilidade/horarios?${params.toString()}`;
-  }, [consultaDisponibilidade, profissionalId, duracaoMinutos, intervaloMinutos, gradeMes, hoje]);
+  }, [profissionalId, duracaoMinutos, intervaloMinutos, gradeMes, hoje]);
 
   const caminhoHorariosDia = useMemo(() => {
-    if (!consultaDisponibilidade || !diaSelecionado || diaSelecionado < hoje) return null;
-    const params = new URLSearchParams({
+    return montarCaminhoHorariosManual({
       profissionalId,
-      duracaoMinutos: String(duracaoMinutos),
-      intervaloMinutos: String(intervaloMinutos),
-      data: diaSelecionado,
-      ignorarAntecedencia: 'true',
+      duracaoMinutos,
+      intervaloMinutos,
+      diaSelecionado,
+      hoje,
     });
-    return `/api/disponibilidade/horarios?${params.toString()}`;
-  }, [
-    consultaDisponibilidade,
-    profissionalId,
-    duracaoMinutos,
-    intervaloMinutos,
-    diaSelecionado,
-    hoje,
-  ]);
+  }, [profissionalId, duracaoMinutos, intervaloMinutos, diaSelecionado, hoje]);
 
   const datasMesEstado = useApiPolling<RespostaDatasDisponiveis>(caminhoDatasMes, 60000);
   const horariosDiaEstado = useApiPolling<RespostaHorariosDia>(caminhoHorariosDia, 30000);
+
+  const estadoGradeMes = resolverEstadoGradeManual({
+    servicoSelecionado: servicoId !== '',
+    profissionalSelecionado: profissionalId !== '',
+    caminhoConsulta: caminhoDatasMes,
+    statusPolling: datasMesEstado.status,
+  });
+
+  const estadoGradeDia = resolverEstadoGradeManual({
+    servicoSelecionado: servicoId !== '',
+    profissionalSelecionado: profissionalId !== '',
+    caminhoConsulta: caminhoHorariosDia,
+    statusPolling: horariosDiaEstado.status,
+  });
 
   const conjuntoDatasDisponiveis = useMemo(() => {
     if (datasMesEstado.status !== 'sucesso') return new Set<string>();
@@ -448,7 +454,10 @@ export function FormNovoAgendamento({
               id="novo-servico"
               name="servicoId"
               value={servicoId}
-              onChange={(e) => setServicoId(e.target.value)}
+              onChange={(e) => {
+                setServicoId(e.target.value);
+                setHora('');
+              }}
               className="campo-base w-full"
             >
               <option value="">Selecione…</option>
@@ -471,7 +480,10 @@ export function FormNovoAgendamento({
               id="novo-profissional"
               name="profissionalId"
               value={profissionalId}
-              onChange={(e) => setProfissionalEscolhido(e.target.value)}
+              onChange={(e) => {
+                setProfissionalEscolhido(e.target.value);
+                setHora('');
+              }}
               disabled={!servicoId}
               className="campo-base w-full"
             >
@@ -500,13 +512,15 @@ export function FormNovoAgendamento({
             onMudarMesReferencia={setMesReferencia}
             onSelecionarDia={selecionarDia}
             diaSelecionado={diaSelecionado}
-            carregando={datasMesEstado.status === 'carregando'}
+            carregando={estadoGradeMes === 'carregando'}
             desabilitarDia={(dia) => dia.data < hoje}
             descreverDia={(dia) => {
               if (dia.data < hoje) return 'data passada';
+              if (!servicoId) return 'selecione o serviço primeiro';
+              if (!profissionalId) return 'selecione o profissional primeiro';
               return conjuntoDatasDisponiveis.has(dia.data)
                 ? 'com horários disponíveis'
-                : 'sem horários na grade';
+                : 'sem horários disponíveis';
             }}
             renderConteudoDia={(dia) => {
               if (dia.data < hoje || !consultaDisponibilidade) return null;
@@ -523,6 +537,24 @@ export function FormNovoAgendamento({
             }}
           />
 
+          {estadoGradeMes === 'sem_servico' && (
+            <p
+              role="status"
+              className="rounded-xl border border-dashed border-borda bg-subtle/40 px-3 py-2 text-xs text-tinta-suave"
+            >
+              Selecione o serviço primeiro para consultar os horários disponíveis.
+            </p>
+          )}
+
+          {estadoGradeMes === 'sem_profissional' && (
+            <p
+              role="status"
+              className="rounded-xl border border-dashed border-borda bg-subtle/40 px-3 py-2 text-xs text-tinta-suave"
+            >
+              Selecione o profissional para consultar os horários disponíveis.
+            </p>
+          )}
+
           {diaSelecionado && (
             <div className="flex flex-col gap-3 rounded-xl border border-borda bg-elevated p-3">
               <div className="border-b border-borda/80 pb-2">
@@ -534,7 +566,7 @@ export function FormNovoAgendamento({
                 </p>
               </div>
 
-              {horariosDiaEstado.status === 'carregando' && (
+              {estadoGradeDia === 'carregando' && (
                 <div
                   role="status"
                   aria-live="polite"
@@ -547,7 +579,11 @@ export function FormNovoAgendamento({
                 </div>
               )}
 
-              {horariosDiaEstado.status === 'sucesso' && horariosDisponiveis.length > 0 && (
+              {estadoGradeDia === 'erro' && horariosDiaEstado.status === 'erro' && (
+                <ErrorState mensagem={horariosDiaEstado.mensagem} />
+              )}
+
+              {estadoGradeDia === 'sucesso' && horariosDisponiveis.length > 0 && (
                 <div
                   role="group"
                   aria-label={`Horários livres em ${formatarDataCurtaDDMMYYYY(diaSelecionado)}`}
@@ -575,14 +611,19 @@ export function FormNovoAgendamento({
                 </div>
               )}
 
-              {horariosDiaEstado.status === 'sucesso' && horariosDisponiveis.length === 0 && (
+              {estadoGradeDia === 'sucesso' && horariosDisponiveis.length === 0 && (
                 <p className="text-xs text-tinta-suave">
-                  Nenhum horário livre na grade de expediente nesta data.
+                  Nenhum horário livre disponível nesta data.
                 </p>
               )}
-              {!consultaDisponibilidade && (
+              {estadoGradeDia === 'sem_servico' && (
                 <p className="text-xs text-tinta-suave">
-                  Escolha serviço e profissional para ver os horários livres.
+                  Selecione o serviço primeiro para ver os horários disponíveis.
+                </p>
+              )}
+              {estadoGradeDia === 'sem_profissional' && (
+                <p className="text-xs text-tinta-suave">
+                  Selecione o profissional para ver os horários disponíveis.
                 </p>
               )}
 

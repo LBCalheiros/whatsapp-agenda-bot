@@ -185,47 +185,66 @@ export async function consultarHorariosDisponiveis(
   data: Date,
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
-  opcoes?: { ignorarAntecedencia?: boolean; intervaloMinutos?: number },
+  opcoes?: { ignorarAntecedencia?: boolean; intervaloMinutos?: number; modoManual?: boolean },
 ): Promise<Date[]> {
   if (duracaoMinutos <= 0) return [];
 
   const dataLocal = paraHorarioLocal(data);
   const diaSemana = dataLocal.getUTCDay();
-
-  const { rows: regras } = await pool.query(
-    `SELECT r.*, p.antecedencia_minima_horas
-   FROM regras_disponibilidade r
-   JOIN profissionais p ON p.id = r.profissional_id
-   WHERE r.profissional_id = $1 AND r.dia_semana = $2`,
-    [profissionalId, diaSemana],
-  );
-
-  if (regras.length === 0) return [];
-  const regra = regras[0] as RegraDisponibilidade;
-
-  const candidatos: Date[] = [];
-  const [horaIni, minIni] = regra.horario_inicio.split(':').map(Number);
-  const [horaFim, minFim] = regra.horario_fim.split(':').map(Number);
-
-  const inicioExpedienteLocal = new Date(dataLocal);
-  inicioExpedienteLocal.setUTCHours(horaIni, minIni, 0, 0);
-  const fimExpedienteLocal = new Date(dataLocal);
-  fimExpedienteLocal.setUTCHours(horaFim, minFim, 0, 0);
-
-  const inicioExpediente = paraInstanteReal(inicioExpedienteLocal);
-  const fimExpediente = paraInstanteReal(fimExpedienteLocal);
+  const modoManual = Boolean(opcoes?.modoManual);
+  const ignorarAntecedencia = modoManual || Boolean(opcoes?.ignorarAntecedencia);
 
   const duracaoMs = duracaoMinutos * 60_000;
-  let cursorMs = inicioExpediente.getTime();
-  const fimExpedienteMs = fimExpediente.getTime();
-  while (cursorMs + duracaoMs <= fimExpedienteMs) {
-    candidatos.push(new Date(cursorMs));
-    cursorMs += PASSO_GRADE_MS;
+  const candidatos: Date[] = [];
+  let antecedenciaMinimaMs = 0;
+
+  if (modoManual) {
+    const inicioGradeLocal = new Date(dataLocal);
+    inicioGradeLocal.setUTCHours(0, 0, 0, 0);
+    const ultimoSlotLocal = new Date(dataLocal);
+    ultimoSlotLocal.setUTCHours(23, 30, 0, 0);
+
+    let cursorMs = paraInstanteReal(inicioGradeLocal).getTime();
+    const ultimoSlotMs = paraInstanteReal(ultimoSlotLocal).getTime();
+    while (cursorMs <= ultimoSlotMs) {
+      candidatos.push(new Date(cursorMs));
+      cursorMs += PASSO_GRADE_MS;
+    }
+  } else {
+    const { rows: regras } = await pool.query(
+      `SELECT r.*, p.antecedencia_minima_horas
+     FROM regras_disponibilidade r
+     JOIN profissionais p ON p.id = r.profissional_id
+     WHERE r.profissional_id = $1 AND r.dia_semana = $2`,
+      [profissionalId, diaSemana],
+    );
+
+    if (regras.length === 0) return [];
+    const regra = regras[0] as RegraDisponibilidade;
+
+    const [horaIni, minIni] = regra.horario_inicio.split(':').map(Number);
+    const [horaFim, minFim] = regra.horario_fim.split(':').map(Number);
+
+    const inicioExpedienteLocal = new Date(dataLocal);
+    inicioExpedienteLocal.setUTCHours(horaIni, minIni, 0, 0);
+    const fimExpedienteLocal = new Date(dataLocal);
+    fimExpedienteLocal.setUTCHours(horaFim, minFim, 0, 0);
+
+    const inicioExpediente = paraInstanteReal(inicioExpedienteLocal);
+    const fimExpediente = paraInstanteReal(fimExpedienteLocal);
+
+    let cursorMs = inicioExpediente.getTime();
+    const fimExpedienteMs = fimExpediente.getTime();
+    while (cursorMs + duracaoMs <= fimExpedienteMs) {
+      candidatos.push(new Date(cursorMs));
+      cursorMs += PASSO_GRADE_MS;
+    }
+
+    antecedenciaMinimaMs = ignorarAntecedencia
+      ? 0
+      : regra.antecedencia_minima_horas * 60 * 60 * 1000;
   }
 
-  const antecedenciaMinimaMs = opcoes?.ignorarAntecedencia
-    ? 0
-    : regra.antecedencia_minima_horas * 60 * 60 * 1000;
   const agora = Date.now();
 
   const inicioDiaLocal = new Date(dataLocal);
@@ -252,11 +271,13 @@ export async function consultarHorariosDisponiveis(
         agendamentoIdIgnorado ?? null,
       ],
     ),
-    pool.query(
-      `SELECT inicio, fim FROM indisponibilidades
-       WHERE profissional_id = $1 AND inicio < $3 AND fim > $2`,
-      [profissionalId, inicioDia, fimDia],
-    ),
+    modoManual
+      ? Promise.resolve({ rows: [] as Array<{ inicio: string; fim: string }> })
+      : pool.query<{ inicio: string; fim: string }>(
+          `SELECT inicio, fim FROM indisponibilidades
+           WHERE profissional_id = $1 AND inicio < $3 AND fim > $2`,
+          [profissionalId, inicioDia, fimDia],
+        ),
   ]);
 
   const pausaNovaMs = Math.max(0, opcoes?.intervaloMinutos ?? 0) * 60_000;
@@ -273,7 +294,7 @@ export async function consultarHorariosDisponiveis(
   }));
 
   return candidatos.filter((slot) => {
-    if (opcoes?.ignorarAntecedencia) {
+    if (ignorarAntecedencia) {
       if (slot.getTime() <= agora) return false;
     } else if (slot.getTime() - agora < antecedenciaMinimaMs) {
       return false;
@@ -286,6 +307,8 @@ export async function consultarHorariosDisponiveis(
       (f) => slot < f.fim && slotFimComPausa > f.inicio,
     );
     if (conflitaAgendamento) return false;
+
+    if (modoManual) return true;
 
     const conflitaBloqueio = faixasBloqueadas.some((b) => slot < b.fim && slotFim > b.inicio);
     return !conflitaBloqueio;
@@ -312,23 +335,33 @@ async function carregarDadosGradeParaProfissionais(
   inicioJanela: Date,
   fimJanela: Date,
   agendamentoIdIgnorado?: number,
+  modoManual = false,
 ): Promise<DadosGradeLote | null> {
   if (profissionais.length === 0) return null;
 
   const ids = profissionais.map((p) => p.id);
 
   const [{ rows: regras }, { rows: ocupados }, { rows: bloqueios }] = await Promise.all([
-    pool.query<{
-      profissional_id: number;
-      dia_semana: number;
-      horario_inicio: string;
-      horario_fim: string;
-    }>(
-      `SELECT profissional_id, dia_semana, horario_inicio, horario_fim
-       FROM regras_disponibilidade
-       WHERE profissional_id = ANY($1::int[])`,
-      [ids],
-    ),
+    modoManual
+      ? Promise.resolve({
+          rows: [] as Array<{
+            profissional_id: number;
+            dia_semana: number;
+            horario_inicio: string;
+            horario_fim: string;
+          }>,
+        })
+      : pool.query<{
+          profissional_id: number;
+          dia_semana: number;
+          horario_inicio: string;
+          horario_fim: string;
+        }>(
+          `SELECT profissional_id, dia_semana, horario_inicio, horario_fim
+           FROM regras_disponibilidade
+           WHERE profissional_id = ANY($1::int[])`,
+          [ids],
+        ),
     pool.query<{
       profissional_id: number;
       data_hora: string;
@@ -349,13 +382,17 @@ async function carregarDadosGradeParaProfissionais(
         agendamentoIdIgnorado ?? null,
       ],
     ),
-    pool.query<{ profissional_id: number; inicio: string; fim: string }>(
-      `SELECT profissional_id, inicio, fim
-       FROM indisponibilidades
-       WHERE profissional_id = ANY($1::int[])
-         AND inicio < $3 AND fim > $2`,
-      [ids, inicioJanela, fimJanela],
-    ),
+    modoManual
+      ? Promise.resolve({
+          rows: [] as Array<{ profissional_id: number; inicio: string; fim: string }>,
+        })
+      : pool.query<{ profissional_id: number; inicio: string; fim: string }>(
+          `SELECT profissional_id, inicio, fim
+           FROM indisponibilidades
+           WHERE profissional_id = ANY($1::int[])
+             AND inicio < $3 AND fim > $2`,
+          [ids, inicioJanela, fimJanela],
+        ),
   ]);
 
   const regrasPorProfDia = new Map<string, (typeof regras)[number]>();
@@ -432,6 +469,7 @@ function coletarSlotsDoDiaEmLote(
   pararNoPrimeiro = false,
   ignorarAntecedencia = false,
   intervaloMinutos = 0,
+  modoManual = false,
 ): Date[] {
   if (duracaoMinutos <= 0) return [];
 
@@ -441,27 +479,45 @@ function coletarSlotsDoDiaEmLote(
   const pausaNovaMs = Math.max(0, intervaloMinutos) * 60_000;
 
   for (const prof of dados.profissionais) {
-    const regra = dados.regrasPorProfDia.get(`${prof.id}:${diaSemana}`);
-    if (!regra) continue;
+    let inicioExpMs: number;
+    let limiteLoopMs: number;
+    let incluirLimite = false;
 
-    const [horaIni, minIni] = regra.horario_inicio.split(':').map(Number);
-    const [horaFim, minFim] = regra.horario_fim.split(':').map(Number);
+    if (modoManual) {
+      const iniLocal = new Date(dataLocal);
+      iniLocal.setUTCHours(0, 0, 0, 0);
+      const fimLocal = new Date(dataLocal);
+      fimLocal.setUTCHours(23, 30, 0, 0);
+      inicioExpMs = paraInstanteReal(iniLocal).getTime();
+      limiteLoopMs = paraInstanteReal(fimLocal).getTime();
+      incluirLimite = true;
+    } else {
+      const regra = dados.regrasPorProfDia.get(`${prof.id}:${diaSemana}`);
+      if (!regra) continue;
 
-    const iniLocal = new Date(dataLocal);
-    iniLocal.setUTCHours(horaIni, minIni, 0, 0);
-    const fimLocal = new Date(dataLocal);
-    fimLocal.setUTCHours(horaFim, minFim, 0, 0);
+      const [horaIni, minIni] = regra.horario_inicio.split(':').map(Number);
+      const [horaFim, minFim] = regra.horario_fim.split(':').map(Number);
 
-    const inicioExpMs = paraInstanteReal(iniLocal).getTime();
-    const fimExpMs = paraInstanteReal(fimLocal).getTime();
-    const antecedenciaMinimaMs = ignorarAntecedencia
-      ? 0
-      : prof.antecedencia_minima_horas * 60 * 60 * 1000;
+      const iniLocal = new Date(dataLocal);
+      iniLocal.setUTCHours(horaIni, minIni, 0, 0);
+      const fimLocal = new Date(dataLocal);
+      fimLocal.setUTCHours(horaFim, minFim, 0, 0);
+
+      inicioExpMs = paraInstanteReal(iniLocal).getTime();
+      limiteLoopMs = paraInstanteReal(fimLocal).getTime();
+    }
+
+    const antecedenciaMinimaMs =
+      modoManual || ignorarAntecedencia ? 0 : prof.antecedencia_minima_horas * 60 * 60 * 1000;
     const faixasOc = dados.ocupadosPorProf.get(prof.id) ?? [];
-    const faixasBl = dados.bloqueiosPorProf.get(prof.id) ?? [];
+    const faixasBl = modoManual ? [] : (dados.bloqueiosPorProf.get(prof.id) ?? []);
 
-    for (let slotMs = inicioExpMs; slotMs + duracaoMs <= fimExpMs; slotMs += PASSO_GRADE_MS) {
-      if (ignorarAntecedencia) {
+    for (
+      let slotMs = inicioExpMs;
+      incluirLimite ? slotMs <= limiteLoopMs : slotMs + duracaoMs <= limiteLoopMs;
+      slotMs += PASSO_GRADE_MS
+    ) {
+      if (modoManual || ignorarAntecedencia) {
         if (slotMs <= agoraMs) continue;
       } else if (slotMs - agoraMs < antecedenciaMinimaMs) {
         continue;
@@ -472,7 +528,7 @@ function coletarSlotsDoDiaEmLote(
       if (faixasOc.some((f) => slotMs < f.fim && slotFimMs + pausaNovaMs > f.inicio)) {
         continue;
       }
-      if (faixasBl.some((b) => slotMs < b.fim && slotFimMs > b.inicio)) continue;
+      if (!modoManual && faixasBl.some((b) => slotMs < b.fim && slotFimMs > b.inicio)) continue;
 
       const instante = new Date(slotMs);
       if (pararNoPrimeiro) return [instante];
@@ -541,7 +597,7 @@ export async function consultarDatasDisponiveisParaProfissional(
   dataInicioYYYYMMDD: string,
   dataFimYYYYMMDD: string,
   agendamentoIdIgnorado?: number,
-  opcoes?: { ignorarAntecedencia?: boolean; intervaloMinutos?: number },
+  opcoes?: { ignorarAntecedencia?: boolean; intervaloMinutos?: number; modoManual?: boolean },
 ): Promise<string[]> {
   if (duracaoMinutos <= 0) return [];
 
@@ -559,16 +615,18 @@ export async function consultarDatasDisponiveisParaProfissional(
   const ultimoLocal = paraHorarioLocal(fimBase);
   ultimoLocal.setUTCHours(23, 59, 59, 999);
 
+  const modoManual = Boolean(opcoes?.modoManual);
   const dados = await carregarDadosGradeParaProfissionais(
     profissionais,
     paraInstanteReal(primeiroLocal),
     paraInstanteReal(ultimoLocal),
     agendamentoIdIgnorado,
+    modoManual,
   );
   if (!dados) return [];
 
   const agoraMs = Date.now();
-  const ignorarAntecedencia = Boolean(opcoes?.ignorarAntecedencia);
+  const ignorarAntecedencia = modoManual || Boolean(opcoes?.ignorarAntecedencia);
   const datasDisponiveis: string[] = [];
   const totalDias = Math.round((fimBase.getTime() - inicioBase.getTime()) / (24 * 60 * 60 * 1000));
 
@@ -583,6 +641,7 @@ export async function consultarDatasDisponiveisParaProfissional(
       true,
       ignorarAntecedencia,
       opcoes?.intervaloMinutos ?? 0,
+      modoManual,
     );
     if (slots.length > 0) {
       datasDisponiveis.push(formatarDataYYYYMMDD(dia));
