@@ -1,19 +1,15 @@
 import { NextResponse } from 'next/server';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { exigirSessao, tratarErroApi } from '@/infra/http';
 import { ocultarPrecosParaNaoGerente } from '@/infra/visibilidade';
 import { contarResumoAgendamentosFuturos, listarAgendamentos } from '@/models/agendamento';
 import { listarAtendimentos } from '@/models/atendimento';
-import { AppError } from '@/infra/errors';
-import { logger } from '@/infra/logger';
 import { fimDoDiaBRT } from '@/infra/data';
 
 const LIMITE_PROXIMOS_AGENDAMENTOS = 5;
 
 export async function GET() {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const agora = new Date();
@@ -34,15 +30,11 @@ export async function GET() {
       },
       proximosAgendamentos: ocultarPrecosParaNaoGerente(
         proximosAgendamentos,
-        sessao.role === 'gerente',
+        auth.sessao.role === 'gerente',
       ),
       atendimentosAguardando,
     });
   } catch (error) {
-    if (error instanceof AppError) {
-      return NextResponse.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado ao carregar o dashboard');
-    return NextResponse.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error, 'Erro inesperado ao carregar o dashboard');
   }
 }

@@ -1,6 +1,4 @@
-import { AppError } from '@/infra/errors';
-import { logger } from '@/infra/logger';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { exigirSessao, tratarErroApi } from '@/infra/http';
 import { validar } from '@/infra/validacao';
 import { criarDataBRT } from '@/infra/data';
 import { calcularReceita } from '@/models/agendamento';
@@ -27,13 +25,11 @@ const schemaReceita = z.object({
 });
 
 export async function GET(request: Request) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
-  if (sessao.role !== 'gerente') {
-    return Response.json({ error: 'Só gerentes podem ver a receita' }, { status: 403 });
-  }
+  const auth = await exigirSessao({
+    apenasGerente: true,
+    mensagemForbidden: 'Só gerentes podem ver a receita',
+  });
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -46,10 +42,6 @@ export async function GET(request: Request) {
 
     return Response.json(receita);
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }

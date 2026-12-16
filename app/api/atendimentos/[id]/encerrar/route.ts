@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { exigirSessao, tratarErroApi } from '@/infra/http';
 import { enviarMensagemTexto } from '@/infra/whatsapp';
 import { comLockDeConversa } from '@/infra/lockConversa';
 import {
@@ -9,15 +9,12 @@ import {
 } from '@/models/atendimento';
 import { obterConfiguracaoEmpresaSegura } from '@/models/configuracaoEmpresa';
 import { ENCERRAMENTO_PADRAO } from '@/lib/mensagensPadrao';
-import { AppError } from '@/infra/errors';
 import { logger } from '@/infra/logger';
 import { validarIdInteiro } from '@/infra/validacao';
 
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const { id } = await params;
@@ -41,10 +38,6 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 
     return NextResponse.json(atendimento);
   } catch (error) {
-    if (error instanceof AppError) {
-      return NextResponse.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return NextResponse.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }

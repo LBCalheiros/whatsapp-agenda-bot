@@ -1,6 +1,4 @@
-import { AppError } from '@/infra/errors';
-import { logger } from '@/infra/logger';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { exigirSessao, tratarErroApi } from '@/infra/http';
 import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import { criarServico, listarServicosAtivos, listarTodosServicos } from '@/models/servico';
 import { z } from 'zod';
@@ -12,10 +10,8 @@ const schemaCriarServico = z.object({
 });
 
 export async function GET(request: Request) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -26,19 +22,16 @@ export async function GET(request: Request) {
     const servicos = incluirInativos ? await listarTodosServicos() : await listarServicosAtivos();
     return Response.json(servicos);
   } catch (error) {
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }
 
 export async function POST(request: Request) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
-  if (sessao.role !== 'gerente') {
-    return Response.json({ error: 'Só gerentes podem criar serviços' }, { status: 403 });
-  }
+  const auth = await exigirSessao({
+    apenasGerente: true,
+    mensagemForbidden: 'Só gerentes podem criar serviços',
+  });
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const body = await lerJsonRequisicao(request);
@@ -52,10 +45,6 @@ export async function POST(request: Request) {
 
     return Response.json(servico, { status: 201 });
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }

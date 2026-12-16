@@ -1,6 +1,4 @@
-import { AppError } from '@/infra/errors';
-import { logger } from '@/infra/logger';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { exigirSessao, tratarErroApi } from '@/infra/http';
 import { lerJsonRequisicao, validar } from '@/infra/validacao';
 import { criarUsuarioAdmin, listarFuncionarios } from '@/models/usuarioAdmin';
 import { z } from 'zod';
@@ -14,34 +12,26 @@ const schemaCriarFuncionario = z.object({
 });
 
 export async function GET() {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
-  if (sessao.role !== 'gerente') {
-    return Response.json({ error: 'Só gerentes podem listar funcionários' }, { status: 403 });
-  }
+  const auth = await exigirSessao({
+    apenasGerente: true,
+    mensagemForbidden: 'Só gerentes podem listar funcionários',
+  });
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const funcionarios = await listarFuncionarios();
     return Response.json(funcionarios);
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }
 
 export async function POST(request: Request) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
-  if (sessao.role !== 'gerente') {
-    return Response.json({ error: 'Só gerentes podem criar funcionários' }, { status: 403 });
-  }
+  const auth = await exigirSessao({
+    apenasGerente: true,
+    mensagemForbidden: 'Só gerentes podem criar funcionários',
+  });
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const body = await lerJsonRequisicao(request);
@@ -57,10 +47,6 @@ export async function POST(request: Request) {
 
     return Response.json(funcionario, { status: 201 });
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }

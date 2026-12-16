@@ -1,6 +1,4 @@
-import { AppError } from '@/infra/errors';
-import { logger } from '@/infra/logger';
-import { obterSessaoAtual } from '@/infra/autenticacaoMiddleware';
+import { exigirSessao, tratarErroApi } from '@/infra/http';
 import { resolverProfissionalAutorizado } from '@/infra/autorizacaoProfissional';
 import { lerJsonRequisicao, validar, validarIdOpcional } from '@/infra/validacao';
 import { obterProfissionalPadrao } from '@/models/disponibilidade';
@@ -13,17 +11,15 @@ const schemaAntecedencia = z.object({
 });
 
 export async function GET(request: Request) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
+  const auth = await exigirSessao();
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const { searchParams } = new URL(request.url);
     const profissionalIdParam = searchParams.get('profissionalId');
 
     const profissionalId = resolverProfissionalAutorizado(
-      sessao,
+      auth.sessao,
       validarIdOpcional(profissionalIdParam, 'profissionalId'),
       await obterProfissionalPadrao(),
     );
@@ -33,22 +29,16 @@ export async function GET(request: Request) {
     // padrão antes do gerente escolher outro explicitamente
     return Response.json({ profissionalId, antecedenciaMinimaHoras });
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }
 
 export async function PUT(request: Request) {
-  const sessao = await obterSessaoAtual();
-  if (!sessao) {
-    return Response.json({ error: 'Não autenticado' }, { status: 401 });
-  }
-  if (sessao.role !== 'gerente') {
-    return Response.json({ error: 'Só gerentes podem alterar essa configuração' }, { status: 403 });
-  }
+  const auth = await exigirSessao({
+    apenasGerente: true,
+    mensagemForbidden: 'Só gerentes podem alterar essa configuração',
+  });
+  if ('resposta' in auth) return auth.resposta;
 
   try {
     const body = await lerJsonRequisicao(request);
@@ -60,10 +50,6 @@ export async function PUT(request: Request) {
     );
     return Response.json({ profissionalId, antecedenciaMinimaHoras });
   } catch (error) {
-    if (error instanceof AppError) {
-      return Response.json({ error: error.message }, { status: error.statusCode });
-    }
-    logger.error({ error }, 'Erro inesperado');
-    return Response.json({ error: 'Erro interno' }, { status: 500 });
+    return tratarErroApi(error);
   }
 }
