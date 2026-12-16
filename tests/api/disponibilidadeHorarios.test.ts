@@ -297,4 +297,38 @@ describe('app/api/disponibilidade/horarios e regras com intervalo como margem (i
     expect(horarios).toContain(horarioBRT(diaFuturo, 11, 30).toISOString());
     expect(horarios).toHaveLength(44);
   });
+
+  it('no modoManual=true permite serviço de 180 min às 23:00 (até 02:00 do dia seguinte) e bloqueia conflito na madrugada', async () => {
+    mockSessao.mockResolvedValue(sessaoGerente);
+
+    const respSemConflito = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=180&data=${diaFuturoStr}&modoManual=true`,
+      ),
+    );
+    expect(respSemConflito.status).toBe(200);
+    const bodyLivre = (await respSemConflito.json()) as { horarios: string[] };
+    expect(bodyLivre.horarios).toContain(horarioBRT(diaFuturo, 23, 0).toISOString());
+    expect(bodyLivre.horarios).toContain(horarioBRT(diaFuturo, 23, 30).toISOString());
+
+    // Agendamento na madrugada do dia seguinte (01:00 com 60 min) deve bloquear 23:00 e 23:30 para serviço de 180 min
+    const diaSeguinte = new Date(diaFuturo.getTime() + 24 * 60 * 60 * 1000);
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'confirmado', 60, 120)`,
+      [clienteId, profissionalId, servicoId, horarioBRT(diaSeguinte, 1, 0)],
+    );
+
+    const respComConflito = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=180&data=${diaFuturoStr}&modoManual=true`,
+      ),
+    );
+    expect(respComConflito.status).toBe(200);
+    const bodyBloqueado = (await respComConflito.json()) as { horarios: string[] };
+    expect(bodyBloqueado.horarios).not.toContain(horarioBRT(diaFuturo, 23, 0).toISOString());
+    expect(bodyBloqueado.horarios).not.toContain(horarioBRT(diaFuturo, 23, 30).toISOString());
+    expect(bodyBloqueado.horarios).toContain(horarioBRT(diaFuturo, 22, 0).toISOString());
+  });
 });

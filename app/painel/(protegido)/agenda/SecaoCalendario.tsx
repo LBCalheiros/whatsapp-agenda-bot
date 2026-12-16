@@ -15,6 +15,7 @@ import {
   calcularLayoutBlocosSemana,
   criarFiltrosStatusPadrao,
   DIAS_SEMANA_CURTOS,
+  expandirAgendamentoPorDiaBRT,
   extrairDataHoraBRT,
   FiltrosStatusCalendario,
   formatarCabecalhoDia,
@@ -64,8 +65,23 @@ export type BloqueioCalendario = {
 type ItemCalendario = AgendamentoCalendario & {
   dataBRT: string;
   horaBRT: string;
+  horaFimBRT: string;
   minutosInicio: number;
+  duracaoNoDiaMinutos: number;
+  cruzaMeiaNoite: boolean;
+  ehContinuacao: boolean;
 };
+
+function rotuloHorarioCalendario(item: {
+  horaBRT: string;
+  horaFimBRT: string;
+  cruzaMeiaNoite: boolean;
+  ehContinuacao: boolean;
+}): string {
+  if (item.ehContinuacao) return `00:00 - ${item.horaFimBRT}`;
+  if (item.cruzaMeiaNoite) return `${item.horaBRT} - ${item.horaFimBRT} (+1d)`;
+  return item.horaBRT;
+}
 
 export type ModoCalendario = 'mes' | 'semana';
 type TipoTransicao = 'nenhuma' | 'zoom-in' | 'zoom-out' | 'proximo' | 'anterior';
@@ -225,13 +241,12 @@ export function useEstadoCalendario(
     const resultado: ItemCalendario[] = [];
     for (const ag of estadoApi.dados) {
       if (!filtrosStatus[ag.status]) continue;
-      const { data, hora, minutosDoDia } = extrairDataHoraBRT(ag.data_hora);
-      resultado.push({
-        ...ag,
-        dataBRT: data,
-        horaBRT: hora,
-        minutosInicio: minutosDoDia,
-      });
+      for (const segmento of expandirAgendamentoPorDiaBRT(ag)) {
+        resultado.push({
+          ...ag,
+          ...segmento,
+        });
+      }
     }
     return resultado;
   }, [estadoApi, filtrosStatus]);
@@ -388,7 +403,7 @@ export function PainelDiaCalendario({
         agendamentosDoDia.map((ag) => ({
           id: ag.id,
           minutosInicio: ag.minutosInicio,
-          duracaoMinutos: ag.duracao_minutos,
+          duracaoMinutos: ag.duracaoNoDiaMinutos,
           status: ag.status,
         })),
       ),
@@ -528,10 +543,12 @@ export function PainelDiaCalendario({
             }
 
             return (
-              <li key={ag.id}>
+              <li key={`${ag.id}-${ag.ehContinuacao ? 'cont' : 'ini'}`}>
                 <div
                   onClick={() => setAgendamentoDestacadoId(destacado ? null : ag.id)}
                   className={`cursor-pointer rounded-xl border p-3 transition-[background-color,border-color,box-shadow] duration-150 ${
+                    ag.ehContinuacao ? 'border-dashed ' : ''
+                  }${
                     destacado
                       ? 'border-acento bg-acento-suave/60 shadow-xs'
                       : 'border-borda bg-elevated hover:border-borda-forte'
@@ -543,12 +560,17 @@ export function PainelDiaCalendario({
                         cancelado ? 'text-tinta-suave line-through' : 'text-tinta'
                       }`}
                     >
-                      {ag.horaBRT}
+                      {rotuloHorarioCalendario(ag)}
                       <span className="ml-1 font-normal text-tinta-suave">
                         ({ag.duracao_minutos}m)
                       </span>
                     </span>
                     <div className="flex flex-wrap items-center justify-end gap-1">
+                      {ag.ehContinuacao && (
+                        <Badge tom="neutro" className="shrink-0 text-[10px]">
+                          Continuação do dia anterior
+                        </Badge>
+                      )}
                       {emDiaBloqueado && (
                         <Badge tom="perigo" className="shrink-0 text-[10px]">
                           Em dia bloqueado
@@ -666,7 +688,7 @@ export function SecaoCalendario({
         ? calcularIntervaloHoras(
             itens.map((item) => ({
               minutosInicio: item.minutosInicio,
-              duracaoMinutos: item.duracao_minutos,
+              duracaoMinutos: item.duracaoNoDiaMinutos,
             })),
           )
         : { horaInicio: 8, horaFim: 20 },
@@ -692,7 +714,7 @@ export function SecaoCalendario({
           itensDia.map((item) => ({
             id: item.id,
             minutosInicio: item.minutosInicio,
-            duracaoMinutos: item.duracao_minutos,
+            duracaoMinutos: item.duracaoNoDiaMinutos,
             cancelado: item.status === 'cancelado',
           })),
           { horaInicio, alturaHoraPx: ALTURA_HORA_PX, alturaMinimaPx: 26 },
@@ -912,7 +934,7 @@ export function SecaoCalendario({
                     itensDia.map((i) => ({
                       id: i.id,
                       minutosInicio: i.minutosInicio,
-                      duracaoMinutos: i.duracao_minutos,
+                      duracaoMinutos: i.duracaoNoDiaMinutos,
                       status: i.status,
                     })),
                   );
@@ -996,15 +1018,21 @@ export function SecaoCalendario({
                             const substituido = cancelado && substituidosDia.has(item.id);
                             return (
                               <span
-                                key={item.id}
+                                key={`${item.id}-${item.ehContinuacao ? 'cont' : 'ini'}`}
                                 className={`block truncate rounded-md border px-1.5 py-0.5 text-[11px] leading-tight font-medium ${
                                   ESTILO_EVENTO[item.status]
                                 } ${cancelado ? 'line-through' : ''} ${
-                                  substituido ? 'border-dashed opacity-65' : ''
+                                  substituido || item.ehContinuacao
+                                    ? 'border-dashed opacity-75'
+                                    : ''
                                 }`}
                               >
-                                <span className="font-mono tabular-nums">{item.horaBRT}</span>{' '}
-                                {item.servico_nome}
+                                <span className="font-mono tabular-nums">
+                                  {rotuloHorarioCalendario(item)}
+                                </span>{' '}
+                                {item.ehContinuacao
+                                  ? `(cont.) ${item.servico_nome}`
+                                  : item.servico_nome}
                               </span>
                             );
                           })}
@@ -1123,7 +1151,7 @@ export function SecaoCalendario({
                           ((item.minutosInicio - horaInicio * 60) / 60) * ALTURA_HORA_PX;
                         const height =
                           layout?.heightPx ??
-                          Math.max(32, (item.duracao_minutos / 60) * ALTURA_HORA_PX - 2);
+                          Math.max(32, (item.duracaoNoDiaMinutos / 60) * ALTURA_HORA_PX - 2);
                         const totalCols = layout?.totalColunas ?? 1;
                         const col = layout?.coluna ?? 0;
                         const substituido = layout?.substituido ?? false;
@@ -1132,7 +1160,7 @@ export function SecaoCalendario({
 
                         return (
                           <button
-                            key={item.id}
+                            key={`${item.id}-${item.ehContinuacao ? 'cont' : 'ini'}`}
                             type="button"
                             onClick={() => selecionarDia(diaSelecionado, item.id)}
                             style={{
@@ -1142,7 +1170,9 @@ export function SecaoCalendario({
                               width: `calc(${larguraPct}% - 6px)`,
                             }}
                             className={`foco-visivel absolute flex cursor-pointer flex-col justify-center overflow-hidden rounded-lg border px-2 py-0.5 text-left transition-shadow ${
-                              substituido ? 'z-[8] border-dashed hover:z-30' : 'z-10 hover:z-20'
+                              substituido || item.ehContinuacao
+                                ? 'z-[8] border-dashed hover:z-30'
+                                : 'z-10 hover:z-20'
                             } ${ESTILO_EVENTO[item.status]} ${destacado ? 'z-30 ring-2 ring-acento' : ''}`}
                           >
                             <div className="flex items-center justify-between gap-1">
@@ -1151,13 +1181,17 @@ export function SecaoCalendario({
                                   item.status === 'cancelado' ? 'line-through' : ''
                                 }`}
                               >
-                                <span className="font-mono tabular-nums">{item.horaBRT}</span>{' '}
+                                <span className="font-mono tabular-nums">
+                                  {rotuloHorarioCalendario(item)}
+                                </span>{' '}
                                 {item.servico_nome}
                               </span>
                             </div>
                             {height >= 42 && (
                               <span className="truncate text-[11px] opacity-80">
-                                {rotuloCliente(item.cliente_nome)}
+                                {item.ehContinuacao
+                                  ? `Continuação do dia anterior · ${rotuloCliente(item.cliente_nome)}`
+                                  : rotuloCliente(item.cliente_nome)}
                               </span>
                             )}
                           </button>
@@ -1287,23 +1321,24 @@ export function SecaoCalendario({
                               ((item.minutosInicio - horaInicio * 60) / 60) * ALTURA_HORA_PX;
                             const height =
                               layout?.heightPx ??
-                              Math.max(26, (item.duracao_minutos / 60) * ALTURA_HORA_PX - 2);
+                              Math.max(26, (item.duracaoNoDiaMinutos / 60) * ALTURA_HORA_PX - 2);
                             const totalCols = layout?.totalColunas ?? 1;
                             const col = layout?.coluna ?? 0;
                             const substituido = layout?.substituido ?? false;
                             const larguraPct = 100 / totalCols;
                             const destacado = agendamentoDestacadoId === item.id;
                             const cancelado = item.status === 'cancelado';
+                            const horarioTexto = rotuloHorarioCalendario(item);
 
                             return (
                               <button
-                                key={item.id}
+                                key={`${item.id}-${item.ehContinuacao ? 'cont' : 'ini'}`}
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   selecionarDia(dia.data, item.id);
                                 }}
-                                title={`${item.horaBRT} · ${item.servico_nome} · ${rotuloCliente(item.cliente_nome)}`}
+                                title={`${horarioTexto}${item.ehContinuacao ? ' (continuação do dia anterior)' : ''} · ${item.servico_nome} · ${rotuloCliente(item.cliente_nome)}`}
                                 style={{
                                   top: `${top}px`,
                                   height: `${height}px`,
@@ -1311,7 +1346,9 @@ export function SecaoCalendario({
                                   width: `calc(${larguraPct}% - 4px)`,
                                 }}
                                 className={`foco-visivel absolute flex cursor-pointer flex-col justify-center overflow-hidden rounded-lg border px-1.5 py-0.5 text-left transition-[box-shadow,transform] duration-150 hover:shadow-xs ${
-                                  substituido ? 'z-[8] border-dashed hover:z-30' : 'z-10 hover:z-20'
+                                  substituido || item.ehContinuacao
+                                    ? 'z-[8] border-dashed hover:z-30'
+                                    : 'z-10 hover:z-20'
                                 } ${ESTILO_EVENTO[item.status]} ${destacado ? 'z-30 ring-2 ring-acento' : ''}`}
                               >
                                 <span
@@ -1319,12 +1356,14 @@ export function SecaoCalendario({
                                     cancelado ? 'line-through' : ''
                                   }`}
                                 >
-                                  <span className="font-mono tabular-nums">{item.horaBRT}</span>{' '}
+                                  <span className="font-mono tabular-nums">{horarioTexto}</span>{' '}
                                   {item.servico_nome}
                                 </span>
                                 {height >= 40 && (
                                   <span className="truncate text-[10px] leading-tight opacity-80">
-                                    {rotuloCliente(item.cliente_nome)}
+                                    {item.ehContinuacao
+                                      ? `Continuação · ${rotuloCliente(item.cliente_nome)}`
+                                      : rotuloCliente(item.cliente_nome)}
                                   </span>
                                 )}
                               </button>

@@ -8,6 +8,7 @@ import {
   calcularIntervaloHoras,
   calcularLayoutBlocosSemana,
   criarFiltrosStatusPadrao,
+  expandirAgendamentoPorDiaBRT,
   extrairDataHoraBRT,
   formatarDataCurtaDDMMYYYY,
   formatarTituloMes,
@@ -505,5 +506,61 @@ describe('lib/calendario', () => {
       ok: false,
       erro: 'Período de bloqueio inválido.',
     });
+  });
+
+  test('expandirAgendamentoPorDiaBRT gera segmentos nos dois dias quando cruza estritamente 00:00 e não gera quando termina exatamente às 00:00', () => {
+    const cruza = expandirAgendamentoPorDiaBRT({
+      data_hora: '2026-12-18T23:00:00-03:00',
+      duracao_minutos: 180,
+      status: 'confirmado',
+    });
+
+    expect(cruza).toEqual([
+      {
+        dataBRT: '2026-12-18',
+        horaBRT: '23:00',
+        horaFimBRT: '02:00',
+        minutosInicio: 23 * 60,
+        duracaoNoDiaMinutos: 60,
+        cruzaMeiaNoite: true,
+        ehContinuacao: false,
+      },
+      {
+        dataBRT: '2026-12-19',
+        horaBRT: '00:00',
+        horaFimBRT: '02:00',
+        minutosInicio: 0,
+        duracaoNoDiaMinutos: 120,
+        cruzaMeiaNoite: true,
+        ehContinuacao: true,
+      },
+    ]);
+
+    const terminaMeiaNoite = expandirAgendamentoPorDiaBRT({
+      data_hora: '2026-12-18T23:00:00-03:00',
+      duracao_minutos: 60,
+      status: 'agendado',
+    });
+
+    expect(terminaMeiaNoite).toEqual([
+      {
+        dataBRT: '2026-12-18',
+        horaBRT: '23:00',
+        horaFimBRT: '00:00',
+        minutosInicio: 23 * 60,
+        duracaoNoDiaMinutos: 60,
+        cruzaMeiaNoite: false,
+        ehContinuacao: false,
+      },
+    ]);
+
+    const canceladoCruzando = expandirAgendamentoPorDiaBRT({
+      data_hora: '2026-12-18T23:00:00-03:00',
+      duracao_minutos: 180,
+      status: 'cancelado',
+    });
+
+    expect(canceladoCruzando).toHaveLength(1);
+    expect(canceladoCruzando[0].cruzaMeiaNoite).toBe(false);
   });
 });

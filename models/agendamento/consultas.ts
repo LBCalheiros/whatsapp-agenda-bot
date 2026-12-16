@@ -93,8 +93,17 @@ export async function listarAgendamentos(filtros: {
     const fimDia = fimDoDiaBRT(filtros.dataFim);
 
     valores.push(inicioDia, fimDia);
+    const iInicio = valores.length - 1;
+    const iFim = valores.length;
 
-    condicoes.push(`a.data_hora BETWEEN $${valores.length - 1} AND $${valores.length}`);
+    condicoes.push(`(
+      a.data_hora BETWEEN $${iInicio} AND $${iFim}
+      OR (
+        a.status IN ('agendado', 'confirmado')
+        AND a.data_hora < $${iInicio}
+        AND a.data_hora + make_interval(mins => a.duracao_minutos) > $${iInicio}
+      )
+    )`);
   }
 
   const where = condicoes.length > 0 ? `WHERE ${condicoes.join(' AND ')}` : '';
@@ -223,8 +232,17 @@ export async function calcularReceita(filtros: { dataInicio?: Date; dataFim?: Da
     const fimDia = fimDoDiaBRT(filtros.dataFim);
 
     valores.push(inicioDia, fimDia);
+    const iInicio = valores.length - 1;
+    const iFim = valores.length;
 
-    condicoes.push(`a.data_hora BETWEEN $${valores.length - 1} AND $${valores.length}`);
+    condicoes.push(`(
+      a.data_hora BETWEEN $${iInicio} AND $${iFim}
+      OR (
+        a.status IN ('agendado', 'confirmado')
+        AND a.data_hora < $${iInicio}
+        AND a.data_hora + make_interval(mins => a.duracao_minutos) > $${iInicio}
+      )
+    )`);
   }
 
   const { rows } = await pool.query(
