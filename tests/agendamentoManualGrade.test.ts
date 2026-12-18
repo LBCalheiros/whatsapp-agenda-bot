@@ -51,6 +51,30 @@ describe('lib/agendamentoManual', () => {
         '/api/disponibilidade/horarios?profissionalId=7&duracaoMinutos=60&intervaloMinutos=15&dataInicio=2026-12-20&dataFim=2026-12-31&modoManual=true',
       );
     });
+
+    it('inclui ignorarIntervalo=true apenas quando solicitado', () => {
+      const urlComIgnorar = montarCaminhoDatasManual({
+        profissionalId: '7',
+        duracaoMinutos: 60,
+        intervaloMinutos: 15,
+        dataInicio: '2026-12-20',
+        dataFim: '2026-12-31',
+        ignorarIntervalo: true,
+      });
+      expect(urlComIgnorar).toBe(
+        '/api/disponibilidade/horarios?profissionalId=7&duracaoMinutos=60&intervaloMinutos=15&dataInicio=2026-12-20&dataFim=2026-12-31&modoManual=true&ignorarIntervalo=true',
+      );
+
+      const urlSemIgnorar = montarCaminhoDatasManual({
+        profissionalId: '7',
+        duracaoMinutos: 60,
+        intervaloMinutos: 15,
+        dataInicio: '2026-12-20',
+        dataFim: '2026-12-31',
+        ignorarIntervalo: false,
+      });
+      expect(urlSemIgnorar).not.toContain('ignorarIntervalo');
+    });
   });
 
   describe('montarCaminhoHorariosManual', () => {
@@ -88,6 +112,30 @@ describe('lib/agendamentoManual', () => {
       expect(url).toBe(
         '/api/disponibilidade/horarios?profissionalId=7&duracaoMinutos=45&intervaloMinutos=10&data=2026-12-22&modoManual=true',
       );
+    });
+
+    it('inclui ignorarIntervalo=true apenas quando solicitado', () => {
+      const urlComIgnorar = montarCaminhoHorariosManual({
+        profissionalId: '7',
+        duracaoMinutos: 45,
+        intervaloMinutos: 10,
+        diaSelecionado: '2026-12-22',
+        hoje: '2026-12-20',
+        ignorarIntervalo: true,
+      });
+      expect(urlComIgnorar).toBe(
+        '/api/disponibilidade/horarios?profissionalId=7&duracaoMinutos=45&intervaloMinutos=10&data=2026-12-22&modoManual=true&ignorarIntervalo=true',
+      );
+
+      const urlSemIgnorar = montarCaminhoHorariosManual({
+        profissionalId: '7',
+        duracaoMinutos: 45,
+        intervaloMinutos: 10,
+        diaSelecionado: '2026-12-22',
+        hoje: '2026-12-20',
+        ignorarIntervalo: false,
+      });
+      expect(urlSemIgnorar).not.toContain('ignorarIntervalo');
     });
   });
 

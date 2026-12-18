@@ -8,8 +8,16 @@ export function montarCaminhoDatasManual(params: {
   intervaloMinutos: number;
   dataInicio: string;
   dataFim: string;
+  ignorarIntervalo?: boolean;
 }): string | null {
-  const { profissionalId, duracaoMinutos, intervaloMinutos, dataInicio, dataFim } = params;
+  const {
+    profissionalId,
+    duracaoMinutos,
+    intervaloMinutos,
+    dataInicio,
+    dataFim,
+    ignorarIntervalo,
+  } = params;
   if (!profissionalId || duracaoMinutos <= 0 || dataInicio > dataFim) {
     return null;
   }
@@ -22,6 +30,9 @@ export function montarCaminhoDatasManual(params: {
     dataFim,
     modoManual: 'true',
   });
+  if (ignorarIntervalo) {
+    query.set('ignorarIntervalo', 'true');
+  }
   return `/api/disponibilidade/horarios?${query.toString()}`;
 }
 
@@ -31,8 +42,16 @@ export function montarCaminhoHorariosManual(params: {
   intervaloMinutos: number;
   diaSelecionado: string | null;
   hoje: string;
+  ignorarIntervalo?: boolean;
 }): string | null {
-  const { profissionalId, duracaoMinutos, intervaloMinutos, diaSelecionado, hoje } = params;
+  const {
+    profissionalId,
+    duracaoMinutos,
+    intervaloMinutos,
+    diaSelecionado,
+    hoje,
+    ignorarIntervalo,
+  } = params;
   if (!profissionalId || duracaoMinutos <= 0 || !diaSelecionado || diaSelecionado < hoje) {
     return null;
   }
@@ -44,6 +63,9 @@ export function montarCaminhoHorariosManual(params: {
     data: diaSelecionado,
     modoManual: 'true',
   });
+  if (ignorarIntervalo) {
+    query.set('ignorarIntervalo', 'true');
+  }
   return `/api/disponibilidade/horarios?${query.toString()}`;
 }
 

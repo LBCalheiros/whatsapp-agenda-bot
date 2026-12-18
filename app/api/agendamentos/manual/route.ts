@@ -11,6 +11,7 @@ const schemaCriarAgendamentoManual = z.object({
   servicoId: z.number().int().positive().max(MAX_INT4),
   dataHora: z.coerce.date(),
   observacoes: z.string().max(1000).nullable().optional(),
+  ignorarIntervalo: z.boolean().optional(),
 });
 
 // Gerentes e funcionários podem criar; não passa pelas regras de disponibilidade do bot.

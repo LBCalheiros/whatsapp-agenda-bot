@@ -81,4 +81,36 @@ describe('slotConflitaComAgendamentos (margem simetrica de intervalo_minutos)', 
     expect(slotConflitaComAgendamentos(horaUtcMs(17, 0), duracao60Ms, 0, faixas)).toBe(false);
     expect(slotConflitaComAgendamentos(horaUtcMs(20, 30), duracao60Ms, 0, faixas)).toBe(true);
   });
+
+  it('quando ignorarIntervalo=true libera horarios colados e continua bloqueando sobreposicao de duracao', () => {
+    const faixas: FaixaAgendamentoOcupado[] = [
+      {
+        inicioMs: horaUtcMs(18, 0),
+        fimSemPausaMs: horaUtcMs(21, 0),
+        intervaloMs: duracao180Ms,
+      },
+    ];
+
+    // Horarios colados (antes e depois) passam a ser permitidos mesmo com intervalo de 180 min no existente e no candidato
+    expect(
+      slotConflitaComAgendamentos(horaUtcMs(21, 0), duracao180Ms, duracao180Ms, faixas, true),
+    ).toBe(false);
+    expect(
+      slotConflitaComAgendamentos(horaUtcMs(17, 0), duracao60Ms, duracao180Ms, faixas, true),
+    ).toBe(false);
+
+    // Sobreposicao real de duracao continua bloqueada nos dois sentidos e dentro do atendimento
+    expect(
+      slotConflitaComAgendamentos(horaUtcMs(17, 30), duracao60Ms, duracao180Ms, faixas, true),
+    ).toBe(true);
+    expect(
+      slotConflitaComAgendamentos(horaUtcMs(18, 0), duracao60Ms, duracao180Ms, faixas, true),
+    ).toBe(true);
+    expect(
+      slotConflitaComAgendamentos(horaUtcMs(19, 0), duracao60Ms, duracao180Ms, faixas, true),
+    ).toBe(true);
+    expect(
+      slotConflitaComAgendamentos(horaUtcMs(20, 30), duracao60Ms, duracao180Ms, faixas, true),
+    ).toBe(true);
+  });
 });

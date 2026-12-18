@@ -67,6 +67,7 @@ export function FormNovoAgendamento({
   const [mesReferencia, setMesReferencia] = useState(hoje);
   const [diaSelecionado, setDiaSelecionado] = useState<string | null>(null);
   const [hora, setHora] = useState('');
+  const [ignorarIntervalo, setIgnorarIntervalo] = useState(false);
   const [observacoes, setObservacoes] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -130,8 +131,9 @@ export function FormNovoAgendamento({
       intervaloMinutos,
       dataInicio: inicioVisivel,
       dataFim: gradeMes.fim,
+      ignorarIntervalo,
     });
-  }, [profissionalId, duracaoMinutos, intervaloMinutos, gradeMes, hoje]);
+  }, [profissionalId, duracaoMinutos, intervaloMinutos, gradeMes, hoje, ignorarIntervalo]);
 
   const caminhoHorariosDia = useMemo(() => {
     return montarCaminhoHorariosManual({
@@ -140,8 +142,9 @@ export function FormNovoAgendamento({
       intervaloMinutos,
       diaSelecionado,
       hoje,
+      ignorarIntervalo,
     });
-  }, [profissionalId, duracaoMinutos, intervaloMinutos, diaSelecionado, hoje]);
+  }, [profissionalId, duracaoMinutos, intervaloMinutos, diaSelecionado, hoje, ignorarIntervalo]);
 
   const datasMesEstado = useApiPolling<RespostaDatasDisponiveis>(caminhoDatasMes, 60000);
   const horariosDiaEstado = useApiPolling<RespostaHorariosDia>(caminhoHorariosDia, 30000);
@@ -192,6 +195,7 @@ export function FormNovoAgendamento({
           profissionalId: Number(profissionalId),
           dataHora: `${dataHora}:00-03:00`,
           observacoes: observacoes.trim() || null,
+          ignorarIntervalo,
         }),
       });
       onCriado(criado);
@@ -646,9 +650,46 @@ export function FormNovoAgendamento({
             </div>
           )}
 
+          <label
+            htmlFor="novo-ignorar-intervalo"
+            className={`mt-1 flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 transition-[background-color,border-color] duration-150 ${
+              ignorarIntervalo
+                ? 'border-acento/50 bg-acento-suave/40'
+                : 'border-borda bg-subtle/35 hover:border-borda-forte'
+            }`}
+          >
+            <input
+              id="novo-ignorar-intervalo"
+              type="checkbox"
+              checked={ignorarIntervalo}
+              aria-describedby="novo-ignorar-intervalo-desc"
+              onChange={(e) => {
+                const marcado = e.target.checked;
+                setIgnorarIntervalo(marcado);
+                if (!marcado) {
+                  setHora('');
+                }
+              }}
+              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-acento"
+            />
+            <div className="min-w-0">
+              <span className="block text-sm font-medium text-tinta">
+                Ignorar proteção de intervalo
+              </span>
+              <span
+                id="novo-ignorar-intervalo-desc"
+                className="mt-0.5 block text-xs text-tinta-suave"
+              >
+                Permite encaixar o agendamento colado a outro atendimento, sem aguardar o intervalo
+                entre serviços. A duração dos atendimentos continua sendo respeitada.
+              </span>
+            </div>
+          </label>
+
           <p className="mt-1 text-xs text-tinta-suave">
-            Expediente, bloqueios e antecedência mínima são ignorados. Apenas conflitos de horário
-            do mesmo profissional são bloqueados.
+            {ignorarIntervalo
+              ? 'Expediente, bloqueios, antecedência mínima e proteção de intervalo são ignorados. A duração dos atendimentos do profissional continua sendo respeitada.'
+              : 'Expediente, bloqueios e antecedência mínima são ignorados. Conflitos de duração e proteção de intervalo do profissional continuam bloqueados.'}
           </p>
         </div>
 

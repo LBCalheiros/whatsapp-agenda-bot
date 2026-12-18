@@ -22,6 +22,7 @@ const schemaConsultaHorarios = z.object({
   agendamentoIdIgnorado: z.coerce.number().int().positive().max(MAX_INT4).optional(),
   ignorarAntecedencia: z.boolean().optional(),
   modoManual: z.boolean().optional(),
+  ignorarIntervalo: z.boolean().optional(),
 });
 
 export async function GET(request: Request) {
@@ -38,6 +39,8 @@ export async function GET(request: Request) {
       await obterProfissionalPadrao(),
     );
 
+    const modoManual = searchParams.get('modoManual') === 'true';
+
     const dados = validar(schemaConsultaHorarios, {
       duracaoMinutos: searchParams.get('duracaoMinutos') ?? undefined,
       intervaloMinutos: searchParams.get('intervaloMinutos') ?? undefined,
@@ -47,13 +50,15 @@ export async function GET(request: Request) {
       agendamentoIdIgnorado: searchParams.get('agendamentoIdIgnorado') ?? undefined,
       ignorarAntecedencia:
         searchParams.get('ignorarAntecedencia') === 'true' && auth.sessao.role === 'gerente',
-      modoManual: searchParams.get('modoManual') === 'true',
+      modoManual,
+      ignorarIntervalo: modoManual && searchParams.get('ignorarIntervalo') === 'true',
     });
 
     const opcoes = {
       ignorarAntecedencia: dados.ignorarAntecedencia,
       intervaloMinutos: dados.intervaloMinutos,
       modoManual: dados.modoManual,
+      ignorarIntervalo: dados.ignorarIntervalo,
     };
 
     if (dados.data) {

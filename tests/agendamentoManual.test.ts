@@ -287,4 +287,146 @@ describe('models/agendamento: criação manual (integração)', () => {
     );
     expect(rows).toHaveLength(0);
   });
+
+  describe('ignorarIntervalo no agendamento manual', () => {
+    let servicoComIntervaloId: number;
+    let servicoSemIntervaloId: number;
+
+    beforeAll(async () => {
+      servicoComIntervaloId = (
+        await pool.query(
+          `INSERT INTO servicos (nome, duracao_minutos, intervalo_minutos, preco, ativo)
+           VALUES ('Serviço 60m + 30m Intervalo Jest', 60, 30, 100, true) RETURNING id`,
+        )
+      ).rows[0].id;
+
+      servicoSemIntervaloId = (
+        await pool.query(
+          `INSERT INTO servicos (nome, duracao_minutos, intervalo_minutos, preco, ativo)
+           VALUES ('Serviço 60m Sem Intervalo Jest', 60, 0, 100, true) RETURNING id`,
+        )
+      ).rows[0].id;
+
+      await pool.query(
+        `INSERT INTO profissional_servicos (profissional_id, servico_id) VALUES ($1, $2), ($1, $3)`,
+        [profissionalId, servicoComIntervaloId, servicoSemIntervaloId],
+      );
+    });
+
+    afterAll(async () => {
+      await pool.query(`DELETE FROM agendamentos WHERE servico_id = ANY($1::int[])`, [
+        [servicoComIntervaloId, servicoSemIntervaloId],
+      ]);
+      await pool.query(`DELETE FROM profissional_servicos WHERE servico_id = ANY($1::int[])`, [
+        [servicoComIntervaloId, servicoSemIntervaloId],
+      ]);
+      await pool.query(`DELETE FROM servicos WHERE id = ANY($1::int[])`, [
+        [servicoComIntervaloId, servicoSemIntervaloId],
+      ]);
+    });
+
+    it('por padrão bloqueia horário colado na margem de intervalo e permite quando ignorarIntervalo=true', async () => {
+      const base = emHoras(12);
+      const logoApos = new Date(base.getTime() + 60 * 60_000);
+      const logoAntes = new Date(base.getTime() - 60 * 60_000);
+
+      await criarAgendamentoManual({
+        telefone: '11900000071',
+        profissionalId,
+        servicoId: servicoComIntervaloId,
+        dataHora: base,
+      });
+
+      // Sem ignorarIntervalo, nem mesmo um serviço com intervalo 0 pode colar logo após ou logo antes
+      await expect(
+        criarAgendamentoManual({
+          telefone: '11900000073',
+          profissionalId,
+          servicoId: servicoSemIntervaloId,
+          dataHora: logoApos,
+        }),
+      ).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('conflito') });
+
+      await expect(
+        criarAgendamentoManual({
+          telefone: '11900000073',
+          profissionalId,
+          servicoId: servicoSemIntervaloId,
+          dataHora: logoAntes,
+        }),
+      ).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('conflito') });
+
+      // Com ignorarIntervalo=true, permite colar tanto após quanto antes e preserva intervalo_minutos no snapshot
+      const criadoApos = await criarAgendamentoManual({
+        telefone: '11900000073',
+        profissionalId,
+        servicoId: servicoComIntervaloId,
+        dataHora: logoApos,
+        ignorarIntervalo: true,
+      });
+      expect(criadoApos.status).toBe('agendado');
+      expect(criadoApos.intervalo_minutos).toBe(30);
+
+      const criadoAntes = await criarAgendamentoManual({
+        telefone: '11900000072',
+        profissionalId,
+        servicoId: servicoSemIntervaloId,
+        dataHora: logoAntes,
+        ignorarIntervalo: true,
+      });
+      expect(criadoAntes.status).toBe('agendado');
+    });
+
+    it('permite colar quando apenas o serviço candidato tem intervalo e continua bloqueando sobreposição de duração', async () => {
+      const base = emHoras(18);
+      // Existente sem intervalo: [base, base+60m]
+      await criarAgendamentoManual({
+        telefone: '11900000071',
+        profissionalId,
+        servicoId: servicoSemIntervaloId,
+        dataHora: base,
+      });
+
+      // Candidato com intervalo de 30 min colado logo após falharia sem ignorarIntervalo, mas passa com ignorarIntervalo=true
+      const logoApos = new Date(base.getTime() + 60 * 60_000);
+      await expect(
+        criarAgendamentoManual({
+          telefone: '11900000073',
+          profissionalId,
+          servicoId: servicoComIntervaloId,
+          dataHora: logoApos,
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      const criadoApos = await criarAgendamentoManual({
+        telefone: '11900000073',
+        profissionalId,
+        servicoId: servicoComIntervaloId,
+        dataHora: logoApos,
+        ignorarIntervalo: true,
+      });
+      expect(criadoApos.status).toBe('agendado');
+
+      // Sobreposição real de duração deve continuar bloqueada mesmo com ignorarIntervalo=true
+      await expect(
+        criarAgendamentoManual({
+          telefone: '11900000072',
+          profissionalId,
+          servicoId: servicoComIntervaloId,
+          dataHora: new Date(base.getTime() + 30 * 60_000),
+          ignorarIntervalo: true,
+        }),
+      ).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('conflito') });
+
+      await expect(
+        criarAgendamentoManual({
+          telefone: '11900000072',
+          profissionalId,
+          servicoId: servicoComIntervaloId,
+          dataHora: new Date(base.getTime() - 30 * 60_000),
+          ignorarIntervalo: true,
+        }),
+      ).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('conflito') });
+    });
+  });
 });
