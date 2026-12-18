@@ -215,9 +215,11 @@ export async function criarAgendamentoManual(input: {
   servicoId: number;
   dataHora: Date;
   observacoes?: string | null;
+  ignorarIntervalo?: boolean;
 }) {
   const { telefone, nomeCliente, profissionalId, servicoId, dataHora } = input;
   const observacoes = input.observacoes?.trim() || null;
+  const ignorarIntervalo = Boolean(input.ignorarIntervalo);
 
   if (Number.isNaN(dataHora.getTime())) {
     throw new AppError('Data e hora inválidas');
@@ -250,6 +252,7 @@ export async function criarAgendamentoManual(input: {
       dataHora,
       servico.duracao_minutos,
       servico.intervalo_minutos ?? 0,
+      ignorarIntervalo,
     );
 
     // só aqui, com tudo validado, para não deixar cliente órfão por causa de erro de regra
@@ -715,21 +718,34 @@ async function validarConflitoDeHorario(
   novaDataHora: Date,
   duracaoMinutos: number,
   intervaloMinutos = 0,
+  ignorarIntervalo = false,
 ) {
-  const { rows } = await pool.query(
-    `SELECT 1
-     FROM agendamentos a
-     JOIN servicos s ON s.id = a.servico_id
-     WHERE a.profissional_id = $1
-       AND a.id <> $2
-       AND a.status IN ('agendado', 'confirmado')
-       AND a.data_hora <
-           $3::timestamptz + make_interval(mins => ($4::integer + GREATEST(COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0), $5::integer)))
-       AND a.data_hora +
-           make_interval(mins => (a.duracao_minutos + GREATEST(COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0), $5::integer))) > $3::timestamptz
-     LIMIT 1`,
-    [profissionalId, agendamentoId, novaDataHora, duracaoMinutos, intervaloMinutos],
-  );
+  const { rows } = ignorarIntervalo
+    ? await pool.query(
+        `SELECT 1
+         FROM agendamentos a
+         WHERE a.profissional_id = $1
+           AND a.id <> $2
+           AND a.status IN ('agendado', 'confirmado')
+           AND a.data_hora < $3::timestamptz + make_interval(mins => $4::integer)
+           AND a.data_hora + make_interval(mins => a.duracao_minutos) > $3::timestamptz
+         LIMIT 1`,
+        [profissionalId, agendamentoId, novaDataHora, duracaoMinutos],
+      )
+    : await pool.query(
+        `SELECT 1
+         FROM agendamentos a
+         JOIN servicos s ON s.id = a.servico_id
+         WHERE a.profissional_id = $1
+           AND a.id <> $2
+           AND a.status IN ('agendado', 'confirmado')
+           AND a.data_hora <
+               $3::timestamptz + make_interval(mins => ($4::integer + GREATEST(COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0), $5::integer)))
+           AND a.data_hora +
+               make_interval(mins => (a.duracao_minutos + GREATEST(COALESCE(s.intervalo_minutos, a.intervalo_minutos, 0), $5::integer))) > $3::timestamptz
+         LIMIT 1`,
+        [profissionalId, agendamentoId, novaDataHora, duracaoMinutos, intervaloMinutos],
+      );
 
   if (rows.length > 0) {
     throw new AppError('Esse horário entra em conflito com outro agendamento do profissional');

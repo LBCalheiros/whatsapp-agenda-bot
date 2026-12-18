@@ -33,12 +33,13 @@ export function slotConflitaComAgendamentos(
   duracaoMs: number,
   pausaNovaMs: number,
   faixasOcupadas: readonly FaixaAgendamentoOcupado[],
+  ignorarIntervalo = false,
 ): boolean {
   const slotFimMs = slotMs + duracaoMs;
   const pausaCandidatoMs = Math.max(0, pausaNovaMs);
 
   return faixasOcupadas.some((f) => {
-    const margemMs = Math.max(Math.max(0, f.intervaloMs), pausaCandidatoMs);
+    const margemMs = ignorarIntervalo ? 0 : Math.max(Math.max(0, f.intervaloMs), pausaCandidatoMs);
     return slotMs < f.fimSemPausaMs + margemMs && slotFimMs + margemMs > f.inicioMs;
   });
 }
@@ -206,7 +207,12 @@ export async function consultarHorariosDisponiveis(
   data: Date,
   duracaoMinutos: number,
   agendamentoIdIgnorado?: number,
-  opcoes?: { ignorarAntecedencia?: boolean; intervaloMinutos?: number; modoManual?: boolean },
+  opcoes?: {
+    ignorarAntecedencia?: boolean;
+    intervaloMinutos?: number;
+    modoManual?: boolean;
+    ignorarIntervalo?: boolean;
+  },
 ): Promise<Date[]> {
   if (duracaoMinutos <= 0) return [];
 
@@ -214,6 +220,7 @@ export async function consultarHorariosDisponiveis(
   const diaSemana = dataLocal.getUTCDay();
   const modoManual = Boolean(opcoes?.modoManual);
   const ignorarAntecedencia = modoManual || Boolean(opcoes?.ignorarAntecedencia);
+  const ignorarIntervalo = modoManual && Boolean(opcoes?.ignorarIntervalo);
 
   const duracaoMs = duracaoMinutos * 60_000;
   const candidatos: Date[] = [];
@@ -275,7 +282,7 @@ export async function consultarHorariosDisponiveis(
 
   const inicioDia = paraInstanteReal(inicioDiaLocal);
   const fimDia = paraInstanteReal(fimDiaLocal);
-  const pausaNovaMs = Math.max(0, opcoes?.intervaloMinutos ?? 0) * 60_000;
+  const pausaNovaMs = ignorarIntervalo ? 0 : Math.max(0, opcoes?.intervaloMinutos ?? 0) * 60_000;
   const margemBuscaAnteriorMs = Math.max(MARGEM_MAXIMA_BUSCA_MS, pausaNovaMs);
   const margemBuscaPosteriorMs = Math.max(MARGEM_MAXIMA_BUSCA_MS, duracaoMs + pausaNovaMs);
 
@@ -326,7 +333,15 @@ export async function consultarHorariosDisponiveis(
       return false;
     }
 
-    if (slotConflitaComAgendamentos(slot.getTime(), duracaoMs, pausaNovaMs, faixasOcupadas)) {
+    if (
+      slotConflitaComAgendamentos(
+        slot.getTime(),
+        duracaoMs,
+        pausaNovaMs,
+        faixasOcupadas,
+        ignorarIntervalo,
+      )
+    ) {
       return false;
     }
 
@@ -495,13 +510,15 @@ function coletarSlotsDoDiaEmLote(
   ignorarAntecedencia = false,
   intervaloMinutos = 0,
   modoManual = false,
+  ignorarIntervalo = false,
 ): Date[] {
   if (duracaoMinutos <= 0) return [];
 
   const diaSemana = dataLocal.getUTCDay();
   const conjuntoDia = new Map<number, Date>();
   const duracaoMs = duracaoMinutos * 60_000;
-  const pausaNovaMs = Math.max(0, intervaloMinutos) * 60_000;
+  const aplicarIgnorarIntervalo = modoManual && ignorarIntervalo;
+  const pausaNovaMs = aplicarIgnorarIntervalo ? 0 : Math.max(0, intervaloMinutos) * 60_000;
 
   for (const prof of dados.profissionais) {
     let inicioExpMs: number;
@@ -550,7 +567,15 @@ function coletarSlotsDoDiaEmLote(
       if (conjuntoDia.has(slotMs)) continue;
 
       const slotFimMs = slotMs + duracaoMs;
-      if (slotConflitaComAgendamentos(slotMs, duracaoMs, pausaNovaMs, faixasOc)) {
+      if (
+        slotConflitaComAgendamentos(
+          slotMs,
+          duracaoMs,
+          pausaNovaMs,
+          faixasOc,
+          aplicarIgnorarIntervalo,
+        )
+      ) {
         continue;
       }
       if (!modoManual && faixasBl.some((b) => slotMs < b.fim && slotFimMs > b.inicio)) continue;
@@ -622,7 +647,12 @@ export async function consultarDatasDisponiveisParaProfissional(
   dataInicioYYYYMMDD: string,
   dataFimYYYYMMDD: string,
   agendamentoIdIgnorado?: number,
-  opcoes?: { ignorarAntecedencia?: boolean; intervaloMinutos?: number; modoManual?: boolean },
+  opcoes?: {
+    ignorarAntecedencia?: boolean;
+    intervaloMinutos?: number;
+    modoManual?: boolean;
+    ignorarIntervalo?: boolean;
+  },
 ): Promise<string[]> {
   if (duracaoMinutos <= 0) return [];
 
@@ -652,6 +682,7 @@ export async function consultarDatasDisponiveisParaProfissional(
 
   const agoraMs = Date.now();
   const ignorarAntecedencia = modoManual || Boolean(opcoes?.ignorarAntecedencia);
+  const ignorarIntervalo = modoManual && Boolean(opcoes?.ignorarIntervalo);
   const datasDisponiveis: string[] = [];
   const totalDias = Math.round((fimBase.getTime() - inicioBase.getTime()) / (24 * 60 * 60 * 1000));
 
@@ -667,6 +698,7 @@ export async function consultarDatasDisponiveisParaProfissional(
       ignorarAntecedencia,
       opcoes?.intervaloMinutos ?? 0,
       modoManual,
+      ignorarIntervalo,
     );
     if (slots.length > 0) {
       datasDisponiveis.push(formatarDataYYYYMMDD(dia));
