@@ -327,10 +327,12 @@ export async function consultarHorariosDisponiveis(
   }));
 
   return candidatos.filter((slot) => {
-    if (ignorarAntecedencia) {
-      if (slot.getTime() <= agora) return false;
-    } else if (slot.getTime() - agora < antecedenciaMinimaMs) {
-      return false;
+    if (!modoManual) {
+      if (ignorarAntecedencia) {
+        if (slot.getTime() <= agora) return false;
+      } else if (slot.getTime() - agora < antecedenciaMinimaMs) {
+        return false;
+      }
     }
 
     if (
@@ -559,10 +561,12 @@ function coletarSlotsDoDiaEmLote(
       incluirLimite ? slotMs <= limiteLoopMs : slotMs + duracaoMs <= limiteLoopMs;
       slotMs += PASSO_GRADE_MS
     ) {
-      if (modoManual || ignorarAntecedencia) {
-        if (slotMs <= agoraMs) continue;
-      } else if (slotMs - agoraMs < antecedenciaMinimaMs) {
-        continue;
+      if (!modoManual) {
+        if (ignorarAntecedencia) {
+          if (slotMs <= agoraMs) continue;
+        } else if (slotMs - agoraMs < antecedenciaMinimaMs) {
+          continue;
+        }
       }
       if (conjuntoDia.has(slotMs)) continue;
 

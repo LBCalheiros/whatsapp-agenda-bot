@@ -518,4 +518,63 @@ describe('app/api/disponibilidade/horarios e regras com intervalo como margem (i
       await pool.query(`UPDATE servicos SET intervalo_minutos = 0 WHERE id = $1`, [servicoId]);
     }
   });
+
+  it('no modoManual=true libera data e 48 slots para data passada, enquanto sem modoManual continua ocultando o passado', async () => {
+    mockSessao.mockResolvedValue(sessaoGerente);
+
+    const ontemStr = formatarDataYYYYMMDD(new Date(Date.now() - 24 * 60 * 60 * 1000));
+    const ontem = criarDataBRT(ontemStr);
+    const diaSemanaOntem = paraHorarioLocal(ontem).getUTCDay();
+
+    await putRegra(
+      new Request('http://localhost/api/disponibilidade/regras', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profissionalId,
+          diaSemana: diaSemanaOntem,
+          horarioInicio: '09:00',
+          horarioFim: '18:00',
+        }),
+      }),
+    );
+
+    const respDatasManual = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&dataInicio=${ontemStr}&dataFim=${ontemStr}&modoManual=true`,
+      ),
+    );
+    expect(respDatasManual.status).toBe(200);
+    expect(await respDatasManual.json()).toEqual({ datasDisponiveis: [ontemStr] });
+
+    const respHorariosManual = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&data=${ontemStr}&modoManual=true`,
+      ),
+    );
+    expect(respHorariosManual.status).toBe(200);
+    const { horarios: horariosManual } = (await respHorariosManual.json()) as {
+      data: string;
+      horarios: string[];
+    };
+    expect(horariosManual).toHaveLength(48);
+    expect(horariosManual[0]).toBe(horarioBRT(ontem, 0, 0).toISOString());
+    expect(horariosManual[horariosManual.length - 1]).toBe(horarioBRT(ontem, 23, 30).toISOString());
+
+    const respDatasNaoManual = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&dataInicio=${ontemStr}&dataFim=${ontemStr}&ignorarAntecedencia=true`,
+      ),
+    );
+    expect(respDatasNaoManual.status).toBe(200);
+    expect(await respDatasNaoManual.json()).toEqual({ datasDisponiveis: [] });
+
+    const respHorariosNaoManual = await getHorarios(
+      new Request(
+        `http://localhost/api/disponibilidade/horarios?profissionalId=${profissionalId}&duracaoMinutos=30&data=${ontemStr}&ignorarAntecedencia=true`,
+      ),
+    );
+    expect(respHorariosNaoManual.status).toBe(200);
+    expect(await respHorariosNaoManual.json()).toEqual({ data: ontemStr, horarios: [] });
+  });
 });
