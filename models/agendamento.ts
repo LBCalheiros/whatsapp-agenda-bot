@@ -296,10 +296,12 @@ export {
   DIAS_HISTORICO,
   listarAgendamentos,
   listarAgendamentosEmDiasBloqueados,
+  listarAgendamentosParaPlanilha,
   contarResumoAgendamentosFuturos,
   obterEstatisticasDashboard,
   calcularReceita,
   type AgendamentoEmBloqueio,
+  type AgendamentoParaPlanilha,
 } from '@/models/agendamento/consultas';
 export {
   contarAgendamentosAntigos,

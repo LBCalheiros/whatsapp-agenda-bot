@@ -276,6 +276,67 @@ export async function calcularReceita(filtros: { dataInicio?: Date; dataFim?: Da
   };
 }
 
+export type AgendamentoParaPlanilha = {
+  id: number;
+  data_hora: string | Date;
+  status: 'agendado' | 'confirmado' | 'cancelado' | 'completo' | 'nao_compareceu';
+  duracao_minutos: number;
+  intervalo_minutos: number;
+  preco: string | null;
+  lembrete_enviado: boolean;
+  observacoes: string | null;
+  criado_em: string | Date;
+  cliente_nome: string | null;
+  cliente_telefone: string;
+  profissional_id: number;
+  profissional_nome: string;
+  servico_id: number;
+  servico_nome: string;
+};
+
+export async function listarAgendamentosParaPlanilha(filtros: {
+  dataInicio?: Date;
+  dataFim?: Date;
+}): Promise<AgendamentoParaPlanilha[]> {
+  const condicoes: string[] = [];
+  const valores: unknown[] = [];
+
+  if (filtros.dataInicio && filtros.dataFim) {
+    valores.push(inicioDoDiaBRT(filtros.dataInicio), fimDoDiaBRT(filtros.dataFim));
+    condicoes.push(`a.data_hora BETWEEN $1 AND $2`);
+  }
+
+  const where = condicoes.length > 0 ? `WHERE ${condicoes.join(' AND ')}` : '';
+
+  const { rows } = await pool.query<AgendamentoParaPlanilha>(
+    `SELECT
+       a.id,
+       a.data_hora,
+       a.status,
+       a.duracao_minutos,
+       a.intervalo_minutos,
+       a.preco,
+       a.lembrete_enviado,
+       a.observacoes,
+       a.criado_em,
+       c.nome AS cliente_nome,
+       c.telefone AS cliente_telefone,
+       p.id AS profissional_id,
+       p.nome AS profissional_nome,
+       s.id AS servico_id,
+       s.nome AS servico_nome
+     FROM agendamentos a
+     JOIN clientes c ON c.id = a.cliente_id
+     JOIN profissionais p ON p.id = a.profissional_id
+     JOIN servicos s ON s.id = a.servico_id
+     ${where}
+     ORDER BY a.data_hora ASC, a.id ASC`,
+    valores,
+  );
+
+  return rows;
+}
+
 const DIAS_SEMANA_ROTULO = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 export async function obterEstatisticasDashboard(agora: Date = new Date()) {
