@@ -1,4 +1,5 @@
 import {
+  ehDataHoraManualNoPassado,
   montarCaminhoDatasManual,
   montarCaminhoHorariosManual,
   resolverEstadoGradeManual,
@@ -78,39 +79,56 @@ describe('lib/agendamentoManual', () => {
   });
 
   describe('montarCaminhoHorariosManual', () => {
-    it('retorna null quando falta diaSelecionado, data é passada ou parâmetros estão incompletos', () => {
+    it('retorna null quando falta diaSelecionado ou parâmetros estão incompletos', () => {
       expect(
         montarCaminhoHorariosManual({
           profissionalId: '7',
           duracaoMinutos: 60,
           intervaloMinutos: 0,
           diaSelecionado: null,
-          hoje: '2026-12-20',
+        }),
+      ).toBeNull();
+
+      expect(
+        montarCaminhoHorariosManual({
+          profissionalId: '',
+          duracaoMinutos: 60,
+          intervaloMinutos: 0,
+          diaSelecionado: '2026-12-22',
         }),
       ).toBeNull();
 
       expect(
         montarCaminhoHorariosManual({
           profissionalId: '7',
-          duracaoMinutos: 60,
+          duracaoMinutos: 0,
           intervaloMinutos: 0,
-          diaSelecionado: '2026-12-19',
-          hoje: '2026-12-20',
+          diaSelecionado: '2026-12-22',
         }),
       ).toBeNull();
     });
 
-    it('monta URL do dia com modoManual=true', () => {
+    it('monta URL do dia com modoManual=true inclusive para datas passadas', () => {
       const url = montarCaminhoHorariosManual({
         profissionalId: '7',
         duracaoMinutos: 45,
         intervaloMinutos: 10,
         diaSelecionado: '2026-12-22',
-        hoje: '2026-12-20',
       });
 
       expect(url).toBe(
         '/api/disponibilidade/horarios?profissionalId=7&duracaoMinutos=45&intervaloMinutos=10&data=2026-12-22&modoManual=true',
+      );
+
+      const urlPassada = montarCaminhoHorariosManual({
+        profissionalId: '7',
+        duracaoMinutos: 45,
+        intervaloMinutos: 10,
+        diaSelecionado: '2026-12-19',
+      });
+
+      expect(urlPassada).toBe(
+        '/api/disponibilidade/horarios?profissionalId=7&duracaoMinutos=45&intervaloMinutos=10&data=2026-12-19&modoManual=true',
       );
     });
 
@@ -120,7 +138,6 @@ describe('lib/agendamentoManual', () => {
         duracaoMinutos: 45,
         intervaloMinutos: 10,
         diaSelecionado: '2026-12-22',
-        hoje: '2026-12-20',
         ignorarIntervalo: true,
       });
       expect(urlComIgnorar).toBe(
@@ -132,10 +149,33 @@ describe('lib/agendamentoManual', () => {
         duracaoMinutos: 45,
         intervaloMinutos: 10,
         diaSelecionado: '2026-12-22',
-        hoje: '2026-12-20',
         ignorarIntervalo: false,
       });
       expect(urlSemIgnorar).not.toContain('ignorarIntervalo');
+    });
+  });
+
+  describe('ehDataHoraManualNoPassado', () => {
+    const agoraMs = new Date('2026-12-20T14:00:00-03:00').getTime();
+    const hoje = '2026-12-20';
+
+    it('retorna false quando não há dia selecionado', () => {
+      expect(ehDataHoraManualNoPassado(null, '', hoje, agoraMs)).toBe(false);
+      expect(ehDataHoraManualNoPassado(null, '10:00', hoje, agoraMs)).toBe(false);
+    });
+
+    it('compara apenas o dia quando a hora ainda não foi escolhida', () => {
+      expect(ehDataHoraManualNoPassado('2026-12-19', '', hoje, agoraMs)).toBe(true);
+      expect(ehDataHoraManualNoPassado('2026-12-20', '', hoje, agoraMs)).toBe(false);
+      expect(ehDataHoraManualNoPassado('2026-12-21', '', hoje, agoraMs)).toBe(false);
+    });
+
+    it('compara data e hora em BRT quando ambos estão preenchidos', () => {
+      expect(ehDataHoraManualNoPassado('2026-12-20', '13:30', hoje, agoraMs)).toBe(true);
+      expect(ehDataHoraManualNoPassado('2026-12-20', '14:00', hoje, agoraMs)).toBe(true);
+      expect(ehDataHoraManualNoPassado('2026-12-20', '14:30', hoje, agoraMs)).toBe(false);
+      expect(ehDataHoraManualNoPassado('2026-12-19', '23:30', hoje, agoraMs)).toBe(true);
+      expect(ehDataHoraManualNoPassado('2026-12-21', '00:00', hoje, agoraMs)).toBe(false);
     });
   });
 

@@ -235,6 +235,10 @@ function AgendaConteudo() {
   }
 
   function aoCriarAgendamento(criado: AgendamentoCriado) {
+    if (criado.status === 'completo') {
+      setAba('historico');
+      setFiltroStatusHistorico('');
+    }
     setPeriodo('todos');
     setFiltroServicoId('');
     setFiltroCliente('');

@@ -11,6 +11,7 @@ import {
   paraInstanteReal,
 } from '@/infra/data';
 import { POST as postAgendamentoManual } from '@/app/api/agendamentos/manual/route';
+import { calcularReceita } from '@/models/agendamento';
 
 const mockSessao = obterSessaoAtual as jest.Mock;
 
@@ -189,5 +190,62 @@ describe('app/api/agendamentos/manual (integração)', () => {
       }),
     );
     expect(respSobreposicao.status).toBe(400);
+  });
+
+  it('cria agendamento no passado como completo, respeita visibilidade de preço e contabiliza na receita', async () => {
+    const ontem = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    ontem.setSeconds(0, 0);
+    const ontem2 = new Date(ontem.getTime() - 2 * 60 * 60 * 1000);
+
+    // Como gerente: status='completo' e preço visível
+    mockSessao.mockResolvedValue(sessaoGerente);
+    const respGerente = await postAgendamentoManual(
+      new Request('http://localhost/api/agendamentos/manual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          telefone: TELEFONES[0],
+          profissionalId,
+          servicoId,
+          dataHora: ontem.toISOString(),
+        }),
+      }),
+    );
+    expect(respGerente.status).toBe(201);
+    const bodyGerente = await respGerente.json();
+    expect(bodyGerente.status).toBe('completo');
+    expect(Number(bodyGerente.preco)).toBe(150);
+
+    // Como funcionário: status='completo' e preço ocultado
+    mockSessao.mockResolvedValue(sessaoFuncionario);
+    const respFunc = await postAgendamentoManual(
+      new Request('http://localhost/api/agendamentos/manual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          telefone: TELEFONES[1],
+          profissionalId,
+          servicoId,
+          dataHora: ontem2.toISOString(),
+        }),
+      }),
+    );
+    expect(respFunc.status).toBe(201);
+    const bodyFunc = await respFunc.json();
+    expect(bodyFunc.status).toBe('completo');
+    expect(bodyFunc.preco).toBeUndefined();
+    expect('preco' in bodyFunc).toBe(false);
+
+    // Contabiliza ambos (2 x 150 = 300) na receita do período
+    const receita = await calcularReceita({
+      dataInicio: new Date(ontem2.getTime() - 24 * 60 * 60 * 1000),
+      dataFim: new Date(ontem.getTime() + 24 * 60 * 60 * 1000),
+    });
+    const itemServico = receita.porServico.find((s) => s.servicoId === servicoId);
+    expect(itemServico).toMatchObject({
+      servicoId,
+      quantidade: 2,
+      total: 300,
+    });
   });
 });

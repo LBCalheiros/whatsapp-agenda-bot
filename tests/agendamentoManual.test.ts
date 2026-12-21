@@ -1,5 +1,5 @@
 import { pool } from '@/infra/database';
-import { criarAgendamentoManual } from '@/models/agendamento';
+import { calcularReceita, criarAgendamentoManual, listarAgendamentos } from '@/models/agendamento';
 import { buscarOuCriarClientePorTelefone } from '@/models/cliente';
 
 describe('models/agendamento: criação manual (integração)', () => {
@@ -179,15 +179,83 @@ describe('models/agendamento: criação manual (integração)', () => {
     ).rejects.toMatchObject({ message: expect.stringContaining('Data e hora inválidas') });
   });
 
-  it('recusa horário no passado', async () => {
+  it('permite horário no passado salvando automaticamente como completo, no histórico e nos rendimentos', async () => {
+    const dataHora = emHoras(-2);
+
+    const agendamento = await criarAgendamentoManual({
+      telefone: '11900000071',
+      nomeCliente: 'Cliente Passado',
+      profissionalId,
+      servicoId,
+      dataHora,
+      observacoes: 'lançamento retroativo',
+    });
+
+    expect(agendamento.status).toBe('completo');
+    expect(agendamento.duracao_minutos).toBe(30);
+    expect(Number(agendamento.preco)).toBe(70);
+    expect(agendamento.observacoes).toBe('lançamento retroativo');
+
+    const historico = await listarAgendamentos({ historico: true, profissionalId });
+    expect(historico.some((a) => a.id === agendamento.id && a.status === 'completo')).toBe(true);
+
+    const futuros = await listarAgendamentos({
+      apenasFuturos: true,
+      incluirAtivosPassados: true,
+      profissionalId,
+    });
+    expect(futuros.some((a) => a.id === agendamento.id)).toBe(false);
+
+    const receita = await calcularReceita({
+      dataInicio: new Date(dataHora.getTime() - 24 * 60 * 60 * 1000),
+      dataFim: new Date(dataHora.getTime() + 24 * 60 * 60 * 1000),
+    });
+    const itemServico = receita.porServico.find((s) => s.servicoId === servicoId);
+    expect(itemServico).toMatchObject({
+      servicoId,
+      quantidade: 1,
+      total: 70,
+    });
+  });
+
+  it('no passado rejeita conflito com agendamento ativo pendente, mas não conflita com outro já completo', async () => {
+    const dataHora = emHoras(-3);
+
+    const primeiro = await criarAgendamentoManual({
+      telefone: '11900000071',
+      profissionalId,
+      servicoId,
+      dataHora,
+    });
+    expect(primeiro.status).toBe('completo');
+
+    // Como o primeiro já foi salvo como 'completo', outro lançamento no mesmo horário não conflita
+    const segundo = await criarAgendamentoManual({
+      telefone: '11900000073',
+      profissionalId,
+      servicoId,
+      dataHora,
+    });
+    expect(segundo.status).toBe('completo');
+
+    // Se houver um agendamento ativo (pendente) no passado, o conflito continua sendo rejeitado
+    const dataHoraAtivo = emHoras(-4);
+    const clienteAtivo = await buscarOuCriarClientePorTelefone('5511900000071');
+    await pool.query(
+      `INSERT INTO agendamentos
+       (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco)
+       VALUES ($1, $2, $3, $4, 'agendado', 30, 0, 70)`,
+      [clienteAtivo.id, profissionalId, servicoId, dataHoraAtivo],
+    );
+
     await expect(
       criarAgendamentoManual({
-        telefone: '11900000071',
+        telefone: '11900000073',
         profissionalId,
         servicoId,
-        dataHora: emHoras(-1),
+        dataHora: dataHoraAtivo,
       }),
-    ).rejects.toMatchObject({ message: expect.stringContaining('futuro') });
+    ).rejects.toMatchObject({ message: expect.stringContaining('conflito') });
   });
 
   it('recusa sobreposição com outro agendamento ativo do profissional', async () => {

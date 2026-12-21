@@ -11,6 +11,7 @@ import {
   type ModoClienteAgendamento,
 } from '@/lib/selecaoCliente';
 import {
+  ehDataHoraManualNoPassado,
   montarCaminhoDatasManual,
   montarCaminhoHorariosManual,
   resolverEstadoGradeManual,
@@ -45,6 +46,7 @@ export type AgendamentoCriado = {
   id: number;
   data_hora: string;
   observacoes: string | null;
+  status: 'agendado' | 'confirmado' | 'cancelado' | 'completo' | 'nao_compareceu';
 };
 
 export function FormNovoAgendamento({
@@ -64,6 +66,7 @@ export function FormNovoAgendamento({
   const [servicoId, setServicoId] = useState('');
   const [profissionalEscolhido, setProfissionalEscolhido] = useState('');
   const hoje = useMemo(() => obterHojeYYYYMMDD(), []);
+  const [agoraMs, setAgoraMs] = useState(() => Date.now());
   const [mesReferencia, setMesReferencia] = useState(hoje);
   const [diaSelecionado, setDiaSelecionado] = useState<string | null>(null);
   const [hora, setHora] = useState('');
@@ -112,6 +115,7 @@ export function FormNovoAgendamento({
   });
 
   const dataHora = diaSelecionado && hora ? `${diaSelecionado}T${hora}` : '';
+  const ehNoPassado = ehDataHoraManualNoPassado(diaSelecionado, hora, hoje, agoraMs);
 
   const podeSalvar =
     dadosCliente !== null && servicoId !== '' && profissionalId !== '' && dataHora !== '';
@@ -124,16 +128,15 @@ export function FormNovoAgendamento({
 
   // A criação manual ignora expediente, bloqueios e antecedência mínima, exibindo a grade de 00:00 a 23:30
   const caminhoDatasMes = useMemo(() => {
-    const inicioVisivel = gradeMes.inicio < hoje ? hoje : gradeMes.inicio;
     return montarCaminhoDatasManual({
       profissionalId,
       duracaoMinutos,
       intervaloMinutos,
-      dataInicio: inicioVisivel,
+      dataInicio: gradeMes.inicio,
       dataFim: gradeMes.fim,
       ignorarIntervalo,
     });
-  }, [profissionalId, duracaoMinutos, intervaloMinutos, gradeMes, hoje, ignorarIntervalo]);
+  }, [profissionalId, duracaoMinutos, intervaloMinutos, gradeMes, ignorarIntervalo]);
 
   const caminhoHorariosDia = useMemo(() => {
     return montarCaminhoHorariosManual({
@@ -141,10 +144,9 @@ export function FormNovoAgendamento({
       duracaoMinutos,
       intervaloMinutos,
       diaSelecionado,
-      hoje,
       ignorarIntervalo,
     });
-  }, [profissionalId, duracaoMinutos, intervaloMinutos, diaSelecionado, hoje, ignorarIntervalo]);
+  }, [profissionalId, duracaoMinutos, intervaloMinutos, diaSelecionado, ignorarIntervalo]);
 
   const datasMesEstado = useApiPolling<RespostaDatasDisponiveis>(caminhoDatasMes, 60000);
   const horariosDiaEstado = useApiPolling<RespostaHorariosDia>(caminhoHorariosDia, 30000);
@@ -172,6 +174,7 @@ export function FormNovoAgendamento({
     horariosDiaEstado.status === 'sucesso' ? horariosDiaEstado.dados.horarios : [];
 
   function selecionarDia(dataYYYYMMDD: string) {
+    setAgoraMs(Date.now());
     setDiaSelecionado(dataYYYYMMDD);
     setHora('');
     if (!dataYYYYMMDD.startsWith(mesReferencia.slice(0, 7))) {
@@ -517,17 +520,18 @@ export function FormNovoAgendamento({
             onSelecionarDia={selecionarDia}
             diaSelecionado={diaSelecionado}
             carregando={estadoGradeMes === 'carregando'}
-            desabilitarDia={(dia) => dia.data < hoje}
             descreverDia={(dia) => {
-              if (dia.data < hoje) return 'data passada';
-              if (!servicoId) return 'selecione o serviço primeiro';
-              if (!profissionalId) return 'selecione o profissional primeiro';
-              return conjuntoDatasDisponiveis.has(dia.data)
-                ? 'com horários disponíveis'
-                : 'sem horários disponíveis';
+              const sufixoPassado = dia.data < hoje ? ' (data passada)' : '';
+              if (!servicoId) return `selecione o serviço primeiro${sufixoPassado}`;
+              if (!profissionalId) return `selecione o profissional primeiro${sufixoPassado}`;
+              return `${
+                conjuntoDatasDisponiveis.has(dia.data)
+                  ? 'com horários disponíveis'
+                  : 'sem horários disponíveis'
+              }${sufixoPassado}`;
             }}
             renderConteudoDia={(dia) => {
-              if (dia.data < hoje || !consultaDisponibilidade) return null;
+              if (!consultaDisponibilidade) return null;
               return (
                 <span
                   aria-hidden="true"
@@ -601,7 +605,10 @@ export function FormNovoAgendamento({
                         key={iso}
                         type="button"
                         aria-pressed={selecionado}
-                        onClick={() => setHora(horaSlot)}
+                        onClick={() => {
+                          setAgoraMs(Date.now());
+                          setHora(horaSlot);
+                        }}
                         className={`foco-visivel cursor-pointer rounded-lg border px-2 py-1.5 font-mono text-xs font-semibold tabular-nums transition-colors ${
                           selecionado
                             ? 'border-acento bg-acento text-acento-tinta'
@@ -643,7 +650,10 @@ export function FormNovoAgendamento({
                   name="hora"
                   type="time"
                   value={hora}
-                  onChange={(e) => setHora(e.target.value)}
+                  onChange={(e) => {
+                    setAgoraMs(Date.now());
+                    setHora(e.target.value);
+                  }}
                   className="campo-base font-mono tabular-nums"
                 />
               </div>
@@ -691,6 +701,16 @@ export function FormNovoAgendamento({
               ? 'Expediente, bloqueios, antecedência mínima e proteção de intervalo são ignorados. A duração dos atendimentos do profissional continua sendo respeitada.'
               : 'Expediente, bloqueios e antecedência mínima são ignorados. Conflitos de duração e proteção de intervalo do profissional continuam bloqueados.'}
           </p>
+
+          {ehNoPassado && (
+            <p
+              role="status"
+              className="rounded-xl border border-acento/40 bg-acento-suave/40 px-3 py-2 text-xs text-acento-suave-tinta"
+            >
+              Atendimento no passado: ao confirmar, será registrado automaticamente como concluído
+              no histórico e contabilizado nos rendimentos.
+            </p>
+          )}
         </div>
 
         <div>
@@ -716,7 +736,13 @@ export function FormNovoAgendamento({
 
         <div className="flex flex-wrap gap-2 pt-1">
           <Button type="submit" disabled={salvando || !podeSalvar}>
-            {salvando ? 'Criando…' : 'Criar agendamento'}
+            {salvando
+              ? ehNoPassado
+                ? 'Registrando…'
+                : 'Criando…'
+              : ehNoPassado
+                ? 'Registrar como concluído'
+                : 'Criar agendamento'}
           </Button>
           <Button variante="secundario" onClick={onCancelar} disabled={salvando}>
             Cancelar
@@ -724,8 +750,9 @@ export function FormNovoAgendamento({
         </div>
 
         <p className="text-xs text-tinta-suave">
-          O cliente não recebe mensagem imediata. Se o horário for para amanhã, o lembrete de 24h
-          segue normalmente.
+          {ehNoPassado
+            ? 'Atendimentos no passado são salvos diretamente como concluídos, sem envio de mensagens ou lembretes, e entram no histórico e nos rendimentos.'
+            : 'O cliente não recebe mensagem imediata. Se o horário for para amanhã, o lembrete de 24h segue normalmente.'}
         </p>
       </form>
     </Card>

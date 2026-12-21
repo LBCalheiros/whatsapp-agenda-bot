@@ -207,7 +207,9 @@ export async function criarAgendamento(input: {
 // Agendamento criado à mão por gerente ou funcionário, para um cliente identificado só pelo
 // telefone (mesmo formato do que o bot grava). Como no reagendamento pelo painel, o
 // funcionário decide: expediente, bloqueios e antecedência mínima não são conferidos. O que
-// continua valendo é não sobrepor outro agendamento ativo do mesmo profissional.
+// continua valendo é não sobrepor outro agendamento ativo do mesmo profissional. Horários no
+// passado são permitidos e gravados diretamente como 'completo' (entrando no histórico e nos
+// rendimentos imediatamente).
 export async function criarAgendamentoManual(input: {
   telefone: string;
   nomeCliente?: string | null;
@@ -225,9 +227,8 @@ export async function criarAgendamentoManual(input: {
     throw new AppError('Data e hora inválidas');
   }
 
-  if (dataHora.getTime() <= Date.now()) {
-    throw new AppError('O horário do agendamento precisa estar no futuro');
-  }
+  const ehNoPassado = dataHora.getTime() <= Date.now();
+  const statusInicial: StatusAgendamento = ehNoPassado ? 'completo' : 'agendado';
 
   return comLockDeProfissional(profissionalId, async () => {
     const servico = await buscarServicoPorId(servicoId);
@@ -263,14 +264,15 @@ export async function criarAgendamentoManual(input: {
     try {
       const { rows } = await pool.query(
         `INSERT INTO agendamentos
-         (cliente_id, profissional_id, servico_id, data_hora, duracao_minutos, intervalo_minutos, preco, observacoes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco, observacoes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING *`,
         [
           cliente.id,
           profissionalId,
           servicoId,
           dataHora,
+          statusInicial,
           servico.duracao_minutos,
           servico.intervalo_minutos ?? 0,
           servico.preco,

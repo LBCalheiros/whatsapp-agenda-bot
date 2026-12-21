@@ -41,18 +41,11 @@ export function montarCaminhoHorariosManual(params: {
   duracaoMinutos: number;
   intervaloMinutos: number;
   diaSelecionado: string | null;
-  hoje: string;
   ignorarIntervalo?: boolean;
 }): string | null {
-  const {
-    profissionalId,
-    duracaoMinutos,
-    intervaloMinutos,
-    diaSelecionado,
-    hoje,
-    ignorarIntervalo,
-  } = params;
-  if (!profissionalId || duracaoMinutos <= 0 || !diaSelecionado || diaSelecionado < hoje) {
+  const { profissionalId, duracaoMinutos, intervaloMinutos, diaSelecionado, ignorarIntervalo } =
+    params;
+  if (!profissionalId || duracaoMinutos <= 0 || !diaSelecionado) {
     return null;
   }
 
@@ -67,6 +60,18 @@ export function montarCaminhoHorariosManual(params: {
     query.set('ignorarIntervalo', 'true');
   }
   return `/api/disponibilidade/horarios?${query.toString()}`;
+}
+
+export function ehDataHoraManualNoPassado(
+  diaSelecionado: string | null,
+  hora: string,
+  hoje: string,
+  agoraMs: number,
+): boolean {
+  if (!diaSelecionado) return false;
+  if (!hora) return diaSelecionado < hoje;
+  const ms = new Date(`${diaSelecionado}T${hora}:00-03:00`).getTime();
+  return !Number.isNaN(ms) && ms <= agoraMs;
 }
 
 export function resolverEstadoGradeManual(params: {
