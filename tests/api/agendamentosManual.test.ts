@@ -233,7 +233,8 @@ describe('app/api/agendamentos/manual (integração)', () => {
     expect(respFunc.status).toBe(201);
     const bodyFunc = await respFunc.json();
     expect(bodyFunc.status).toBe('completo');
-    expect(bodyFunc.preco).toBeNull();
+    expect(bodyFunc.preco).toBeUndefined();
+    expect('preco' in bodyFunc).toBe(false);
 
     // Contabiliza ambos (2 x 150 = 300) na receita do período
     const receita = await calcularReceita({
