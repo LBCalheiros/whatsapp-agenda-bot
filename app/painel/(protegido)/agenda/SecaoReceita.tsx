@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useApiPolling } from '@/hooks/useApiPolling';
+import { limparCacheApi } from '@/lib/cacheApi';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { LoadingState } from '@/components/ui/LoadingState';
@@ -48,6 +49,8 @@ export function SecaoReceita() {
   const [dataFimCustom, setDataFimCustom] = useState(() => hojeInicial);
   const [mesCalendario, setMesCalendario] = useState(() => hojeInicial);
   const [ancoraSelecao, setAncoraSelecao] = useState<string | null>(null);
+  const [exportando, setExportando] = useState(false);
+  const [erroExportacao, setErroExportacao] = useState<string | null>(null);
 
   const { dataInicio, dataFim } = useMemo(() => {
     const hojeStr = obterHojeYYYYMMDD();
@@ -115,6 +118,64 @@ export function SecaoReceita() {
     setMesCalendario(primeiroMesAnterior);
   }
 
+  async function exportarPlanilha() {
+    setErroExportacao(null);
+    setExportando(true);
+    try {
+      const params = new URLSearchParams();
+      if (dataInicio && dataFim) {
+        params.set('dataInicio', dataInicio);
+        params.set('dataFim', dataFim);
+      }
+      const query = params.toString();
+      const url = query
+        ? `/api/agendamentos/receita/exportar?${query}`
+        : '/api/agendamentos/receita/exportar';
+
+      const response = await fetch(url, {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+
+      if (response.status === 401) {
+        limparCacheApi();
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- redirecionamento imediato após 401 fora do ciclo React
+        window.location.assign('/painel/login');
+        return;
+      }
+
+      if (!response.ok) {
+        const corpo = await response.json().catch(() => null);
+        setErroExportacao(corpo?.error ?? 'Não foi possível exportar a planilha.');
+        return;
+      }
+
+      const contentDisposition = response.headers.get('Content-Disposition') ?? '';
+      const matchNome = contentDisposition.match(/filename="([^"]+)"/);
+      const nomeFallback =
+        dataInicio && dataFim
+          ? dataInicio === dataFim
+            ? `receita-agendamentos-${dataInicio}.xlsx`
+            : `receita-agendamentos-${dataInicio}_a_${dataFim}.xlsx`
+          : 'receita-agendamentos-completo.xlsx';
+      const nomeArquivo = matchNome?.[1] ?? nomeFallback;
+
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = nomeArquivo;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      setErroExportacao('Erro ao baixar a planilha. Tente novamente.');
+    } finally {
+      setExportando(false);
+    }
+  }
+
   const rotuloPeriodo =
     periodo === 'tudo'
       ? 'Todo o histórico concluído'
@@ -130,36 +191,73 @@ export function SecaoReceita() {
   return (
     <div className="animate-painel flex flex-col gap-5">
       <div className="flex flex-col gap-3">
-        <div
-          role="group"
-          aria-label="Período da receita"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {OPCOES_PERIODO.map((opcao) => {
-            const ativo = periodo === opcao.id;
-            return (
-              <button
-                key={opcao.id}
-                type="button"
-                aria-pressed={ativo}
-                onClick={() => {
-                  setPeriodo(opcao.id);
-                  if (opcao.id === 'personalizado') {
-                    setAncoraSelecao(null);
-                    setMesCalendario(dataFim || obterHojeYYYYMMDD());
-                  }
-                }}
-                className={`foco-visivel cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  ativo
-                    ? 'border-acento bg-acento text-acento-tinta shadow-2xs'
-                    : 'border-borda bg-elevated text-tinta-secundaria hover:border-borda-forte hover:bg-subtle hover:text-tinta'
-                }`}
-              >
-                {opcao.label}
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="group"
+            aria-label="Período da receita"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {OPCOES_PERIODO.map((opcao) => {
+              const ativo = periodo === opcao.id;
+              return (
+                <button
+                  key={opcao.id}
+                  type="button"
+                  aria-pressed={ativo}
+                  onClick={() => {
+                    setPeriodo(opcao.id);
+                    setErroExportacao(null);
+                    if (opcao.id === 'personalizado') {
+                      setAncoraSelecao(null);
+                      setMesCalendario(dataFim || obterHojeYYYYMMDD());
+                    }
+                  }}
+                  className={`foco-visivel cursor-pointer rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    ativo
+                      ? 'border-acento bg-acento text-acento-tinta shadow-2xs'
+                      : 'border-borda bg-elevated text-tinta-secundaria hover:border-borda-forte hover:bg-subtle hover:text-tinta'
+                  }`}
+                >
+                  {opcao.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <Button
+            type="button"
+            variante="secundario"
+            tamanho="sm"
+            onClick={exportarPlanilha}
+            disabled={exportando}
+            aria-busy={exportando}
+          >
+            <svg
+              aria-hidden="true"
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" x2="12" y1="15" y2="3" />
+            </svg>
+            {exportando ? 'Exportando…' : 'Exportar planilha (.xlsx)'}
+          </Button>
         </div>
+
+        {erroExportacao && (
+          <p
+            role="alert"
+            className="rounded-lg border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] px-3 py-2 text-xs text-[var(--status-danger-ink)]"
+          >
+            {erroExportacao}
+          </p>
+        )}
 
         <p className="text-xs text-tinta-suave">
           Período analisado:{' '}
