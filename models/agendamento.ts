@@ -11,6 +11,7 @@ import { buscarOuCriarClienteManual } from '@/models/cliente';
 import { comLockDeProfissional } from '@/infra/lockProfissional';
 import { comLockDeAgendamento } from '@/infra/lockAgendamento';
 import { variantesDoTelefone } from '@/infra/telefone';
+import type { MeioPagamento } from '@/lib/pagamento';
 
 type StatusAgendamento = 'agendado' | 'confirmado' | 'cancelado' | 'completo' | 'nao_compareceu';
 
@@ -26,6 +27,7 @@ type Agendamento = {
   duracao_minutos: number;
   intervalo_minutos: number;
   preco: string | null;
+  meio_pagamento: MeioPagamento | null;
 };
 
 export const ANTECEDENCIA_MINIMA_HORAS = 2;
@@ -218,6 +220,7 @@ export async function criarAgendamentoManual(input: {
   dataHora: Date;
   observacoes?: string | null;
   ignorarIntervalo?: boolean;
+  meioPagamento?: MeioPagamento | null;
 }) {
   const { telefone, nomeCliente, profissionalId, servicoId, dataHora } = input;
   const observacoes = input.observacoes?.trim() || null;
@@ -229,6 +232,7 @@ export async function criarAgendamentoManual(input: {
 
   const ehNoPassado = dataHora.getTime() <= Date.now();
   const statusInicial: StatusAgendamento = ehNoPassado ? 'completo' : 'agendado';
+  const meioPagamento = ehNoPassado ? (input.meioPagamento ?? null) : null;
 
   return comLockDeProfissional(profissionalId, async () => {
     const servico = await buscarServicoPorId(servicoId);
@@ -264,8 +268,8 @@ export async function criarAgendamentoManual(input: {
     try {
       const { rows } = await pool.query(
         `INSERT INTO agendamentos
-         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco, observacoes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         (cliente_id, profissional_id, servico_id, data_hora, status, duracao_minutos, intervalo_minutos, preco, observacoes, meio_pagamento)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING *`,
         [
           cliente.id,
@@ -277,6 +281,7 @@ export async function criarAgendamentoManual(input: {
           servico.intervalo_minutos ?? 0,
           servico.preco,
           observacoes,
+          meioPagamento,
         ],
       );
 
@@ -419,6 +424,7 @@ export async function cancelarComoCliente(agendamentoId: number) {
 async function mudarStatusSemLock(
   agendamento: Agendamento,
   statusNovo: 'confirmado' | 'completo' | 'nao_compareceu',
+  opcoes?: { meioPagamento?: MeioPagamento | null; limparMeioPagamento?: boolean },
 ): Promise<Agendamento> {
   if (agendamento.status === statusNovo) {
     return agendamento;
@@ -427,13 +433,31 @@ async function mudarStatusSemLock(
   validarTransicaoStatus(agendamento.status, statusNovo);
 
   return withTransaction(async (client) => {
-    const { rows } = await client.query(
-      `UPDATE agendamentos
-       SET status = $3
-       WHERE id = $1 AND status = $2
-       RETURNING *`,
-      [agendamento.id, agendamento.status, statusNovo],
-    );
+    const query = opcoes?.limparMeioPagamento
+      ? {
+          text: `UPDATE agendamentos
+                 SET status = $3, meio_pagamento = NULL
+                 WHERE id = $1 AND status = $2
+                 RETURNING *`,
+          values: [agendamento.id, agendamento.status, statusNovo],
+        }
+      : opcoes?.meioPagamento !== undefined
+        ? {
+            text: `UPDATE agendamentos
+                   SET status = $3, meio_pagamento = $4
+                   WHERE id = $1 AND status = $2
+                   RETURNING *`,
+            values: [agendamento.id, agendamento.status, statusNovo, opcoes.meioPagamento],
+          }
+        : {
+            text: `UPDATE agendamentos
+                   SET status = $3
+                   WHERE id = $1 AND status = $2
+                   RETURNING *`,
+            values: [agendamento.id, agendamento.status, statusNovo],
+          };
+
+    const { rows } = await client.query(query.text, query.values);
 
     if (rows.length === 0) {
       throw new AppError('Agendamento foi alterado por outra operação');
@@ -547,18 +571,41 @@ export async function alterarServicoDoAgendamento(
   });
 }
 
-export async function marcarComoCompleto(agendamentoId: number): Promise<Agendamento> {
+export async function marcarComoCompleto(
+  agendamentoId: number,
+  meioPagamento?: MeioPagamento | null,
+): Promise<Agendamento> {
   return comLockDeAgendamento(agendamentoId, async () => {
     const agendamento = await buscarPorId(agendamentoId);
 
     if (agendamento.status === 'completo') {
+      if (meioPagamento !== undefined && agendamento.meio_pagamento !== meioPagamento) {
+        return withTransaction(async (client) => {
+          const { rows } = await client.query(
+            `UPDATE agendamentos
+             SET meio_pagamento = $1
+             WHERE id = $2 AND status = 'completo'
+             RETURNING *`,
+            [meioPagamento, agendamentoId],
+          );
+
+          if (rows.length === 0) {
+            throw new AppError('Agendamento foi alterado por outra operação');
+          }
+
+          return rows[0] as Agendamento;
+        });
+      }
+
       return agendamento;
     }
 
     validarTransicaoStatus(agendamento.status, 'completo');
     exigirHorarioJaIniciado(agendamento, 'concluir o agendamento');
 
-    return mudarStatusSemLock(agendamento, 'completo');
+    return mudarStatusSemLock(agendamento, 'completo', {
+      meioPagamento: meioPagamento ?? null,
+    });
   });
 }
 
@@ -573,7 +620,9 @@ export async function marcarComoNaoCompareceu(agendamentoId: number): Promise<Ag
     validarTransicaoStatus(agendamento.status, 'nao_compareceu');
     exigirHorarioJaIniciado(agendamento, 'marcar não comparecimento');
 
-    return mudarStatusSemLock(agendamento, 'nao_compareceu');
+    return mudarStatusSemLock(agendamento, 'nao_compareceu', {
+      limparMeioPagamento: true,
+    });
   });
 }
 

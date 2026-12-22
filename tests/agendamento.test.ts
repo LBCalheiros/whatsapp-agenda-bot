@@ -1054,6 +1054,36 @@ describe('models/agendamento (integração)', () => {
       }),
     ]);
   });
+
+  it('salva e atualiza meio de pagamento ao concluir, limpa ao marcar falta e agrupa na receita', async () => {
+    const id = await inserirAgendamentoPassado(90);
+
+    const concluido = await marcarComoCompleto(id, 'pix');
+    expect(concluido.status).toBe('completo');
+    expect(concluido.meio_pagamento).toBe('pix');
+
+    const atualizado = await marcarComoCompleto(id, 'cartao');
+    expect(atualizado.status).toBe('completo');
+    expect(atualizado.meio_pagamento).toBe('cartao');
+
+    const dataAgendamento = new Date(atualizado.data_hora);
+    const receita = await calcularReceita({
+      dataInicio: dataAgendamento,
+      dataFim: dataAgendamento,
+    });
+    expect(receita.porMeioPagamento).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          meioPagamento: 'cartao',
+          quantidade: 1,
+        }),
+      ]),
+    );
+
+    const falta = await marcarComoNaoCompareceu(id);
+    expect(falta.status).toBe('nao_compareceu');
+    expect(falta.meio_pagamento).toBeNull();
+  });
 });
 
 function dataFutura(horasNoFuturo: number): Date {

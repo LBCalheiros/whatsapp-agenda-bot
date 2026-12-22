@@ -1,5 +1,6 @@
 import { pool } from '@/infra/database';
 import { inicioDoDiaBRT, fimDoDiaBRT, formatarDataYYYYMMDD, paraHorarioLocal } from '@/infra/data';
+import type { MeioPagamento } from '@/lib/pagamento';
 
 export const DIAS_HISTORICO = 30;
 
@@ -245,20 +246,39 @@ export async function calcularReceita(filtros: { dataInicio?: Date; dataFim?: Da
     )`);
   }
 
-  const { rows } = await pool.query(
-    `SELECT
-       s.id AS servico_id,
-       s.nome AS servico_nome,
-       COUNT(*)::int AS quantidade,
-       COALESCE(SUM(a.preco), 0) AS total,
-       COUNT(*) FILTER (WHERE a.preco IS NULL)::int AS sem_preco
-     FROM agendamentos a
-     JOIN servicos s ON s.id = a.servico_id
-     WHERE ${condicoes.join(' AND ')}
-     GROUP BY s.id, s.nome
-     ORDER BY total DESC`,
-    valores,
-  );
+  const [{ rows }, { rows: linhasPagamento }] = await Promise.all([
+    pool.query(
+      `SELECT
+         s.id AS servico_id,
+         s.nome AS servico_nome,
+         COUNT(*)::int AS quantidade,
+         COALESCE(SUM(a.preco), 0) AS total,
+         COUNT(*) FILTER (WHERE a.preco IS NULL)::int AS sem_preco
+       FROM agendamentos a
+       JOIN servicos s ON s.id = a.servico_id
+       WHERE ${condicoes.join(' AND ')}
+       GROUP BY s.id, s.nome
+       ORDER BY total DESC`,
+      valores,
+    ),
+    pool.query<{
+      meio_pagamento: MeioPagamento | null;
+      quantidade: number;
+      total: string;
+      sem_preco: number;
+    }>(
+      `SELECT
+         a.meio_pagamento,
+         COUNT(*)::int AS quantidade,
+         COALESCE(SUM(a.preco), 0) AS total,
+         COUNT(*) FILTER (WHERE a.preco IS NULL)::int AS sem_preco
+       FROM agendamentos a
+       WHERE ${condicoes.join(' AND ')}
+       GROUP BY a.meio_pagamento
+       ORDER BY total DESC, quantidade DESC`,
+      valores,
+    ),
+  ]);
 
   const totalGeral = rows.reduce((soma, r) => soma + Number(r.total), 0);
   const quantidadeSemPreco = rows.reduce((soma, r) => soma + r.sem_preco, 0);
@@ -273,6 +293,12 @@ export async function calcularReceita(filtros: { dataInicio?: Date; dataFim?: Da
       total: Number(r.total),
       quantidadeSemPreco: r.sem_preco,
     })),
+    porMeioPagamento: linhasPagamento.map((r) => ({
+      meioPagamento: (r.meio_pagamento as MeioPagamento | null) ?? null,
+      quantidade: r.quantidade,
+      total: Number(r.total),
+      quantidadeSemPreco: r.sem_preco,
+    })),
   };
 }
 
@@ -283,6 +309,7 @@ export type AgendamentoParaPlanilha = {
   duracao_minutos: number;
   intervalo_minutos: number;
   preco: string | null;
+  meio_pagamento: MeioPagamento | null;
   lembrete_enviado: boolean;
   observacoes: string | null;
   criado_em: string | Date;
@@ -316,6 +343,7 @@ export async function listarAgendamentosParaPlanilha(filtros: {
        a.duracao_minutos,
        a.intervalo_minutos,
        a.preco,
+       a.meio_pagamento,
        a.lembrete_enviado,
        a.observacoes,
        a.criado_em,

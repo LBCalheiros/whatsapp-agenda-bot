@@ -1,5 +1,6 @@
 import { formatarDataDDMMYYYY, paraHorarioLocal } from '@/infra/data';
 import { AbaXlsx, CelulaXlsx, gerarXlsx } from '@/infra/xlsx';
+import { ROTULOS_MEIO_PAGAMENTO, type MeioPagamento } from '@/lib/pagamento';
 import type { AgendamentoParaPlanilha } from '@/models/agendamento/consultas';
 
 const ROTULOS_STATUS: Record<AgendamentoParaPlanilha['status'], string> = {
@@ -187,6 +188,106 @@ function montarSecaoAgregada(
   return linhas;
 }
 
+type ChaveMeioPagamento = MeioPagamento | 'nao_informado';
+
+type AgregadoMeioPagamento = {
+  nome: string;
+  concluidos: number;
+  receitaConcluida: number;
+};
+
+function agregarPorMeioPagamento(agendamentos: AgendamentoParaPlanilha[]): AgregadoMeioPagamento[] {
+  const mapa = new Map<ChaveMeioPagamento, AgregadoMeioPagamento>();
+
+  for (const a of agendamentos) {
+    if (a.status !== 'completo') continue;
+
+    const chave: ChaveMeioPagamento = a.meio_pagamento ?? 'nao_informado';
+    const nome = a.meio_pagamento ? ROTULOS_MEIO_PAGAMENTO[a.meio_pagamento] : 'Não informado';
+    let grupo = mapa.get(chave);
+    if (!grupo) {
+      grupo = {
+        nome,
+        concluidos: 0,
+        receitaConcluida: 0,
+      };
+      mapa.set(chave, grupo);
+    }
+
+    grupo.concluidos += 1;
+    const preco = converterPreco(a.preco);
+    if (preco !== null) grupo.receitaConcluida += preco;
+  }
+
+  return Array.from(mapa.values())
+    .map((g) => ({ ...g, receitaConcluida: arredondarCentavos(g.receitaConcluida) }))
+    .sort((a, b) => {
+      if (b.receitaConcluida !== a.receitaConcluida) return b.receitaConcluida - a.receitaConcluida;
+      if (b.concluidos !== a.concluidos) return b.concluidos - a.concluidos;
+      return a.nome.localeCompare(b.nome, 'pt-BR');
+    });
+}
+
+function montarSecaoMeioPagamento(
+  grupos: AgregadoMeioPagamento[],
+  receitaTotal: number,
+): CelulaXlsx[][] {
+  const linhas: CelulaXlsx[][] = [
+    [{ tipo: 'texto', valor: 'Por meio de pagamento', estilo: 'titulo' }],
+    [
+      { tipo: 'texto', valor: 'Meio de pagamento', estilo: 'cabecalho' },
+      { tipo: 'texto', valor: 'Concluídos', estilo: 'cabecalho' },
+      { tipo: 'texto', valor: 'Receita concluída', estilo: 'cabecalho' },
+      { tipo: 'texto', valor: '% da receita', estilo: 'cabecalho' },
+    ],
+  ];
+
+  if (grupos.length === 0) {
+    linhas.push([
+      { tipo: 'texto', valor: 'Nenhum agendamento concluído no período.', estilo: 'texto' },
+      { tipo: 'vazio', estilo: 'texto' },
+      { tipo: 'vazio', estilo: 'texto' },
+      { tipo: 'vazio', estilo: 'texto' },
+    ]);
+    return linhas;
+  }
+
+  let somaConcluidos = 0;
+  let somaReceita = 0;
+
+  grupos.forEach((grupo, idx) => {
+    const zebra = idx % 2 === 1;
+    const percentual = receitaTotal > 0 ? grupo.receitaConcluida / receitaTotal : 0;
+
+    somaConcluidos += grupo.concluidos;
+    somaReceita += grupo.receitaConcluida;
+
+    linhas.push([
+      { tipo: 'texto', valor: grupo.nome, estilo: zebra ? 'textoZebra' : 'texto' },
+      { tipo: 'inteiro', valor: grupo.concluidos, estilo: zebra ? 'inteiroZebra' : 'inteiro' },
+      { tipo: 'moeda', valor: grupo.receitaConcluida, estilo: zebra ? 'moedaZebra' : 'moeda' },
+      {
+        tipo: 'percentual',
+        valor: percentual,
+        estilo: zebra ? 'percentualZebra' : 'percentual',
+      },
+    ]);
+  });
+
+  linhas.push([
+    { tipo: 'texto', valor: 'Total', estilo: 'totalTexto' },
+    { tipo: 'inteiro', valor: somaConcluidos, estilo: 'totalInteiro' },
+    { tipo: 'moeda', valor: arredondarCentavos(somaReceita), estilo: 'totalMoeda' },
+    {
+      tipo: 'percentual',
+      valor: receitaTotal > 0 ? somaReceita / receitaTotal : 0,
+      estilo: 'totalPercentual',
+    },
+  ]);
+
+  return linhas;
+}
+
 export function gerarPlanilhaReceita(params: {
   agendamentos: AgendamentoParaPlanilha[];
   rotuloPeriodo: string;
@@ -320,11 +421,13 @@ export function gerarPlanilhaReceita(params: {
       agregarPorChave(agendamentos, (a) => ({ id: a.profissional_id, nome: a.profissional_nome })),
       receitaConcluida,
     ),
+    [],
+    ...montarSecaoMeioPagamento(agregarPorMeioPagamento(agendamentos), receitaConcluida),
   ];
 
   const abaResumo: AbaXlsx = {
     nome: 'Resumo',
-    largurasColunas: [42, 16, 14, 14, 12, 20, 14],
+    largurasColunas: [42, 16, 18, 14, 12, 20, 14],
     linhas: linhasResumo,
   };
 
@@ -341,6 +444,7 @@ export function gerarPlanilhaReceita(params: {
     { tipo: 'texto', valor: 'Duração (min)', estilo: 'cabecalho' },
     { tipo: 'texto', valor: 'Intervalo (min)', estilo: 'cabecalho' },
     { tipo: 'texto', valor: 'Preço (R$)', estilo: 'cabecalho' },
+    { tipo: 'texto', valor: 'Meio de pagamento', estilo: 'cabecalho' },
     { tipo: 'texto', valor: 'Lembrete enviado', estilo: 'cabecalho' },
     { tipo: 'texto', valor: 'Observações', estilo: 'cabecalho' },
     { tipo: 'texto', valor: 'Criado em', estilo: 'cabecalho' },
@@ -357,6 +461,12 @@ export function gerarPlanilhaReceita(params: {
     const preco = converterPreco(a.preco);
     const clienteNome = a.cliente_nome?.trim() ? a.cliente_nome.trim() : 'Sem nome';
 
+    const celulaPagamento: CelulaXlsx = a.meio_pagamento
+      ? { tipo: 'texto', valor: ROTULOS_MEIO_PAGAMENTO[a.meio_pagamento], estilo: estiloTexto }
+      : a.status === 'completo'
+        ? { tipo: 'texto', valor: 'Não informado', estilo: estiloTexto }
+        : { tipo: 'vazio', estilo: estiloTexto };
+
     return [
       { tipo: 'inteiro', valor: a.id, estilo: estiloInteiro },
       { tipo: 'texto', valor: formatarDataDDMMYYYY(dataHora), estilo: estiloTexto },
@@ -372,6 +482,7 @@ export function gerarPlanilhaReceita(params: {
       preco !== null
         ? { tipo: 'moeda', valor: arredondarCentavos(preco), estilo: estiloMoeda }
         : { tipo: 'vazio', estilo: estiloMoeda },
+      celulaPagamento,
       { tipo: 'texto', valor: a.lembrete_enviado ? 'Sim' : 'Não', estilo: estiloTexto },
       { tipo: 'texto', valor: a.observacoes ?? '', estilo: estiloTexto },
       { tipo: 'texto', valor: formatarDataHoraBRTCompleta(criadoEm), estilo: estiloTexto },
@@ -380,10 +491,10 @@ export function gerarPlanilhaReceita(params: {
 
   const abaAgendamentos: AbaXlsx = {
     nome: 'Agendamentos',
-    largurasColunas: [10, 13, 9, 16, 17, 26, 22, 22, 24, 15, 16, 15, 17, 36, 19],
+    largurasColunas: [10, 13, 9, 16, 17, 26, 22, 22, 24, 15, 16, 15, 18, 17, 36, 19],
     linhas: [cabecalhoAgendamentos, ...linhasDadosAgendamentos],
     congelarCabecalho: true,
-    autoFiltroColunas: 15,
+    autoFiltroColunas: 16,
   };
 
   return gerarXlsx([abaResumo, abaAgendamentos]);

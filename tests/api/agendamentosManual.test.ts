@@ -197,7 +197,7 @@ describe('app/api/agendamentos/manual (integração)', () => {
     ontem.setSeconds(0, 0);
     const ontem2 = new Date(ontem.getTime() - 2 * 60 * 60 * 1000);
 
-    // Como gerente: status='completo' e preço visível
+    // Como gerente: status='completo', meio_pagamento='pix' e preço visível
     mockSessao.mockResolvedValue(sessaoGerente);
     const respGerente = await postAgendamentoManual(
       new Request('http://localhost/api/agendamentos/manual', {
@@ -208,15 +208,17 @@ describe('app/api/agendamentos/manual (integração)', () => {
           profissionalId,
           servicoId,
           dataHora: ontem.toISOString(),
+          meioPagamento: 'pix',
         }),
       }),
     );
     expect(respGerente.status).toBe(201);
     const bodyGerente = await respGerente.json();
     expect(bodyGerente.status).toBe('completo');
+    expect(bodyGerente.meio_pagamento).toBe('pix');
     expect(Number(bodyGerente.preco)).toBe(150);
 
-    // Como funcionário: status='completo' e preço ocultado
+    // Como funcionário: status='completo', meio_pagamento='dinheiro' e preço ocultado
     mockSessao.mockResolvedValue(sessaoFuncionario);
     const respFunc = await postAgendamentoManual(
       new Request('http://localhost/api/agendamentos/manual', {
@@ -227,16 +229,37 @@ describe('app/api/agendamentos/manual (integração)', () => {
           profissionalId,
           servicoId,
           dataHora: ontem2.toISOString(),
+          meioPagamento: 'dinheiro',
         }),
       }),
     );
     expect(respFunc.status).toBe(201);
     const bodyFunc = await respFunc.json();
     expect(bodyFunc.status).toBe('completo');
+    expect(bodyFunc.meio_pagamento).toBe('dinheiro');
     expect(bodyFunc.preco).toBeUndefined();
     expect('preco' in bodyFunc).toBe(false);
 
-    // Contabiliza ambos (2 x 150 = 300) na receita do período
+    // Agendamento futuro ignora meioPagamento informado
+    const respFuturo = await postAgendamentoManual(
+      new Request('http://localhost/api/agendamentos/manual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          telefone: TELEFONES[2],
+          profissionalId,
+          servicoId,
+          dataHora: horarioBRT(diaFuturo, 14, 0).toISOString(),
+          meioPagamento: 'cartao',
+        }),
+      }),
+    );
+    expect(respFuturo.status).toBe(201);
+    const bodyFuturo = await respFuturo.json();
+    expect(bodyFuturo.status).toBe('agendado');
+    expect(bodyFuturo.meio_pagamento).toBeNull();
+
+    // Contabiliza ambos (2 x 150 = 300) na receita do período e agrupa por meio de pagamento
     const receita = await calcularReceita({
       dataInicio: new Date(ontem2.getTime() - 24 * 60 * 60 * 1000),
       dataFim: new Date(ontem.getTime() + 24 * 60 * 60 * 1000),
@@ -247,5 +270,11 @@ describe('app/api/agendamentos/manual (integração)', () => {
       quantidade: 2,
       total: 300,
     });
+    expect(receita.porMeioPagamento).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ meioPagamento: 'pix', quantidade: 1, total: 150 }),
+        expect.objectContaining({ meioPagamento: 'dinheiro', quantidade: 1, total: 150 }),
+      ]),
+    );
   });
 });
