@@ -1,6 +1,7 @@
 import { exigirSessao, MAX_INT4, tratarErroApi } from '@/infra/http';
 import { ocultarPrecoParaNaoGerente } from '@/infra/visibilidade';
 import { lerJsonRequisicao, validar } from '@/infra/validacao';
+import { MEIOS_PAGAMENTO } from '@/lib/pagamento';
 import { criarAgendamentoManual } from '@/models/agendamento';
 import { z } from 'zod';
 
@@ -12,6 +13,7 @@ const schemaCriarAgendamentoManual = z.object({
   dataHora: z.coerce.date(),
   observacoes: z.string().max(1000).nullable().optional(),
   ignorarIntervalo: z.boolean().optional(),
+  meioPagamento: z.enum(MEIOS_PAGAMENTO).nullable().optional(),
 });
 
 // Gerentes e funcionários podem criar; não passa pelas regras de disponibilidade do bot.

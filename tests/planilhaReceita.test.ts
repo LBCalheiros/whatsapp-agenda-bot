@@ -66,6 +66,7 @@ const agendamentosExemplo: AgendamentoParaPlanilha[] = [
     duracao_minutos: 45,
     intervalo_minutos: 15,
     preco: '120.50',
+    meio_pagamento: 'pix',
     lembrete_enviado: true,
     observacoes: 'Cliente pediu café <especial> & "silêncio" \'ok\'\x00',
     criado_em: '2026-05-08T15:00:00.000Z', // 08/05/2026 12:00 BRT
@@ -83,6 +84,7 @@ const agendamentosExemplo: AgendamentoParaPlanilha[] = [
     duracao_minutos: 30,
     intervalo_minutos: 0,
     preco: null,
+    meio_pagamento: null,
     lembrete_enviado: false,
     observacoes: null,
     criado_em: '2026-05-09T14:00:00.000Z',
@@ -100,6 +102,7 @@ const agendamentosExemplo: AgendamentoParaPlanilha[] = [
     duracao_minutos: 60,
     intervalo_minutos: 10,
     preco: '200.00',
+    meio_pagamento: null,
     lembrete_enviado: true,
     observacoes: '=SUM(A1:A2)',
     criado_em: '2026-05-09T16:00:00.000Z',
@@ -117,6 +120,7 @@ const agendamentosExemplo: AgendamentoParaPlanilha[] = [
     duracao_minutos: 30,
     intervalo_minutos: 0,
     preco: '80.00',
+    meio_pagamento: null,
     lembrete_enviado: false,
     observacoes: '',
     criado_em: '2026-05-10T12:00:00.000Z',
@@ -134,6 +138,7 @@ const agendamentosExemplo: AgendamentoParaPlanilha[] = [
     duracao_minutos: 30,
     intervalo_minutos: 0,
     preco: '80.00',
+    meio_pagamento: null,
     lembrete_enviado: false,
     observacoes: null,
     criado_em: '2026-05-10T13:00:00.000Z',
@@ -151,6 +156,7 @@ const agendamentosExemplo: AgendamentoParaPlanilha[] = [
     duracao_minutos: 45,
     intervalo_minutos: 0,
     preco: '120.50',
+    meio_pagamento: null,
     lembrete_enviado: true,
     observacoes: null,
     criado_em: '2026-05-11T10:00:00.000Z',
@@ -245,10 +251,22 @@ describe('models/planilhaReceita', () => {
     expect(linhasResumo[idxPorProf + 3]).toEqual(['Carla', '3', '0', '0', '1', '0', '0']);
     expect(linhasResumo[idxPorProf + 4]).toEqual(['Total', '6', '2', '1', '1', '120.5', '1']);
 
+    // Seção Por meio de pagamento: Pix (120.5) antes de Não informado (0)
+    const idxPorPagamento = linhasResumo.findIndex((l) => l[0] === 'Por meio de pagamento');
+    expect(linhasResumo[idxPorPagamento + 1]).toEqual([
+      'Meio de pagamento',
+      'Concluídos',
+      'Receita concluída',
+      '% da receita',
+    ]);
+    expect(linhasResumo[idxPorPagamento + 2]).toEqual(['Pix', '1', '120.5', '1']);
+    expect(linhasResumo[idxPorPagamento + 3]).toEqual(['Não informado', '1', '0', '0']);
+    expect(linhasResumo[idxPorPagamento + 4]).toEqual(['Total', '2', '120.5', '1']);
+
     // Aba Agendamentos
     const sheetAgendamentos = entradas.get('xl/worksheets/sheet2.xml')!;
     expect(sheetAgendamentos).toContain('state="frozen"');
-    expect(sheetAgendamentos).toContain('<autoFilter ref="A1:O7"/>');
+    expect(sheetAgendamentos).toContain('<autoFilter ref="A1:P7"/>');
     // Texto iniciado por '=' deve ser inlineStr, nunca <f>
     expect(sheetAgendamentos).not.toContain('<f>');
     expect(sheetAgendamentos).toContain(
@@ -273,20 +291,23 @@ describe('models/planilhaReceita', () => {
       '45',
       '15',
       '120.5',
+      'Pix',
       'Sim',
       'Cliente pediu café &lt;especial&gt; &amp; &quot;silêncio&quot; &apos;ok&apos;',
       '08/05/2026 12:00',
     ]);
 
-    // Preço nulo fica vazio e nome nulo vira 'Sem nome'; telefone fixo formatado
+    // Preço nulo fica vazio, meio de pagamento nulo concluído vira 'Não informado' e nome nulo vira 'Sem nome'
     expect(linhasAgendamentos[2][5]).toBe('Sem nome');
     expect(linhasAgendamentos[2][6]).toBe('+55 (11) 3333-4444');
     expect(linhasAgendamentos[2][11]).toBe('');
-    expect(linhasAgendamentos[2][12]).toBe('Não');
+    expect(linhasAgendamentos[2][12]).toBe('Não informado');
+    expect(linhasAgendamentos[2][13]).toBe('Não');
 
-    // Telefone internacional e fórmula neutralizada como texto
+    // Não concluídos deixam meio de pagamento vazio; telefone internacional e fórmula neutralizada como texto
     expect(linhasAgendamentos[3][6]).toBe('+14155550199');
-    expect(linhasAgendamentos[3][13]).toBe('=SUM(A1:A2)');
+    expect(linhasAgendamentos[3][12]).toBe('');
+    expect(linhasAgendamentos[3][14]).toBe('=SUM(A1:A2)');
   });
 
   it('trata lista vazia sem erros e mostra "—" na taxa de comparecimento', () => {
@@ -304,9 +325,12 @@ describe('models/planilhaReceita', () => {
     expect(mapaKpis.get('Taxa de comparecimento')).toBe('—');
     expect(mapaKpis.get('Ticket médio')).toBe('0');
     expect(entradas.get('xl/worksheets/sheet1.xml')).toContain('Nenhum agendamento no período.');
+    expect(entradas.get('xl/worksheets/sheet1.xml')).toContain(
+      'Nenhum agendamento concluído no período.',
+    );
 
     const linhasAgendamentos = extrairLinhasXml(entradas.get('xl/worksheets/sheet2.xml')!);
     expect(linhasAgendamentos).toHaveLength(1);
-    expect(entradas.get('xl/worksheets/sheet2.xml')).toContain('<autoFilter ref="A1:O1"/>');
+    expect(entradas.get('xl/worksheets/sheet2.xml')).toContain('<autoFilter ref="A1:P1"/>');
   });
 });

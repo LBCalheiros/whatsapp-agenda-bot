@@ -29,6 +29,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingState } from '@/components/ui/LoadingState';
+import { OPCOES_MEIO_PAGAMENTO, type MeioPagamento } from '@/lib/pagamento';
 
 type Servico = { id: number; nome: string; duracao_minutos: number; intervalo_minutos?: number };
 
@@ -47,6 +48,7 @@ export type AgendamentoCriado = {
   data_hora: string;
   observacoes: string | null;
   status: 'agendado' | 'confirmado' | 'cancelado' | 'completo' | 'nao_compareceu';
+  meio_pagamento?: MeioPagamento | null;
 };
 
 export function FormNovoAgendamento({
@@ -71,6 +73,7 @@ export function FormNovoAgendamento({
   const [diaSelecionado, setDiaSelecionado] = useState<string | null>(null);
   const [hora, setHora] = useState('');
   const [ignorarIntervalo, setIgnorarIntervalo] = useState(false);
+  const [meioPagamento, setMeioPagamento] = useState<MeioPagamento | null>(null);
   const [observacoes, setObservacoes] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -118,7 +121,11 @@ export function FormNovoAgendamento({
   const ehNoPassado = ehDataHoraManualNoPassado(diaSelecionado, hora, hoje, agoraMs);
 
   const podeSalvar =
-    dadosCliente !== null && servicoId !== '' && profissionalId !== '' && dataHora !== '';
+    dadosCliente !== null &&
+    servicoId !== '' &&
+    profissionalId !== '' &&
+    dataHora !== '' &&
+    (!ehNoPassado || meioPagamento !== null);
 
   const servicoSelecionado = servicos.find((s) => String(s.id) === servicoId);
   const duracaoMinutos = servicoSelecionado?.duracao_minutos ?? 0;
@@ -199,6 +206,7 @@ export function FormNovoAgendamento({
           dataHora: `${dataHora}:00-03:00`,
           observacoes: observacoes.trim() || null,
           ignorarIntervalo,
+          meioPagamento: ehNoPassado ? meioPagamento : null,
         }),
       });
       onCriado(criado);
@@ -703,13 +711,42 @@ export function FormNovoAgendamento({
           </p>
 
           {ehNoPassado && (
-            <p
-              role="status"
-              className="rounded-xl border border-acento/40 bg-acento-suave/40 px-3 py-2 text-xs text-acento-suave-tinta"
-            >
-              Atendimento no passado: ao confirmar, será registrado automaticamente como concluído
-              no histórico e contabilizado nos rendimentos.
-            </p>
+            <div className="flex flex-col gap-2.5 rounded-xl border border-acento/40 bg-acento-suave/40 p-3">
+              <p role="status" className="text-xs text-acento-suave-tinta">
+                Atendimento no passado: ao confirmar, será registrado automaticamente como concluído
+                no histórico e contabilizado nos rendimentos.
+              </p>
+              <fieldset>
+                <legend className="mb-1.5 text-xs font-semibold text-tinta">
+                  Meio de pagamento *
+                </legend>
+                <div
+                  role="radiogroup"
+                  aria-label="Meio de pagamento"
+                  className="grid grid-cols-3 gap-1.5"
+                >
+                  {OPCOES_MEIO_PAGAMENTO.map((opcao) => {
+                    const ativo = meioPagamento === opcao.valor;
+                    return (
+                      <button
+                        key={opcao.valor}
+                        type="button"
+                        role="radio"
+                        aria-checked={ativo}
+                        onClick={() => setMeioPagamento(opcao.valor)}
+                        className={`foco-visivel cursor-pointer rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                          ativo
+                            ? 'border-acento bg-acento text-acento-tinta shadow-2xs'
+                            : 'border-borda bg-elevated text-tinta-secundaria hover:border-borda-forte hover:bg-subtle hover:text-tinta'
+                        }`}
+                      >
+                        {opcao.rotulo}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            </div>
           )}
         </div>
 

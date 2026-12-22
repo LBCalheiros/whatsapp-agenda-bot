@@ -17,6 +17,8 @@ import {
   obterHojeYYYYMMDD,
 } from '@/lib/calendario';
 
+import { formatarMeioPagamento, type MeioPagamento } from '@/lib/pagamento';
+
 type PeriodoReceita = 'mes' | 'hoje' | 'semana' | 'personalizado' | 'tudo';
 
 type Receita = {
@@ -25,6 +27,11 @@ type Receita = {
   porServico: {
     servicoId: number;
     servicoNome: string;
+    quantidade: number;
+    total: number;
+  }[];
+  porMeioPagamento: {
+    meioPagamento: MeioPagamento | null;
     quantidade: number;
     total: number;
   }[];
@@ -422,6 +429,61 @@ export function SecaoReceita() {
                         <tr key={linha.servicoId}>
                           <td className="py-2.5 pr-3">
                             <div className="font-medium text-tinta">{linha.servicoNome}</div>
+                            <div className="mt-1 h-1.5 w-full max-w-[180px] overflow-hidden rounded-full bg-subtle">
+                              <div
+                                className="h-full rounded-full bg-acento transition-[width] duration-300"
+                                style={{
+                                  width: `${Math.max(percentual, linha.total > 0 ? 4 : 0)}%`,
+                                }}
+                              />
+                            </div>
+                          </td>
+                          <td className="py-2.5 font-mono text-tinta-secundaria tabular-nums">
+                            {linha.quantidade}
+                          </td>
+                          <td className="py-2.5 text-right font-mono font-semibold text-tinta tabular-nums">
+                            {formatarMoeda(linha.total)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <Card>
+            <h2 className="mb-3 border-b border-borda pb-3 text-base font-semibold text-tinta">
+              Por meio de pagamento
+            </h2>
+            {receitaEstado.dados.porMeioPagamento.length === 0 ? (
+              <p className="py-4 text-center text-xs text-tinta-suave">
+                Nenhum agendamento concluído nesse período.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[320px] text-sm">
+                  <thead>
+                    <tr className="border-b border-borda text-left text-xs text-tinta-suave">
+                      <th className="pb-2.5 font-semibold">Meio de pagamento</th>
+                      <th className="pb-2.5 font-semibold">Qtd.</th>
+                      <th className="pb-2.5 text-right font-semibold">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-borda">
+                    {receitaEstado.dados.porMeioPagamento.map((linha) => {
+                      const percentual =
+                        receitaEstado.dados.totalGeral > 0
+                          ? Math.round((linha.total / receitaEstado.dados.totalGeral) * 100)
+                          : 0;
+                      const chave = linha.meioPagamento ?? 'nao_informado';
+                      return (
+                        <tr key={chave}>
+                          <td className="py-2.5 pr-3">
+                            <div className="font-medium text-tinta">
+                              {formatarMeioPagamento(linha.meioPagamento)}
+                            </div>
                             <div className="mt-1 h-1.5 w-full max-w-[180px] overflow-hidden rounded-full bg-subtle">
                               <div
                                 className="h-full rounded-full bg-acento transition-[width] duration-300"

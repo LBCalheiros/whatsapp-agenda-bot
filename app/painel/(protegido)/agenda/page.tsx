@@ -15,8 +15,10 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { SkeletonLinhas } from '@/components/ui/Skeleton';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { formatarDataYYYYMMDD } from '@/infra/data';
+import { formatarMeioPagamento, ROTULOS_MEIO_PAGAMENTO, type MeioPagamento } from '@/lib/pagamento';
 import { BubblePendenciasPassadas } from './BubblePendenciasPassadas';
 import { AgendamentoCriado, FormNovoAgendamento } from './FormNovoAgendamento';
+import { ModalConcluirAgendamento } from './ModalConcluirAgendamento';
 import { SecaoReagendar } from './SecaoReagendar';
 import { SecaoServico } from './SecaoServico';
 import { SecaoReceita } from './SecaoReceita';
@@ -46,6 +48,7 @@ type Agendamento = {
   duracao_minutos: number;
   data_hora: string;
   status: StatusAgendamento;
+  meio_pagamento: MeioPagamento | null;
   observacoes: string | null;
 };
 
@@ -121,6 +124,10 @@ function AgendaConteudo() {
   const [salvandoNome, setSalvandoNome] = useState(false);
   const [observacoesRascunho, setObservacoesRascunho] = useState('');
   const [erroAcao, setErroAcao] = useState<string | null>(null);
+  const [modalPagamento, setModalPagamento] = useState<{
+    modo: 'concluir' | 'alterar_pagamento';
+  } | null>(null);
+  const [erroModalPagamento, setErroModalPagamento] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [limpando, setLimpando] = useState(false);
   const [erroLimpeza, setErroLimpeza] = useState<string | null>(null);
@@ -217,6 +224,11 @@ function AgendaConteudo() {
     // apiFetch já invalida e revalida as chaves de /api/agendamentos automaticamente
   }
 
+  function fecharModalPagamento() {
+    setModalPagamento(null);
+    setErroModalPagamento(null);
+  }
+
   function trocarAba(novaAba: Aba) {
     setAba(novaAba);
     setCriando(false);
@@ -224,6 +236,7 @@ function AgendaConteudo() {
     setSelecionadoId(null);
     setEditandoNome(false);
     setErroAcao(null);
+    fecharModalPagamento();
   }
 
   function iniciarCriacao() {
@@ -231,6 +244,7 @@ function AgendaConteudo() {
     setSelecionadoId(null);
     setEditandoNome(false);
     setErroAcao(null);
+    fecharModalPagamento();
     setCriando(true);
   }
 
@@ -246,6 +260,7 @@ function AgendaConteudo() {
     setSelecionadoId(criado.id);
     setObservacoesRascunho(criado.observacoes ?? '');
     setErroAcao(null);
+    fecharModalPagamento();
     forcarAtualizacao();
   }
 
@@ -255,6 +270,7 @@ function AgendaConteudo() {
     setEditandoNome(false);
     setObservacoesRascunho(agendamento.observacoes ?? '');
     setErroAcao(null);
+    fecharModalPagamento();
   }
 
   function abrirAgendamentoDoCalendario(agendamento: AgendamentoCalendario) {
@@ -272,6 +288,7 @@ function AgendaConteudo() {
     setEditandoNome(false);
     setObservacoesRascunho(agendamento.observacoes ?? '');
     setErroAcao(null);
+    fecharModalPagamento();
   }
 
   function iniciarEdicaoNome() {
@@ -368,17 +385,31 @@ function AgendaConteudo() {
     }
   }
 
-  async function concluir() {
+  function abrirModalConcluir(modo: 'concluir' | 'alterar_pagamento' = 'concluir') {
     if (!selecionado) return;
-    if (!confirm('Marcar este agendamento como concluído?')) return;
-
     setErroAcao(null);
+    setErroModalPagamento(null);
+    setModalPagamento({ modo });
+  }
+
+  function concluir() {
+    abrirModalConcluir('concluir');
+  }
+
+  async function confirmarConclusao(meioPagamento: MeioPagamento) {
+    if (!selecionado) return;
+
+    setErroModalPagamento(null);
     setSalvando(true);
     try {
-      await apiFetch(`/api/agendamentos/${selecionado.id}/concluir`, { method: 'PATCH' });
+      await apiFetch(`/api/agendamentos/${selecionado.id}/concluir`, {
+        method: 'PATCH',
+        body: JSON.stringify({ meioPagamento }),
+      });
+      fecharModalPagamento();
       forcarAtualizacao();
     } catch (error) {
-      setErroAcao(error instanceof ApiError ? error.message : 'Erro inesperado');
+      setErroModalPagamento(error instanceof ApiError ? error.message : 'Erro inesperado');
     } finally {
       setSalvando(false);
     }
@@ -731,6 +762,13 @@ function AgendaConteudo() {
                                       Continuação do dia anterior
                                     </Badge>
                                   )}
+                                  {aba === 'historico' &&
+                                    agendamento.status === 'completo' &&
+                                    agendamento.meio_pagamento && (
+                                      <Badge tom="neutro" className="text-[10px]">
+                                        {ROTULOS_MEIO_PAGAMENTO[agendamento.meio_pagamento]}
+                                      </Badge>
+                                    )}
                                   <Badge
                                     tom={TONS_STATUS[agendamento.status]}
                                     className="text-[10px]"
@@ -973,6 +1011,27 @@ function AgendaConteudo() {
 
                     {aba === 'historico' && (
                       <div className="flex flex-1 flex-col gap-3">
+                        {selecionado.status === 'completo' && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-borda bg-subtle/40 px-3.5 py-2.5">
+                            <div>
+                              <h3 className="text-xs font-semibold text-tinta-suave">
+                                Meio de pagamento
+                              </h3>
+                              <p className="mt-0.5 text-sm font-semibold text-tinta">
+                                {formatarMeioPagamento(selecionado.meio_pagamento)}
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              variante="secundario"
+                              tamanho="sm"
+                              onClick={() => abrirModalConcluir('alterar_pagamento')}
+                              disabled={salvando}
+                            >
+                              {selecionado.meio_pagamento ? 'Alterar' : 'Definir'}
+                            </Button>
+                          </div>
+                        )}
                         <h3 className="text-sm font-semibold text-tinta">Observações</h3>
                         <p className="rounded-xl border border-borda bg-subtle/60 p-3.5 text-sm text-tinta-secundaria whitespace-pre-wrap">
                           {selecionado.observacoes || 'Nenhuma observação registrada.'}
@@ -1013,6 +1072,24 @@ function AgendaConteudo() {
           </div>
         )}
       </div>
+
+      {selecionado && modalPagamento && (
+        <ModalConcluirAgendamento
+          key={`${selecionado.id}-${modalPagamento.modo}-${selecionado.meio_pagamento ?? 'nenhum'}`}
+          aberto
+          modo={modalPagamento.modo}
+          clienteNome={selecionado.cliente_nome ?? selecionado.cliente_telefone}
+          servicoNome={selecionado.servico_nome}
+          dataHoraFormatada={formatarDataHora(selecionado.data_hora)}
+          meioInicial={
+            modalPagamento.modo === 'alterar_pagamento' ? selecionado.meio_pagamento : null
+          }
+          salvando={salvando}
+          erro={erroModalPagamento}
+          onConfirmar={confirmarConclusao}
+          onCancelar={fecharModalPagamento}
+        />
+      )}
     </div>
   );
 }

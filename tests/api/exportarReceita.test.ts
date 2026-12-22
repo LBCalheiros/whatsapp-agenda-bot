@@ -109,6 +109,7 @@ describe('GET /api/agendamentos/receita/exportar', () => {
         duracao_minutos: 30,
         intervalo_minutos: 5,
         preco: '90.00',
+        meio_pagamento: 'pix',
         lembrete_enviado: true,
         observacoes: 'Tudo certo',
         criado_em: '2026-05-09T12:00:00.000Z',
